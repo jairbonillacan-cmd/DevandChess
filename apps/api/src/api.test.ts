@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { tsBloodZobrist } from '@escaque/shared';
+import { BOARD_THEMES, PIECE_SETS, tsBloodZobrist } from '@escaque/shared';
 import { Chess } from 'chess.js';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -291,6 +291,8 @@ describe('REST Domain Flows (Profile, Coach, Woodpecker, FSRS, Repertoires, Game
     expect(health.status).toBe('ok');
     expect(health.app).toBe('devandchess');
     expect(health.brand).toBe('DevandChess');
+    expect(health.version).toBe('0.1.0-alpha');
+    expect(health.stage).toBe('alpha');
     expect(health.duckdbReady).toBe(true);
     expect(health.bloodMode).toBe('blood-native');
 
@@ -625,56 +627,87 @@ describe('REST Domain Flows (Profile, Coach, Woodpecker, FSRS, Repertoires, Game
 });
 
 describe('DevandChess Features (Customization Prefs, Broadcasts, Explorer, Opponent Scout)', () => {
-  it('persiste preferencias de tablero/piezas, mapea temas heredados y rechaza valores inválidos', async () => {
-    // 1. Patch all customization fields
+  it('persiste preferencias de tablero/piezas (14 sets, 18 temas, idioma en/es), mapea temas heredados y rechaza valores inválidos', async () => {
+    // 0. Default language is 'en'
+    const initialProfile = JSON.parse((await app.inject({ method: 'GET', url: '/api/profile' })).body);
+    expect(initialProfile.language).toBe('en');
+
+    // 1. Patch all customization fields including language
     const patchAll = await app.inject({
       method: 'PATCH',
       url: '/api/profile',
       payload: {
-        pieceSet: 'staunty',
-        boardTheme: 'obsidiana',
+        pieceSet: 'cardinal',
+        boardTheme: 'oliva',
         boardCoords: 'outside',
         boardAnimMs: 280,
         boardRadius: 'rounded',
         showDestinations: false,
         showLastMove: false,
         soundEnabled: false,
+        language: 'es',
       },
     });
     expect(patchAll.statusCode).toBe(200);
     const updated = JSON.parse(patchAll.body);
-    expect(updated.pieceSet).toBe('staunty');
-    expect(updated.boardTheme).toBe('obsidiana');
+    expect(updated.pieceSet).toBe('cardinal');
+    expect(updated.boardTheme).toBe('oliva');
     expect(updated.boardCoords).toBe('outside');
     expect(updated.boardAnimMs).toBe(280);
     expect(updated.boardRadius).toBe('rounded');
     expect(updated.showDestinations).toBe(false);
     expect(updated.showLastMove).toBe(false);
     expect(updated.soundEnabled).toBe(false);
+    expect(updated.language).toBe('es');
 
-    // 2. Partial patch preserves previously saved preferences
+    // 2. Partial patch preserves previously saved preferences including language
     const patchPartial = await app.inject({
       method: 'PATCH',
       url: '/api/profile',
-      payload: { pieceSet: 'maestro' },
+      payload: { pieceSet: 'dubrovny' },
     });
     expect(patchPartial.statusCode).toBe(200);
     const afterPartial = JSON.parse((await app.inject({ method: 'GET', url: '/api/profile' })).body);
-    expect(afterPartial.pieceSet).toBe('maestro');
-    expect(afterPartial.boardTheme).toBe('obsidiana');
+    expect(afterPartial.pieceSet).toBe('dubrovny');
+    expect(afterPartial.boardTheme).toBe('oliva');
     expect(afterPartial.boardCoords).toBe('outside');
     expect(afterPartial.boardAnimMs).toBe(280);
     expect(afterPartial.boardRadius).toBe('rounded');
     expect(afterPartial.showDestinations).toBe(false);
     expect(afterPartial.showLastMove).toBe(false);
     expect(afterPartial.soundEnabled).toBe(false);
+    expect(afterPartial.language).toBe('es');
 
-    // 3. Legacy boardTheme aliases map cleanly
+    // 3. Every one of the 14 piece sets persists cleanly
+    expect(PIECE_SETS).toHaveLength(14);
+    for (const set of PIECE_SETS) {
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/api/profile',
+        payload: { pieceSet: set },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(JSON.parse(res.body).pieceSet).toBe(set);
+    }
+
+    // 4. Every one of the 18 board themes persists cleanly
+    expect(BOARD_THEMES).toHaveLength(18);
+    for (const theme of BOARD_THEMES) {
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/api/profile',
+        payload: { boardTheme: theme },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(JSON.parse(res.body).boardTheme).toBe(theme);
+    }
+
+    // 5. Legacy boardTheme aliases map cleanly
     const legacyPairs: Array<[string, string]> = [
       ['slate', 'pizarra'],
       ['walnut', 'nogal'],
       ['emerald', 'esmeralda'],
-      ['olivo', 'esmeralda'],
+      ['olivo', 'oliva'],
     ];
     for (const [legacy, expected] of legacyPairs) {
       const res = await app.inject({
@@ -686,13 +719,14 @@ describe('DevandChess Features (Customization Prefs, Broadcasts, Explorer, Oppon
       expect(JSON.parse(res.body).boardTheme).toBe(expected);
     }
 
-    // 4. Reject invalid values with HTTP 400
+    // 6. Reject invalid values with HTTP 400 INVALID_ARGS
     const badPiece = await app.inject({
       method: 'PATCH',
       url: '/api/profile',
       payload: { pieceSet: 'invalid-set' },
     });
     expect(badPiece.statusCode).toBe(400);
+    expect(JSON.parse(badPiece.body).error.code).toBe('INVALID_ARGS');
 
     const badTheme = await app.inject({
       method: 'PATCH',
@@ -700,6 +734,7 @@ describe('DevandChess Features (Customization Prefs, Broadcasts, Explorer, Oppon
       payload: { boardTheme: 'neon-slop' },
     });
     expect(badTheme.statusCode).toBe(400);
+    expect(JSON.parse(badTheme.body).error.code).toBe('INVALID_ARGS');
 
     const badAnim = await app.inject({
       method: 'PATCH',
@@ -707,6 +742,17 @@ describe('DevandChess Features (Customization Prefs, Broadcasts, Explorer, Oppon
       payload: { boardAnimMs: 999 },
     });
     expect(badAnim.statusCode).toBe(400);
+    expect(JSON.parse(badAnim.body).error.code).toBe('INVALID_ARGS');
+
+    for (const invalidLang of ['fr', 'de', '', 123, null]) {
+      const badLang = await app.inject({
+        method: 'PATCH',
+        url: '/api/profile',
+        payload: { language: invalidLang },
+      });
+      expect(badLang.statusCode).toBe(400);
+      expect(JSON.parse(badLang.body).error.code).toBe('INVALID_ARGS');
+    }
 
     // Reset defaults cleanly
     const resetRes = await app.inject({
@@ -721,10 +767,13 @@ describe('DevandChess Features (Customization Prefs, Broadcasts, Explorer, Oppon
         showDestinations: true,
         showLastMove: true,
         soundEnabled: true,
+        language: 'en',
       },
     });
     expect(resetRes.statusCode).toBe(200);
-    expect(JSON.parse(resetRes.body).boardTheme).toBe('hielo');
+    const resetBody = JSON.parse(resetRes.body);
+    expect(resetBody.boardTheme).toBe('hielo');
+    expect(resetBody.language).toBe('en');
   });
 
   it('sirve /api/broadcasts y /api/broadcasts/:roundId con NDJSON mock, caché TTL 60s y fallback offline', async () => {

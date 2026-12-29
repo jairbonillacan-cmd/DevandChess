@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APP_LANGUAGES,
+  APP_STAGE,
+  APP_VERSION,
   BOARD_THEMES,
   classifyMove,
   computeMaterialBalance,
@@ -7,13 +10,18 @@ import {
   cpToWinProbability,
   createInitialFsrsState,
   DEFAULT_BOARD_PREFERENCES,
+  DEFAULT_LANGUAGE,
   findHangingPieces,
   formatSan,
+  isBoardTheme,
+  isLanguage,
+  isPieceSet,
   normalizeBoardAnimMs,
   normalizeBoardCoords,
   normalizeBoardPreferences,
   normalizeBoardRadius,
   normalizeBoardTheme,
+  normalizeLanguage,
   normalizePieceSet,
   PIECE_SETS,
   resolveBoardTheme,
@@ -155,9 +163,60 @@ describe('@escaque/shared', () => {
     expect(coach.explanation).toContain('Ac4');
   });
 
-  it('valida preferencias de tablero/piezas y mapea temas heredados', () => {
-    expect(PIECE_SETS).toHaveLength(7);
-    expect(BOARD_THEMES).toHaveLength(10);
+  it('valida preferencias de tablero/piezas (14 sets, 18 temas, idioma en/es) y mapea temas heredados', () => {
+    expect(APP_VERSION).toBe('0.1.0-alpha');
+    expect(APP_STAGE).toBe('alpha');
+    expect(APP_LANGUAGES).toEqual(['en', 'es']);
+    expect(DEFAULT_LANGUAGE).toBe('en');
+
+    expect(PIECE_SETS).toHaveLength(14);
+    expect([...PIECE_SETS]).toEqual([
+      'cburnett',
+      'merida',
+      'alpha',
+      'staunty',
+      'california',
+      'maestro',
+      'neo',
+      'cardinal',
+      'fresca',
+      'tatiana',
+      'governor',
+      'dubrovny',
+      'kosal',
+      'companion',
+    ]);
+    for (const set of PIECE_SETS) {
+      expect(isPieceSet(set)).toBe(true);
+      expect(normalizePieceSet(set.toUpperCase())).toBe(set);
+    }
+
+    expect(BOARD_THEMES).toHaveLength(18);
+    expect([...BOARD_THEMES]).toEqual([
+      'hielo',
+      'piedra',
+      'nogal',
+      'esmeralda',
+      'pizarra',
+      'obsidiana',
+      'marmol',
+      'cobre',
+      'bosque',
+      'arena',
+      'oliva',
+      'cerezo',
+      'indigo',
+      'caoba',
+      'grafito',
+      'lino',
+      'oceano',
+      'terracota',
+    ]);
+    for (const theme of BOARD_THEMES) {
+      expect(isBoardTheme(theme)).toBe(true);
+      expect(resolveBoardTheme(theme.toUpperCase())).toBe(theme);
+    }
+
     expect(DEFAULT_BOARD_PREFERENCES).toEqual({
       pieceSet: 'cburnett',
       boardTheme: 'hielo',
@@ -167,19 +226,31 @@ describe('@escaque/shared', () => {
       showDestinations: true,
       showLastMove: true,
       soundEnabled: true,
+      language: 'en',
     });
 
     // Legacy aliases map cleanly
     expect(resolveBoardTheme('slate')).toBe('pizarra');
     expect(resolveBoardTheme('walnut')).toBe('nogal');
     expect(resolveBoardTheme('emerald')).toBe('esmeralda');
-    expect(resolveBoardTheme('olivo')).toBe('esmeralda');
+    expect(resolveBoardTheme('olivo')).toBe('oliva');
     expect(resolveBoardTheme('HIELO')).toBe('hielo');
     expect(resolveBoardTheme('invalid-theme')).toBeNull();
 
+    // Language validation & normalization
+    expect(isLanguage('en')).toBe(true);
+    expect(isLanguage('es')).toBe(true);
+    expect(isLanguage('fr')).toBe(false);
+    expect(isLanguage(123)).toBe(false);
+    expect(normalizeLanguage('en')).toBe('en');
+    expect(normalizeLanguage(' ES ')).toBe('es');
+    expect(normalizeLanguage('fr')).toBe('en');
+    expect(normalizeLanguage(null, 'es')).toBe('es');
+
     expect(normalizeBoardTheme('slate')).toBe('pizarra');
+    expect(normalizeBoardTheme('olivo')).toBe('oliva');
     expect(normalizeBoardTheme('unknown')).toBe('hielo');
-    expect(normalizePieceSet('staunty')).toBe('staunty');
+    expect(normalizePieceSet('dubrovny')).toBe('dubrovny');
     expect(normalizePieceSet('nonexistent')).toBe('cburnett');
     expect(normalizeBoardCoords('outside')).toBe('outside');
     expect(normalizeBoardAnimMs('100')).toBe(100);
@@ -187,7 +258,7 @@ describe('@escaque/shared', () => {
     expect(normalizeBoardRadius('rounded')).toBe('rounded');
 
     const normalized = normalizeBoardPreferences({
-      pieceSet: 'neo',
+      pieceSet: 'cardinal',
       boardTheme: 'walnut',
       boardCoords: 'hidden',
       boardAnimMs: 0,
@@ -195,9 +266,10 @@ describe('@escaque/shared', () => {
       showDestinations: false,
       showLastMove: false,
       soundEnabled: false,
+      language: 'es',
     });
     expect(normalized).toEqual({
-      pieceSet: 'neo',
+      pieceSet: 'cardinal',
       boardTheme: 'nogal',
       boardCoords: 'hidden',
       boardAnimMs: 0,
@@ -205,6 +277,11 @@ describe('@escaque/shared', () => {
       showDestinations: false,
       showLastMove: false,
       soundEnabled: false,
+      language: 'es',
     });
+
+    // Missing or invalid language falls back to 'en'
+    expect(normalizeBoardPreferences({ pieceSet: 'fresca', language: 'de' }).language).toBe('en');
+    expect(normalizeBoardPreferences({}).language).toBe('en');
   });
 });

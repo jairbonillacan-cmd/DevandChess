@@ -5,20 +5,12 @@ import { createMemo, createSignal, For, onMount, Show } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { DuMatrixThinking, DuPrettyTabs, DuRollingNumber } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
+import { tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
 
-const CATEGORIES = [
-  { id: 'all', label: 'Todos (32)' },
-  { id: 'mates', label: 'Mates' },
-  { id: 'peones', label: 'Peones' },
-  { id: 'torres', label: 'Torres' },
-  { id: 'menores', label: 'Piezas menores' },
-  { id: 'dama', label: 'Dama y prácticos' },
-] as const;
-
 export function EndgamesModule() {
-  const notation = () => profile()?.notation ?? 'es';
+  const notation = () => profile()?.notation ?? 'en';
   const soundOn = () => boardPrefs().soundEnabled;
 
   const [lessons, setLessons] = createSignal<EndgameLesson[]>([]);
@@ -42,6 +34,15 @@ export function EndgamesModule() {
     data?: SyzygyResult | null;
   } | null>(null);
   const [loadingSyzygy, setLoadingSyzygy] = createSignal(false);
+
+  const categories = createMemo(() => [
+    { id: 'all', label: tr('All (32)', 'Todos (32)') },
+    { id: 'mates', label: tr('Checkmates', 'Mates') },
+    { id: 'peones', label: tr('Pawns', 'Peones') },
+    { id: 'torres', label: tr('Rooks', 'Torres') },
+    { id: 'menores', label: tr('Minor pieces', 'Piezas menores') },
+    { id: 'dama', label: tr('Queen & practical', 'Dama y prácticos') },
+  ]);
 
   const selectLesson = (lesson: EndgameLesson) => {
     setSelected(lesson);
@@ -74,7 +75,12 @@ export function EndgamesModule() {
     if (chess.isCheckmate()) {
       const playerWon = chess.turn() !== playerTurnChar;
       if (playerWon && cur.goal === 'win') {
-        setStatusMsg(`Jaque mate conseguido en ${totalPlayerMoves} jugadas. Final dominado.`);
+        setStatusMsg(
+          tr(
+            `Checkmate in ${totalPlayerMoves} moves. Endgame mastered!`,
+            `Jaque mate en ${totalPlayerMoves} jugadas. Final dominado.`
+          )
+        );
         playChessSound('finish', soundOn());
         await api.post(`/api/endgames/${cur.id}/progress`, {
           completed: true,
@@ -84,7 +90,12 @@ export function EndgamesModule() {
         await loadLessons();
         return true;
       }
-      setStatusMsg('Recibiste jaque mate. Reinicia la posición y aplica la idea clave.');
+      setStatusMsg(
+        tr(
+          'Checkmated. Reset the position and apply the key idea.',
+          'Recibiste mate. Reinicia e intenta de nuevo.'
+        )
+      );
       playChessSound('wrong', soundOn());
       await api.post(`/api/endgames/${cur.id}/progress`, {
         completed: false,
@@ -95,7 +106,9 @@ export function EndgamesModule() {
 
     if (chess.isDraw() || chess.isStalemate() || chess.isInsufficientMaterial()) {
       if (cur.goal === 'draw') {
-        setStatusMsg('Tablas conseguidas con técnica exacta. Final defensivo dominado.');
+        setStatusMsg(
+          tr('Draw held accurately. Defensive endgame mastered!', 'Tablas conseguidas con precisión.')
+        );
         playChessSound('finish', soundOn());
         await api.post(`/api/endgames/${cur.id}/progress`, {
           completed: true,
@@ -105,7 +118,12 @@ export function EndgamesModule() {
         await loadLessons();
         return true;
       }
-      setStatusMsg('La posición terminó en tablas, pero el objetivo era ganar. Reintenta con precisión.');
+      setStatusMsg(
+        tr(
+          'Ended in a draw, but the goal was to win. Try again.',
+          'Terminó en tablas, pero el objetivo era ganar.'
+        )
+      );
       playChessSound('wrong', soundOn());
       await api.post(`/api/endgames/${cur.id}/progress`, {
         completed: false,
@@ -115,7 +133,9 @@ export function EndgamesModule() {
     }
 
     if (cur.goal === 'draw' && totalPlayerMoves >= 18) {
-      setStatusMsg('18 jugadas sosteniendo la fortaleza sin caer. Objetivo defensivo cumplido.');
+      setStatusMsg(
+        tr('Held the fortress for 18 moves. Defensive goal complete!', '18 jugadas sosteniendo la fortaleza.')
+      );
       playChessSound('finish', soundOn());
       await api.post(`/api/endgames/${cur.id}/progress`, {
         completed: true,
@@ -188,7 +208,7 @@ export function EndgamesModule() {
         setArrows([{ from: best.slice(0, 2), to: best.slice(2, 4), brush: 'green' }]);
       }
     } catch {
-      showToast('Error consultando Tablebase Syzygy.', 'err');
+      showToast(tr('Could not query Syzygy tablebase.', 'Error consultando Tablebase Syzygy.'), 'err');
     } finally {
       setLoadingSyzygy(false);
     }
@@ -205,14 +225,14 @@ export function EndgamesModule() {
       <div class="flex flex-wrap items-center justify-between gap-3">
         <DuPrettyTabs
           size="sm"
-          ariaLabel="Categorías de finales"
+          ariaLabel={tr('Endgame categories', 'Categorías de finales')}
           value={category()}
           onChange={setCategory}
-          options={CATEGORIES}
+          options={categories()}
         />
 
         <span class="status-chip tabular-nums" data-tone="primary">
-          Dominados: <DuRollingNumber value={completedCount()} /> / {lessons().length}
+          {tr('Mastered:', 'Dominados:')} <DuRollingNumber value={completedCount()} /> / {lessons().length}
         </span>
       </div>
 
@@ -238,7 +258,8 @@ export function EndgamesModule() {
                     </Show>
                   </div>
                   <div class="d2-select-opt-desc">
-                    {lesson.goal === 'win' ? 'Ganar' : 'Entablar'} · Nivel {lesson.difficulty}/4
+                    {lesson.goal === 'win' ? tr('Win', 'Ganar') : tr('Draw', 'Tablas')} ·{' '}
+                    {tr('Level', 'Nivel')} {lesson.difficulty}/4
                   </div>
                 </button>
               );
@@ -267,15 +288,15 @@ export function EndgamesModule() {
                 <span class="body-small on-surface-variant-text">Stockfish:</span>
                 <select
                   value={botElo()}
-                  aria-label="Fuerza de Stockfish en finales"
+                  aria-label={tr('Stockfish endgame strength', 'Fuerza de Stockfish')}
                   onChange={(e) => setBotElo(Number(e.currentTarget.value))}
                   class="du-custom-select"
                   style={{ 'min-inline-size': '155px', padding: '7px 12px' }}
                 >
-                  <option value={1500}>1500 ELO (Accesible)</option>
-                  <option value={1900}>1900 ELO (Club)</option>
-                  <option value={2400}>2400 ELO (Maestro)</option>
-                  <option value={3190}>Stockfish Máximo</option>
+                  <option value={1500}>{tr('1500 Elo (Friendly)', '1500 ELO (Accesible)')}</option>
+                  <option value={1900}>{tr('1900 Elo (Club)', '1900 ELO (Club)')}</option>
+                  <option value={2400}>{tr('2400 Elo (Master)', '2400 ELO (Maestro)')}</option>
+                  <option value={3190}>{tr('Stockfish Max', 'Stockfish Máximo')}</option>
                 </select>
               </div>
               <div class="simple-container gap-6">
@@ -288,7 +309,7 @@ export function EndgamesModule() {
                   class="style-7 slim rounded surface-container anim-ripple"
                 >
                   <RotateCcw class="h-3.5 w-3.5" />
-                  <span>Reiniciar</span>
+                  <span>{tr('Reset', 'Reiniciar')}</span>
                 </button>
                 <button
                   type="button"
@@ -299,7 +320,7 @@ export function EndgamesModule() {
                   class="style-7 slim rounded surface-container anim-ripple"
                 >
                   <Microscope class="h-3.5 w-3.5" />
-                  <span>Analizar</span>
+                  <span>{tr('Analyze', 'Analizar')}</span>
                 </button>
               </div>
             </div>
@@ -314,10 +335,12 @@ export function EndgamesModule() {
                   <div class="simple-container justify-between align-center gap-8">
                     <span class="status-chip" data-tone="primary">
                       <Crown class="h-3.5 w-3.5" />
-                      {lesson().goal === 'win' ? 'Objetivo: Ganar' : 'Objetivo: Sostener tablas'}
+                      {lesson().goal === 'win'
+                        ? tr('Goal: Win', 'Objetivo: Ganar')
+                        : tr('Goal: Hold draw', 'Objetivo: Sostener tablas')}
                     </span>
                     <span class="body-small outline-text tabular-nums">
-                      Jugadas: <DuRollingNumber value={movesCount()} />
+                      {tr('Moves:', 'Jugadas:')} <DuRollingNumber value={movesCount()} />
                     </span>
                   </div>
 
@@ -331,7 +354,7 @@ export function EndgamesModule() {
                   <div class="settings-agent-card">
                     <div class="simple-container align-center gap-6 label-medium primary-text">
                       <Sparkles class="h-3.5 w-3.5" />
-                      <span>Idea técnica clave</span>
+                      <span>{tr('Key technique', 'Idea técnica clave')}</span>
                     </div>
                     <p class="body-small on-surface-text" style={{ margin: 0 }}>
                       {lesson().keyIdea}
@@ -353,8 +376,8 @@ export function EndgamesModule() {
                       <HelpCircle class="h-3.5 w-3.5" />
                       <span>
                         {hintIdx() < 0
-                          ? 'Ver pista 1'
-                          : `Siguiente pista (${hintIdx() + 1}/${lesson().hints.length})`}
+                          ? tr('Show hint 1', 'Ver pista 1')
+                          : `${tr('Next hint', 'Siguiente pista')} (${hintIdx() + 1}/${lesson().hints.length})`}
                       </span>
                     </button>
 
@@ -367,7 +390,11 @@ export function EndgamesModule() {
                       }`}
                     >
                       <Table2 class="h-3.5 w-3.5" />
-                      <span>{loadingSyzygy() ? 'Consultando...' : `Syzygy (${piecesNow()} piezas)`}</span>
+                      <span>
+                        {loadingSyzygy()
+                          ? tr('Querying...', 'Consultando...')
+                          : `Syzygy (${piecesNow()} ${tr('pieces', 'piezas')})`}
+                      </span>
                     </button>
                   </div>
 
@@ -376,7 +403,10 @@ export function EndgamesModule() {
                       <For each={lesson().hints.slice(0, hintIdx() + 1)}>
                         {(h, idx) => (
                           <div class="body-small on-surface-variant-text">
-                            <strong class="primary-text">Pista {idx() + 1}:</strong> {h}
+                            <strong class="primary-text">
+                              {tr('Hint', 'Pista')} {idx() + 1}:
+                            </strong>{' '}
+                            {h}
                           </div>
                         )}
                       </For>
@@ -386,7 +416,7 @@ export function EndgamesModule() {
 
                 <Show when={loadingSyzygy()}>
                   <div class="content-box surface-container-low border-radius-20 padding-16">
-                    <DuMatrixThinking label="Consultando Tablebase exacta Syzygy 7 piezas..." />
+                    <DuMatrixThinking label={tr('Querying Syzygy tablebase...', 'Consultando Syzygy...')} />
                   </div>
                 </Show>
 
@@ -394,7 +424,7 @@ export function EndgamesModule() {
                   {(syz) => (
                     <div class="content-box surface-container-low border-radius-24 padding-20 gap-10">
                       <h4 class="title-small on-surface-text" style={{ margin: 0 }}>
-                        Tablebase Syzygy (hasta 7 piezas)
+                        {tr('Syzygy Tablebase (up to 7 pieces)', 'Tablebase Syzygy (hasta 7 piezas)')}
                       </h4>
                       <Show
                         when={syz().data}
@@ -402,20 +432,26 @@ export function EndgamesModule() {
                           <p class="body-small outline-text" style={{ margin: 0 }}>
                             {syz().reason ||
                               (syz().offline
-                                ? 'Sin conexión para consultar Syzygy (las posiciones ya consultadas quedan en caché local).'
-                                : 'Syzygy solo cubre posiciones de 7 piezas o menos.')}
+                                ? tr(
+                                    'Offline — previously queried tablebase positions remain cached.',
+                                    'Sin conexión para consultar Syzygy (posiciones previas siguen en caché).'
+                                  )
+                                : tr(
+                                    'Syzygy covers positions with 7 pieces or fewer.',
+                                    'Syzygy solo cubre posiciones de 7 piezas o menos.'
+                                  ))}
                           </p>
                         }
                       >
                         {(data) => (
                           <div class="space-y-2">
                             <div class="body-small on-surface-variant-text">
-                              Evaluación exacta:{' '}
+                              {tr('Exact result:', 'Evaluación exacta:')}{' '}
                               <span class="status-chip" data-tone="primary">
                                 {data().category}
-                                <Show
-                                  when={data().dtm !== null}
-                                >{` · Mate en ${Math.abs(data().dtm!)}`}</Show>
+                                <Show when={data().dtm !== null}>
+                                  {` · ${tr('Mate in', 'Mate en')} ${Math.abs(data().dtm!)}`}
+                                </Show>
                               </span>
                             </div>
                             <div class="simple-container direction-column gap-4">

@@ -1,17 +1,12 @@
 import { Match, onCleanup, onMount, Switch } from 'solid-js';
 import { AppShell } from './components/layout/AppShell';
 import { AnalysisModule } from './modules/analysis/AnalysisModule';
-import { BooksModule } from './modules/books/BooksModule';
-import { CalculationModule } from './modules/calculation/CalculationModule';
 import { DashboardModule } from './modules/dashboard/DashboardModule';
-import { DatabaseModule } from './modules/database/DatabaseModule';
-import { EndgamesModule } from './modules/endgames/EndgamesModule';
-import { OpeningsModule } from './modules/openings/OpeningsModule';
+import { LibraryHubModule } from './modules/library/LibraryHubModule';
 import { PlayModule } from './modules/play/PlayModule';
 import { SettingsModule } from './modules/settings/SettingsModule';
-import { StudiesModule } from './modules/studies/StudiesModule';
-import { TacticsModule } from './modules/tactics/TacticsModule';
-import { activeModule, initDevandRuntime, loadBloodStatus, loadProfile } from './store/appStore';
+import { TrainHubModule } from './modules/train/TrainHubModule';
+import { activeDestination, initDevandRuntime, loadBloodStatus, loadProfile } from './store/appStore';
 
 export function App() {
   onMount(() => {
@@ -24,37 +19,22 @@ export function App() {
   return (
     <AppShell>
       <Switch fallback={<DashboardModule />}>
-        <Match when={activeModule() === 'dashboard'}>
+        <Match when={activeDestination() === 'home'}>
           <DashboardModule />
         </Match>
-        <Match when={activeModule() === 'analysis'}>
+        <Match when={activeDestination() === 'analyze'}>
           <AnalysisModule />
         </Match>
-        <Match when={activeModule() === 'tactics'}>
-          <TacticsModule />
-        </Match>
-        <Match when={activeModule() === 'openings'}>
-          <OpeningsModule />
-        </Match>
-        <Match when={activeModule() === 'endgames'}>
-          <EndgamesModule />
-        </Match>
-        <Match when={activeModule() === 'play'}>
+        <Match when={activeDestination() === 'play'}>
           <PlayModule />
         </Match>
-        <Match when={activeModule() === 'calculation'}>
-          <CalculationModule />
+        <Match when={activeDestination() === 'train'}>
+          <TrainHubModule />
         </Match>
-        <Match when={activeModule() === 'books'}>
-          <BooksModule />
+        <Match when={activeDestination() === 'library'}>
+          <LibraryHubModule />
         </Match>
-        <Match when={activeModule() === 'database'}>
-          <DatabaseModule />
-        </Match>
-        <Match when={activeModule() === 'studies'}>
-          <StudiesModule />
-        </Match>
-        <Match when={activeModule() === 'settings'}>
+        <Match when={activeDestination() === 'customize'}>
           <SettingsModule />
         </Match>
       </Switch>

@@ -1,4 +1,5 @@
 import {
+  APP_LANGUAGES,
   BOARD_ANIM_MS_OPTIONS,
   BOARD_COORDS_OPTIONS,
   BOARD_RADIUS_OPTIONS,
@@ -7,6 +8,7 @@ import {
   isBoardAnimMs,
   isBoardCoords,
   isBoardRadius,
+  isLanguage,
   isPieceSet,
   type LlmProvider,
   type NotationStyle,
@@ -62,6 +64,7 @@ function mapProfile(row: Record<string, unknown>): UserProfile {
     stage: Number(row.stage) as 1 | 2 | 3 | 4,
     dailyGoalMinutes: Number(row.daily_goal_minutes) as 30 | 45 | 60,
     notation: String(row.notation) as NotationStyle,
+    language: prefs.language,
     pieceSet: prefs.pieceSet,
     boardTheme: prefs.boardTheme,
     boardCoords: prefs.boardCoords,
@@ -105,8 +108,24 @@ export async function registerProfileRoutes(app: FastifyInstance): Promise<void>
       showDestinations: current.showDestinations,
       showLastMove: current.showLastMove,
       soundEnabled: current.soundEnabled,
+      language: current.language,
     };
     let prefsDirty = false;
+
+    if (body.language !== undefined) {
+      const normalized =
+        typeof body.language === 'string' ? body.language.trim().toLowerCase() : body.language;
+      if (!isLanguage(normalized)) {
+        return sendApiError(
+          reply,
+          400,
+          'INVALID_ARGS',
+          `Invalid language. Allowed values: ${APP_LANGUAGES.join(', ')}.`
+        );
+      }
+      nextPrefs.language = normalized;
+      prefsDirty = true;
+    }
 
     if (body.pieceSet !== undefined) {
       const normalized =

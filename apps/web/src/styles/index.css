@@ -1,9 +1,9 @@
 /* ==========================================================================
-   DevandChess × devand-ui — Orden determinista de capas @layer
-   Tailwind Preflight vive en @layer base ANTES de las capas de devand-ui
-   (NO importar devand-ui/reset.css junto a Tailwind v4).
-   Chessground base + 7 piece sets viven en @layer base para no pisar
-   @layer components (10 temas de tablero y coordenadas).
+   DevandChess × devand-ui — Deterministic @layer cascade order
+   Tailwind Preflight lives in @layer base BEFORE devand-ui layers
+   (NEVER import devand-ui/reset.css alongside Tailwind v4).
+   Chessground base + 14 piece sets live in @layer base so @layer components
+   (18 board themes and corner coordinates) are never overridden.
    ========================================================================== */
 @layer theme, base, reset, tokens, themes, atomic, presets, motion, nav, components, showcase, utilities;
 
@@ -21,7 +21,7 @@
 
 @layer themes {
   :root {
-    /* Alias semánticos de DevandChess conectados 1:1 a los tokens M3 de devand-ui */
+    /* Semantic DevandChess aliases bound 1:1 to devand-ui M3 tokens */
     --bg-canvas: var(--md-sys-color-background);
     --bg-surface: var(--md-sys-color-surface-container-low);
     --bg-elevated: var(--md-sys-color-surface-container);
@@ -39,12 +39,12 @@
     --accent-soft: color-mix(in oklab, var(--md-sys-color-primary-container) 16%, transparent);
     --accent-ink: var(--md-sys-color-on-primary-container);
 
-    /* Semántica de los tres motores calibrada para los 19 temas Claro/Oscuro */
+    /* Three-engine accent colors calibrated for all 19 Light/Dark themes */
     --engine-sf: light-dark(#146c2e, #6dd58c);
     --engine-lc0: light-dark(#6c2bd9, #d2bcff);
     --engine-maia: light-dark(#0058c0, #8bc4ff);
 
-    /* Estados semánticos conectados a devand-ui */
+    /* Semantic states */
     --state-good: var(--md-sys-color-success);
     --state-warn: var(--md-sys-color-alert);
     --state-danger: var(--md-sys-color-error);
@@ -79,7 +79,7 @@
 }
 
 @layer nav {
-  /* Scroll interno limpio para los módulos de DevandChess en sidebars desktop */
+  /* Clean sidebar scroll for desktop nav styles */
   @media only screen and (min-width: 680px) {
     .app-nav:is(.style-1, .style-2, .style-4, .style-5, .style-6, .style-7) {
       overflow-y: auto;
@@ -89,24 +89,29 @@
       display: none;
     }
 
-    /* En style-7 (Tunnel), compactar levemente para conservar el efecto wave :has(+*:hover) */
+    /* Tunnel wave sizing for 6 airy links */
     .app-nav.style-7 button.nav-button {
-      block-size: 36px;
-      font-size: 18px;
+      block-size: 40px;
+      font-size: 19px;
     }
     .app-nav.style-7 button.nav-button[active="true"] {
-      font-size: 21px;
+      font-size: 22px;
     }
 
-    /* En style-5 (Tasks rail 80px), asegurar que los iconos 48px entren cómodos */
+    /* Tasks rail (style-5): comfortable icon buttons */
     .app-nav.style-5 button.nav-button {
-      inline-size: 48px;
-      block-size: 48px;
-      border-radius: 24px;
+      inline-size: 50px;
+      block-size: 50px;
+      border-radius: 25px;
+    }
+
+    /* Hide the subtle Alpha pill in compact icon/dock/tunnel nav modes */
+    .app-nav:is(.style-2, .style-3, .style-5, .style-7) .dc-alpha-pill {
+      display: none;
     }
   }
 
-  /* Holgura inferior y respiración de iconos en móvil <= 680px */
+  /* Mobile <= 680px breathing room and clean 5+1 bottom dock */
   @media only screen and (max-width: 680px) {
     .app-view-content {
       padding-block-end: calc(96px + env(safe-area-inset-bottom, 0px));
@@ -114,7 +119,7 @@
     .app-nav.mobile-style-1 .nav-buttons-container {
       overflow-x: hidden;
     }
-    .app-nav.mobile-style-1 .nav-buttons-container .nav-button:nth-child(n + 5) {
+    .app-nav.mobile-style-1 .nav-buttons-container .nav-button:nth-child(n + 6) {
       display: none;
     }
     .pretty-tabs.size-sm .pretty-tabs__tab {
@@ -124,18 +129,39 @@
     }
   }
 
-  /* Marca DevandChess en el rail/sidebar */
+  /* Brand mark inside rail/sidebar */
   .dc-brand-icon {
     inline-size: 28px;
     block-size: 28px;
     border-radius: 8px;
     object-fit: cover;
     flex-shrink: 0;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+  }
+
+  .dc-alpha-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1.3;
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface-variant);
+    flex-shrink: 0;
   }
 }
 
 @layer components {
+  /* Keep active dock pill harmonized with primary palette (avoids tertiary purple clash on obsidian) */
+  .app-nav.mobile-style-1 button.nav-button[active="true"],
+  .app-nav.style-3 button.nav-button[active="true"] {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
+
   .font-serif-editorial {
     font-family: var(--app-editor-font);
     letter-spacing: -0.025em;
@@ -145,7 +171,7 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Integración armónica de superficies DevandChess con tokens devand-ui */
+  /* Harmonized surfaces wired to devand-ui tokens */
   .escaque-surface {
     border-radius: 24px;
     background: var(--md-sys-color-surface-container-low);
@@ -170,7 +196,45 @@
     color: var(--md-sys-color-on-surface-variant);
   }
 
-  /* Scrollbars discretas */
+  /* Crisp segmented EN | ES language switcher in top bar */
+  .dc-lang-switch {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 999px;
+    background: var(--md-sys-color-surface-container);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--md-sys-color-outline-variant) 40%, transparent) inset;
+  }
+
+  .dc-lang-switch__btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 32px;
+    block-size: 26px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background calc(150ms * var(--motion-scale, 1)) ease,
+      color calc(150ms * var(--motion-scale, 1)) ease;
+  }
+
+  .dc-lang-switch__btn:hover {
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .dc-lang-switch__btn[aria-pressed="true"] {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }
+
+  /* Subtle scrollbars */
   ::-webkit-scrollbar {
     width: 7px;
     height: 7px;
@@ -185,7 +249,7 @@
     border-radius: 99px;
   }
 
-  /* ==================== MARCO Y RADIO DE TABLERO CHESSGROUND ==================== */
+  /* ==================== CHESSGROUND FRAME & RADIUS ==================== */
   .escaque-board-outer {
     position: relative;
     width: 100%;
@@ -202,7 +266,7 @@
     overflow: hidden;
     box-shadow:
       0 0 0 1px var(--md-sys-color-outline-variant),
-      0 14px 36px rgba(0, 0, 0, 0.24);
+      0 14px 36px rgba(0, 0, 0, 0.22);
     transition:
       border-radius calc(0.22s * var(--motion-scale, 1)) var(--ease-out),
       box-shadow calc(0.24s * var(--motion-scale, 1)) var(--ease-out);
@@ -229,22 +293,22 @@
     border-radius: 22px;
   }
 
-  /* ==================== 10 TEMAS CURADOS DE TABLERO CHESSGROUND ==================== */
-  /* 1. Hielo Azul (default insignia DevandChess) */
+  /* ==================== 18 CURATED CHESSGROUND BOARD THEMES ==================== */
+  /* 1. Nordic Ice (Hielo Azul — flagship default) */
   .board-theme-hielo cg-board {
     background-color: #dee3e6;
     background-image: repeating-conic-gradient(#8ca2ad 0% 25%, #dee3e6 0% 50%);
     background-size: 25% 25%;
   }
 
-  /* 2. Piedra y Marfil */
+  /* 2. Stone & Ivory (Piedra y Marfil) */
   .board-theme-piedra cg-board {
     background-color: #d8d3c8;
     background-image: repeating-conic-gradient(#6e747d 0% 25%, #d8d3c8 0% 50%);
     background-size: 25% 25%;
   }
 
-  /* 3. Madera de Nogal */
+  /* 3. Walnut Wood (Madera de Nogal) */
   .board-theme-nogal cg-board,
   .board-theme-walnut cg-board {
     background-color: #e6d5b8;
@@ -252,16 +316,15 @@
     background-size: 25% 25%;
   }
 
-  /* 4. Torneo Esmeralda */
+  /* 4. Emerald Club (Torneo Esmeralda) */
   .board-theme-esmeralda cg-board,
-  .board-theme-olivo cg-board,
   .board-theme-emerald cg-board {
     background-color: #e4e8d8;
     background-image: repeating-conic-gradient(#56775a 0% 25%, #e4e8d8 0% 50%);
     background-size: 25% 25%;
   }
 
-  /* 5. Pizarra Azul */
+  /* 5. Slate Blue (Pizarra Azul) */
   .board-theme-pizarra cg-board,
   .board-theme-slate cg-board {
     background-color: #cfd7de;
@@ -269,42 +332,99 @@
     background-size: 25% 25%;
   }
 
-  /* 6. Obsidiana Mate */
+  /* 6. Matte Obsidian (Obsidiana Mate) */
   .board-theme-obsidiana cg-board {
     background-color: #9ba3af;
     background-image: repeating-conic-gradient(#383f4a 0% 25%, #9ba3af 0% 50%);
     background-size: 25% 25%;
   }
 
-  /* 7. Mármol Clásico */
+  /* 7. Classic Marble (Mármol Clásico) */
   .board-theme-marmol cg-board {
     background-color: #ebe8e2;
     background-image: repeating-conic-gradient(#7d828a 0% 25%, #ebe8e2 0% 50%);
     background-size: 25% 25%;
   }
 
-  /* 8. Cobre Tostado */
+  /* 8. Burnished Copper (Cobre Tostado) */
   .board-theme-cobre cg-board {
     background-color: #ebd9c7;
     background-image: repeating-conic-gradient(#9c5c38 0% 25%, #ebd9c7 0% 50%);
     background-size: 25% 25%;
   }
 
-  /* 9. Bosque Nórdico */
+  /* 9. Nordic Forest (Bosque Nórdico) */
   .board-theme-bosque cg-board {
     background-color: #d7dfd2;
     background-image: repeating-conic-gradient(#3f6351 0% 25%, #d7dfd2 0% 50%);
     background-size: 25% 25%;
   }
 
-  /* 10. Arena del Desierto */
+  /* 10. Warm Sand (Arena) */
   .board-theme-arena cg-board {
     background-color: #efe1c6;
     background-image: repeating-conic-gradient(#b48957 0% 25%, #efe1c6 0% 50%);
     background-size: 25% 25%;
   }
 
-  /* ==================== COORDENADAS: CORNERS / OUTSIDE / HIDDEN ==================== */
+  /* 11. Tournament Olive (Oliva Torneo) */
+  .board-theme-oliva cg-board,
+  .board-theme-olivo cg-board {
+    background-color: #eeeed2;
+    background-image: repeating-conic-gradient(#769656 0% 25%, #eeeed2 0% 50%);
+    background-size: 25% 25%;
+  }
+
+  /* 12. Classic Cherry Wood (Cerezo Clásico) */
+  .board-theme-cerezo cg-board {
+    background-color: #f0d9b5;
+    background-image: repeating-conic-gradient(#b58863 0% 25%, #f0d9b5 0% 50%);
+    background-size: 25% 25%;
+  }
+
+  /* 13. Midnight Indigo (Índigo Nocturno) */
+  .board-theme-indigo cg-board {
+    background-color: #dbe4f0;
+    background-image: repeating-conic-gradient(#4c648c 0% 25%, #dbe4f0 0% 50%);
+    background-size: 25% 25%;
+  }
+
+  /* 14. Royal Rosewood (Caoba Real) */
+  .board-theme-caoba cg-board {
+    background-color: #ebd7c5;
+    background-image: repeating-conic-gradient(#8c4a3c 0% 25%, #ebd7c5 0% 50%);
+    background-size: 25% 25%;
+  }
+
+  /* 15. Minimal Graphite (Grafito Minimal) */
+  .board-theme-grafito cg-board {
+    background-color: #d8dadf;
+    background-image: repeating-conic-gradient(#5d626e 0% 25%, #d8dadf 0% 50%);
+    background-size: 25% 25%;
+  }
+
+  /* 16. Editorial Linen (Lino Editorial) */
+  .board-theme-lino cg-board {
+    background-color: #f4efe6;
+    background-image: repeating-conic-gradient(#a89f91 0% 25%, #f4efe6 0% 50%);
+    background-size: 25% 25%;
+  }
+
+  /* 17. Deep Ocean (Océano Profundo) */
+  .board-theme-oceano cg-board {
+    background-color: #d9ebf2;
+    background-image: repeating-conic-gradient(#3e748d 0% 25%, #d9ebf2 0% 50%);
+    background-size: 25% 25%;
+  }
+
+  /* 18. Warm Terracotta (Terracota Cálida) */
+  .board-theme-terracota cg-board {
+    background-color: #f2dfd3;
+    background-image: repeating-conic-gradient(#b86c52 0% 25%, #f2dfd3 0% 50%);
+    background-size: 25% 25%;
+  }
+
+  /* ==================== COORDINATES: CORNERS / OUTSIDE / HIDDEN ==================== */
   .cg-wrap coords {
     z-index: 3;
     font-family: var(--app-mono-font);
@@ -349,7 +469,7 @@
     padding: 0 4px 2px 0;
   }
 
-  /* Coordenadas en el exterior del marco */
+  /* Outside coordinates */
   .board-coords-outside .cg-wrap coords {
     color: var(--md-sys-color-on-surface-variant);
     text-shadow: none;
@@ -386,7 +506,7 @@
     display: none;
   }
 
-  /* Destacados del tablero */
+  /* Board highlights */
   .cg-wrap square.last-move {
     background-color: rgba(246, 206, 70, 0.52);
   }
@@ -421,7 +541,7 @@
     );
   }
 
-  /* Modo a ciegas */
+  /* Blindfold mode */
   .blindfold-board .cg-wrap piece {
     opacity: 0.035;
     transition: opacity calc(180ms * var(--motion-scale, 1)) var(--ease-smooth-out);
@@ -499,7 +619,7 @@
     color: var(--md-sys-color-error);
   }
 
-  /* ==================== EXPLORER W/D/L BARRA 3 SEGMENTOS ==================== */
+  /* ==================== EXPLORER W/D/L 3-SEGMENT BAR ==================== */
   .dc-wdl-bar {
     display: flex;
     block-size: 18px;
@@ -619,7 +739,7 @@
     font-size: 13px;
   }
 
-  /* ==================== PIECE & BOARD SWATCH CARDS ==================== */
+  /* ==================== PIECE, BOARD & PRESET SWATCH CARDS ==================== */
   .dc-swatch-card {
     display: flex;
     flex-direction: column;
@@ -646,5 +766,59 @@
   .dc-swatch-card[data-active="true"] {
     background: color-mix(in oklab, var(--md-sys-color-primary-container) 22%, var(--md-sys-color-background));
     box-shadow: 0 0 0 2px var(--md-sys-color-primary) inset;
+  }
+
+  .dc-preset-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 18px;
+    border: none;
+    background: var(--md-sys-color-background);
+    color: var(--md-sys-color-on-surface);
+    box-shadow: 0 0 0 1px var(--md-sys-color-surface-container-high) inset;
+    cursor: pointer;
+    text-align: start;
+    transition:
+      transform calc(160ms * var(--motion-scale, 1)) var(--ease-out),
+      box-shadow calc(160ms * var(--motion-scale, 1)) ease,
+      background calc(160ms * var(--motion-scale, 1)) ease;
+  }
+
+  .dc-preset-card:hover {
+    background: var(--md-sys-color-surface-container);
+    transform: translateY(-1px);
+  }
+
+  .dc-preset-card[data-active="true"] {
+    background: color-mix(in oklab, var(--md-sys-color-primary-container) 20%, var(--md-sys-color-background));
+    box-shadow: 0 0 0 2px var(--md-sys-color-primary) inset;
+  }
+
+  .dc-filter-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: none;
+    background: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      background calc(140ms * var(--motion-scale, 1)) ease,
+      color calc(140ms * var(--motion-scale, 1)) ease;
+  }
+
+  .dc-filter-pill:hover {
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .dc-filter-pill[aria-pressed="true"] {
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
   }
 }

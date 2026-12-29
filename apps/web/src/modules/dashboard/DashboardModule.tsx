@@ -1,16 +1,18 @@
 import { Chess } from 'chess.js';
 import {
   ArrowRight,
-  Award,
   CheckCircle2,
   Circle,
   Compass,
   Flame,
-  GraduationCap,
+  Microscope,
+  Palette,
   Play,
   Sparkles,
+  Swords,
+  Target,
 } from 'lucide-solid';
-import { createSignal, For, onMount, Show } from 'solid-js';
+import { createMemo, createSignal, For, onMount, Show } from 'solid-js';
 import { ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { SkillRadar } from '../../components/charts/SkillRadar';
 import {
@@ -22,12 +24,13 @@ import {
   DuTiltCard,
 } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
+import { localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import {
-  bloodStatus,
   boardPrefs,
   loadProfile,
   type NavModule,
+  openCustomizeTab,
   setModule,
   showToast,
   updateProfile,
@@ -58,7 +61,6 @@ interface DashboardData {
     stage: number;
     title: string;
     eloRange: string;
-    mexicanContext: string;
     focus: string;
     weeklySplit: {
       tacticsPct: number;
@@ -71,7 +73,6 @@ interface DashboardData {
     stage: number;
     title: string;
     eloRange: string;
-    mexicanContext: string;
     focus: string;
     weeklySplit: {
       tacticsPct: number;
@@ -83,16 +84,10 @@ interface DashboardData {
   todayLog: {
     puzzles_solved?: number;
     puzzlesSolved?: number;
-    puzzles_correct?: number;
-    puzzlesCorrect?: number;
     fsrs_reviews?: number;
     fsrsReviews?: number;
-    endgames_practiced?: number;
-    endgamesPracticed?: number;
     sparring_games?: number;
     sparringGames?: number;
-    study_minutes?: number;
-    studyMinutes?: number;
   };
   routine?: RoutineItem[];
   dailyRoutine?: RoutineItem[];
@@ -108,36 +103,10 @@ interface DashboardData {
     dueFsrsTotal: number;
     dueRepertoire: number;
     dueBlunders: number;
-    totalPuzzlesDb: number;
-    totalEcoDb: number;
-    totalGamesDb: number;
     completedEndgames: number;
     totalEndgames: number;
-    completedCurriculum: number;
-    totalCurriculum: number;
-    woodpeckerActive: number;
   };
   dueFsrsCount?: number;
-  mexicanGuide?: {
-    title: string;
-    ratingEquivalences: Array<{
-      band: string;
-      chesscomRapid: string;
-      lichessRapid: string;
-      fideFenamac: string;
-    }>;
-    otbTips: string[];
-  };
-  mexicoGuide?: {
-    title: string;
-    ratingEquivalences: Array<{
-      band: string;
-      chesscomRapid: string;
-      lichessRapid: string;
-      fideFenamac: string;
-    }>;
-    otbTips: string[];
-  };
 }
 
 interface CurriculumLesson {
@@ -157,7 +126,6 @@ interface CurriculumStage {
   stage: 1 | 2 | 3 | 4;
   title: string;
   eloRange: string;
-  mexicanContext: string;
   focus: string;
   lessons?: CurriculumLesson[];
 }
@@ -202,22 +170,8 @@ interface DiagnosticResult {
   }>;
 }
 
-const DEFAULT_STAGE_META = {
-  stage: 1,
-  title: 'Fundamentos sólidos y juego sin piezas sueltas',
-  eloRange: '0 a 900 ELO',
-  mexicanContext: 'Primera fuerza principiante',
-  focus: 'Desarrollar con orden, enrocar temprano y eliminar descuidos tácticos de una jugada.',
-  weeklySplit: {
-    tacticsPct: 40,
-    sparringAndReviewPct: 30,
-    endgamesPct: 15,
-    openingsAndStrategyPct: 15,
-  },
-};
-
 export function DashboardModule() {
-  const [tab, setTab] = createSignal<'today' | 'roadmap' | 'diagnostic' | 'mexico'>('today');
+  const [tab, setTab] = createSignal<'overview' | 'plan' | 'diagnostic'>('overview');
   const [dash, setDash] = createSignal<DashboardData | null>(null);
   const [curriculum, setCurriculum] = createSignal<CurriculumData | null>(null);
   const [selectedStage, setSelectedStage] = createSignal<1 | 2 | 3 | 4>(1);
@@ -242,7 +196,11 @@ export function DashboardModule() {
       setCurriculum(c);
       setSelectedStage(d.profile.stage);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'No se pudo cargar el panel.');
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : tr('Could not load home overview.', 'No se pudo cargar el inicio.')
+      );
     }
   };
 
@@ -250,9 +208,7 @@ export function DashboardModule() {
     void refreshAll();
   });
 
-  const stageMeta = () => dash()?.stageMeta ?? dash()?.stageSummary ?? DEFAULT_STAGE_META;
   const routineList = () => dash()?.routine ?? dash()?.dailyRoutine ?? [];
-  const mxGuide = () => dash()?.mexicanGuide ?? dash()?.mexicoGuide;
   const allLessons = (): CurriculumLesson[] => {
     const cur = curriculum();
     if (!cur) return [];
@@ -282,7 +238,12 @@ export function DashboardModule() {
       diagStartAt = Date.now();
       setTab('diagnostic');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'No se pudo iniciar el diagnóstico.', 'err');
+      showToast(
+        err instanceof Error
+          ? err.message
+          : tr('Could not start level check.', 'No se pudo iniciar la evaluación.'),
+        'err'
+      );
     }
   };
 
@@ -314,8 +275,13 @@ export function DashboardModule() {
       playChessSound('finish', boardPrefs().soundEnabled);
       await loadProfile();
       await refreshAll();
-      const assigned = result.assignedStage ?? result.stage ?? 1;
-      showToast(`Diagnóstico completado: ${result.estimatedElo} ELO estimado (Etapa ${assigned})`, 'ok');
+      showToast(
+        tr(
+          `Level check complete: ~${result.estimatedElo} Elo`,
+          `Evaluación completada: ~${result.estimatedElo} ELO`
+        ),
+        'ok'
+      );
     }
   };
 
@@ -330,7 +296,72 @@ export function DashboardModule() {
   };
 
   const solvedToday = () => dash()?.todayLog.puzzles_solved ?? dash()?.todayLog.puzzlesSolved ?? 0;
-  const fsrsToday = () => dash()?.todayLog.fsrs_reviews ?? dash()?.todayLog.fsrsReviews ?? 0;
+  const dueFsrs = () => dash()?.counts?.dueFsrsTotal ?? dash()?.dueFsrsCount ?? 0;
+
+  const routineTitle = (item: RoutineItem): string => {
+    switch (item.id) {
+      case 'daily-fsrs':
+        return item.target > 0
+          ? tr(`Spaced review (${item.target} due)`, `Repaso FSRS (${item.target} pendientes)`)
+          : tr('Spaced review (all caught up)', 'Repaso FSRS (al día)');
+      case 'daily-tactics':
+        return tr(
+          `Tactics & puzzles (${item.target} exercises)`,
+          `Táctica / Woodpecker (${item.target} ejercicios)`
+        );
+      case 'daily-endgame':
+        return tr(
+          `Endgame practice (${item.target} ${item.target === 1 ? 'position' : 'positions'})`,
+          `Práctica de finales (${item.target} ${item.target === 1 ? 'posición' : 'posiciones'})`
+        );
+      case 'daily-sparring':
+        return tr('Play a focus game vs Maia-3 + review', '1 partida seria vs Maia-3 + revisión');
+      default:
+        return item.title;
+    }
+  };
+
+  const quickStartCards = createMemo(() => [
+    {
+      id: 'analyze',
+      title: tr('Analyze a Game', 'Analizar partida'),
+      desc: tr(
+        'Open a clean board with Stockfish, Lc0, Maia-3, and an opening explorer.',
+        'Abre un tablero limpio con Stockfish, Lc0, Maia-3 y explorador de aperturas.'
+      ),
+      cta: tr('Open Analyze', 'Ir a Analizar'),
+      icon: Microscope,
+      onClick: () => setModule('analyze'),
+    },
+    {
+      id: 'play',
+      title: tr('Play a Game', 'Jugar una partida'),
+      desc: tr(
+        'Start a relaxed sparring match against human-like Maia-3 or Stockfish.',
+        'Empieza una partida tranquila contra Maia-3 humano o Stockfish.'
+      ),
+      cta: tr('Play Now', 'Jugar ahora'),
+      icon: Swords,
+      onClick: () => setModule('play'),
+    },
+    {
+      id: 'puzzles',
+      title: tr('Solve Puzzles', 'Resolver puzzles'),
+      desc: tr(
+        'Sharpen your tactics offline with adaptive puzzles, Woodpecker, or Storm.',
+        'Afina tu táctica sin conexión con puzzles adaptativos, Woodpecker o Storm.'
+      ),
+      cta: tr('Start Puzzles', 'Ir a Puzzles'),
+      icon: Target,
+      onClick: () => setModule('tactics'),
+    },
+  ]);
+
+  const greetingName = () => {
+    const raw = dash()?.profile.displayName?.trim();
+    if (!raw || raw.toLowerCase() === 'jugador' || raw.toLowerCase() === 'player') return '';
+    return `, ${raw}`;
+  };
 
   return (
     <Show
@@ -338,153 +369,142 @@ export function DashboardModule() {
       fallback={
         <div class="content-box surface-container-low border-radius-24 padding-32 align-center justify-center">
           <Show when={!loadError()} fallback={<p class="body-medium error-text">{loadError()}</p>}>
-            <DuMatrixThinking label="Cargando tu entorno de entrenamiento local..." />
+            <DuMatrixThinking label={tr('Loading your chess studio...', 'Cargando tu estudio local...')} />
           </Show>
         </div>
       }
     >
       {(data) => (
         <div class="space-y-6">
-          {/* Cabecera editorial + PrettyTabs devand-ui */}
-          <div class="flex flex-col gap-4 pb-2 sm:flex-row sm:items-end sm:justify-between">
+          {/* Calm greeting + uncluttered view switcher */}
+          <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <h2 class="headline-small on-background-text" style={{ margin: 0 }}>
-                {stageMeta().title}
+                {tr(`Welcome back${greetingName()}`, `Hola de nuevo${greetingName()}`)}
               </h2>
-              <p class="body-medium on-surface-variant-text mt-1 max-w-2xl" style={{ margin: '4px 0 0' }}>
-                {stageMeta().focus}
+              <p class="body-medium on-surface-variant-text mt-1" style={{ margin: '4px 0 0' }}>
+                {tr(
+                  'Pick up a game, study a position, or solve a few puzzles at your own pace.',
+                  'Analiza una posición, juega una partida o resuelve puzzles a tu ritmo.'
+                )}
               </p>
             </div>
 
             <DuPrettyTabs
               size="sm"
-              ariaLabel="Secciones del panel diario"
+              ariaLabel={tr('Home views', 'Vistas de inicio')}
               value={tab()}
               onChange={(next) =>
                 next === 'diagnostic' && diagQuestions().length === 0 ? void startDiagnostic() : setTab(next)
               }
               options={[
-                { id: 'today', label: 'Hoy' },
-                { id: 'roadmap', label: 'Ruta 4 etapas' },
-                { id: 'diagnostic', label: 'Diagnóstico' },
-                { id: 'mexico', label: 'Guía MX' },
+                { id: 'overview', label: tr('Overview', 'Resumen') },
+                { id: 'plan', label: tr('Daily Plan', 'Plan diario') },
+                { id: 'diagnostic', label: tr('Level Check', 'Evaluación') },
               ]}
             />
           </div>
 
-          {/* ==================== TAB HOY ==================== */}
-          <Show when={tab() === 'today'}>
+          {/* ==================== TAB 1: CALM OVERVIEW ==================== */}
+          <Show when={tab() === 'overview'}>
             <div class="space-y-6">
-              <Show when={!data().profile.diagnosticCompleted}>
-                <div class="pretty-bg" style={{ 'min-block-size': 'auto', '--energy': '0.55' }}>
-                  <div class="pretty-bg__noise" aria-hidden="true" />
-                  <div class="pretty-bg__content flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <span class="status-chip mb-2" data-tone="primary">
-                        Calibración inicial recomendada
-                      </span>
-                      <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                        Calibra tu punto de partida en 3 minutos
-                      </h3>
-                      <p class="body-medium on-surface-variant-text mt-1 max-w-2xl" style={{ margin: 0 }}>
-                        Resuelve 12 posiciones progresivas (táctica, mates, finales y estrategia) para
-                        calibrar tu ELO inicial, tu etapa y los puzzles automáticos de DuckDB.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void startDiagnostic()}
-                      class="style-7 rounded primary-container on-primary-container-text variant-bright animation-spring-pop anim-shimmer-sweep anim-ripple shrink-0"
-                    >
-                      <Sparkles class="h-4 w-4" />
-                      <span>Iniciar diagnóstico</span>
-                    </button>
-                  </div>
-                </div>
-              </Show>
+              {/* 3 Clear Quick-Start Cards */}
+              <DuFlowGroup class="grid grid-cols-1 gap-4 md:grid-cols-3" stagger={50}>
+                <For each={quickStartCards()}>
+                  {(card) => {
+                    const Icon = card.icon;
+                    return (
+                      <DuTiltCard
+                        class="padding-24 cursor-pointer flex flex-col justify-between gap-5"
+                        onClick={card.onClick}
+                      >
+                        <div class="space-y-3">
+                          <div
+                            class="inline-flex h-10 w-10 items-center justify-center rounded-2xl"
+                            style={{
+                              background: 'var(--md-sys-color-primary-container)',
+                              color: 'var(--md-sys-color-on-primary-container)',
+                            }}
+                          >
+                            <Icon class="h-5 w-5" />
+                          </div>
+                          <div>
+                            <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                              {card.title}
+                            </h3>
+                            <p class="body-small on-surface-variant-text mt-1.5" style={{ margin: 0 }}>
+                              {card.desc}
+                            </p>
+                          </div>
+                        </div>
 
-              {/* 4 KPI Cards con DuTiltCard 3D + Glare + DuRollingNumber + flowIn stagger */}
-              <DuFlowGroup class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" stagger={55}>
-                <DuTiltCard class="padding-20">
-                  <div class="label-medium outline-text">Nivel estimado</div>
-                  <div class="mt-2 flex items-baseline justify-between gap-2">
-                    <span class="headline-medium on-surface-text tabular-nums">
-                      <DuRollingNumber value={data().profile.estimatedElo} />
-                    </span>
-                    <span class="status-chip" data-tone="primary">
-                      Etapa {data().profile.stage}/4
-                    </span>
-                  </div>
-                  <div class="body-small on-surface-variant-text mt-2">{stageMeta().eloRange}</div>
-                </DuTiltCard>
-
-                <DuTiltCard class="padding-20">
-                  <div class="label-medium outline-text">Rating táctico Parquet</div>
-                  <div class="mt-2 flex items-baseline justify-between gap-2">
-                    <span class="headline-medium on-surface-text tabular-nums">
-                      <DuRollingNumber value={data().profile.tacticalRating} />
-                    </span>
-                    <span class="body-small outline-text tabular-nums">
-                      {(data().counts?.totalPuzzlesDb ?? 50000).toLocaleString('es-MX')} puzzles
-                    </span>
-                  </div>
-                  <div class="body-small on-surface-variant-text mt-2 tabular-nums">
-                    Hoy: {solvedToday()} resueltos
-                  </div>
-                </DuTiltCard>
-
-                <DuTiltCard class="padding-20">
-                  <div class="label-medium outline-text">Cola de repaso FSRS</div>
-                  <div class="mt-2 flex items-baseline justify-between gap-2">
-                    <span class="headline-medium on-surface-text tabular-nums">
-                      <DuRollingNumber value={data().counts?.dueFsrsTotal ?? data().dueFsrsCount ?? 0} />
-                    </span>
-                    <span class="body-small outline-text tabular-nums">
-                      {data().counts?.dueRepertoire ?? 0} apert. · {data().counts?.dueBlunders ?? 0} errores
-                    </span>
-                  </div>
-                  <div class="body-small on-surface-variant-text mt-2 tabular-nums">
-                    Repasadas hoy: {fsrsToday()}
-                  </div>
-                </DuTiltCard>
-
-                <DuTiltCard class="padding-20">
-                  <div class="label-medium outline-text">Constancia y núcleo</div>
-                  <div class="mt-2 flex items-baseline justify-between gap-2">
-                    <span class="headline-medium on-surface-text inline-flex items-center gap-1.5 tabular-nums">
-                      <Flame class="h-5 w-5 primary-text" />
-                      <DuRollingNumber value={data().profile.streakDays} />
-                      <span class="title-medium">d</span>
-                    </span>
-                    <span class="body-small outline-text tabular-nums">
-                      {(data().counts?.totalEcoDb ?? 3865).toLocaleString('es-MX')} ECO
-                    </span>
-                  </div>
-                  <div class="body-small on-surface-variant-text mt-2 truncate tabular-nums">
-                    {bloodStatus()?.mode === 'blood-native'
-                      ? `Blood Core nativo (${bloodStatus()?.pingMs ?? 0} ms)`
-                      : 'Núcleo local listo'}
-                    {` · ${data().counts?.completedEndgames ?? 0}/${data().counts?.totalEndgames ?? 32} finales`}
-                  </div>
-                </DuTiltCard>
+                        <div class="inline-flex items-center gap-1.5 label-large primary-text">
+                          <span>{card.cta}</span>
+                          <ArrowRight class="h-4 w-4" />
+                        </div>
+                      </DuTiltCard>
+                    );
+                  }}
+                </For>
               </DuFlowGroup>
 
-              {/* Rutina Diaria + SkillRadar */}
-              <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                <section class="content-box surface-container-low border-radius-24 padding-20 gap-16 lg:col-span-8">
+              {/* Lightweight Progress Strip */}
+              <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div class="content-box surface-container-low border-radius-20 padding-16 gap-4">
+                  <span class="body-small outline-text">{tr('Tactical rating', 'Rating táctico')}</span>
+                  <span class="headline-small on-surface-text tabular-nums">
+                    <DuRollingNumber value={data().profile.tacticalRating} />
+                  </span>
+                </div>
+
+                <div class="content-box surface-container-low border-radius-20 padding-16 gap-4">
+                  <span class="body-small outline-text">{tr('Puzzles today', 'Puzzles hoy')}</span>
+                  <span class="headline-small on-surface-text tabular-nums">
+                    <DuRollingNumber value={solvedToday()} />
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setModule('tactics')}
+                  class="content-box surface-container-low border-radius-20 padding-16 gap-4 text-left cursor-pointer transition-colors hover:bg-[var(--md-sys-color-surface-container)]"
+                  style={{ border: 'none' }}
+                >
+                  <span class="body-small outline-text">{tr('Due reviews', 'Repasos pendientes')}</span>
+                  <span class="headline-small on-surface-text tabular-nums">
+                    <DuRollingNumber value={dueFsrs()} />
+                  </span>
+                </button>
+
+                <div class="content-box surface-container-low border-radius-20 padding-16 gap-4">
+                  <span class="body-small outline-text">{tr('Daily streak', 'Racha diaria')}</span>
+                  <span class="headline-small on-surface-text inline-flex items-center gap-1.5 tabular-nums">
+                    <Flame class="h-5 w-5 primary-text" />
+                    <DuRollingNumber value={data().profile.streakDays} />
+                    <span class="title-small on-surface-variant-text">
+                      {data().profile.streakDays === 1 ? tr('day', 'día') : tr('days', 'días')}
+                    </span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Quiet Personalize + Optional Level Check row */}
+              <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div class="content-box surface-container-low border-radius-24 padding-20 justify-between gap-12 lg:col-span-7">
                   <div class="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                        Sesión guiada de hoy
+                        {tr("Today's focus", 'Enfoque de hoy')}
                       </h3>
-                      <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                        Ciclo cerrado para adulto: memoria FSRS, patrones Woodpecker, finales prácticos y
-                        sparring humano.
+                      <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
+                        {tr(
+                          'A gentle checklist that adapts to your chosen daily pace.',
+                          'Una lista ligera adaptada al tiempo que quieras dedicar hoy.'
+                        )}
                       </p>
                     </div>
-
                     <DuPrettyChoice
-                      ariaLabel="Duración de sesión diaria"
+                      ariaLabel={tr('Daily study goal', 'Meta diaria de estudio')}
                       value={String(data().profile.dailyGoalMinutes)}
                       onChange={(val) => void setGoalMinutes(Number(val) as 30 | 45 | 60)}
                       options={[
@@ -496,44 +516,40 @@ export function DashboardModule() {
                   </div>
 
                   <div class="simple-container direction-column gap-8">
-                    <For each={routineList()}>
+                    <For each={routineList().slice(0, 4)}>
                       {(item) => {
                         const pct = () =>
                           Math.min(100, Math.round((item.progress / Math.max(1, item.target)) * 100));
                         return (
-                          <div class="content-box background border-radius-20 padding-16 gap-8">
-                            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                              <div class="flex items-start gap-3">
+                          <div
+                            class="content-box background border-radius-16 padding-14 gap-8"
+                            style={{ padding: '14px' }}
+                          >
+                            <div class="flex items-center justify-between gap-3">
+                              <div class="flex items-center gap-2.5 min-w-0">
                                 <Show
                                   when={item.done}
-                                  fallback={<Circle class="mt-0.5 h-5 w-5 shrink-0 outline-text" />}
+                                  fallback={<Circle class="h-4 w-4 shrink-0 outline-text" />}
                                 >
                                   <CheckCircle2
-                                    class="mt-0.5 h-5 w-5 shrink-0"
+                                    class="h-4 w-4 shrink-0"
                                     style={{ color: 'var(--md-sys-color-success)' }}
                                   />
                                 </Show>
-                                <div>
-                                  <div class="title-small on-surface-text">{item.title}</div>
-                                  <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
-                                    {item.description}
-                                  </p>
-                                  <div class="mt-2 flex items-center gap-3 body-small outline-text tabular-nums">
-                                    <span>{item.minutes} min</span>
-                                    <span>
-                                      Progreso: {Math.min(item.progress, item.target)}/{item.target}
-                                    </span>
+                                <div class="min-w-0">
+                                  <div class="truncate label-large on-surface-text">{routineTitle(item)}</div>
+                                  <div class="body-small outline-text tabular-nums">
+                                    {item.minutes} min · {Math.min(item.progress, item.target)}/{item.target}
                                   </div>
                                 </div>
                               </div>
-
                               <button
                                 type="button"
                                 onClick={() => setModule(item.module)}
                                 class="style-7 slim rounded surface-container anim-ripple shrink-0"
                               >
-                                <Play class="h-3.5 w-3.5" />
-                                <span>Entrenar</span>
+                                <Play class="h-3 w-3" />
+                                <span>{tr('Start', 'Empezar')}</span>
                               </button>
                             </div>
                             <div class="du-linear-progress">
@@ -544,182 +560,183 @@ export function DashboardModule() {
                       }}
                     </For>
                   </div>
-                </section>
+                </div>
 
-                <section class="content-box surface-container-low border-radius-24 padding-20 justify-between gap-16 lg:col-span-4">
-                  <div>
-                    <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                      Perfil de habilidades
-                    </h3>
-                    <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                      Actualizado con tus puzzles, repasos FSRS, finales y ejercicios de cálculo.
-                    </p>
-                    <div class="my-4">
-                      <SkillRadar skills={data().skillRadar} />
-                    </div>
-                  </div>
-
-                  <div class="content-box surface-container border-radius-16 padding-12 gap-8">
-                    <div class="label-medium on-surface-text">
-                      Distribución semanal (Etapa {data().profile.stage})
-                    </div>
-                    <div class="grid grid-cols-2 gap-1.5 body-small on-surface-variant-text tabular-nums">
-                      <span>Táctica / Woodpecker: {stageMeta().weeklySplit.tacticsPct}%</span>
-                      <span>Sparring y revisión: {stageMeta().weeklySplit.sparringAndReviewPct}%</span>
-                      <span>Finales prácticos: {stageMeta().weeklySplit.endgamesPct}%</span>
-                      <span>Aperturas / plan: {stageMeta().weeklySplit.openingsAndStrategyPct}%</span>
-                    </div>
-                  </div>
-                </section>
-              </div>
-
-              {/* Accesos rápidos con DuTiltCard */}
-              <DuFlowGroup class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" stagger={45}>
-                <For
-                  each={[
-                    {
-                      mod: 'analysis' as NavModule,
-                      title: 'Laboratorio Multi-Pestaña',
-                      desc: 'Stockfish 19, Lc0 GPU, Maia-3, Explorador embebido y editor de posición.',
-                    },
-                    {
-                      mod: 'studies' as NavModule,
-                      title: 'Torneos GM en Vivo y Clásicas',
-                      desc: 'Retransmisiones FIDE/Lichess en vivo y 13 obras maestras comentadas.',
-                    },
-                    {
-                      mod: 'books' as NavModule,
-                      title: 'Lector PDF con Visión ONNX',
-                      desc: 'Recorta diagramas de tus libros con rejilla 8×8 o pega con Ctrl+V.',
-                    },
-                    {
-                      mod: 'settings' as NavModule,
-                      title: 'Estudio de Tablero y Piezas',
-                      desc: '7 sets SVG offline × 10 tableros curados + 19 temas devand-ui.',
-                    },
-                  ]}
-                >
-                  {(card) => (
-                    <DuTiltCard
-                      class="padding-20 cursor-pointer flex flex-col justify-between gap-3"
-                      onClick={() => setModule(card.mod)}
-                    >
+                <div class="space-y-4 lg:col-span-5">
+                  <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
+                    <div class="flex items-start justify-between gap-3">
                       <div>
-                        <div class="title-small on-surface-text">{card.title}</div>
+                        <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                          {tr('Make the board yours', 'Haz tuyo el tablero')}
+                        </h3>
                         <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                          {card.desc}
+                          {tr(
+                            'Try 6 one-click presets, 14 offline piece sets, 18 boards, and 19 color themes.',
+                            'Prueba 6 estilos en un clic, 14 sets de piezas offline, 18 tableros y 19 paletas.'
+                          )}
                         </p>
                       </div>
-                      <div class="inline-flex items-center gap-1 label-medium primary-text">
-                        <span>Abrir módulo</span>
-                        <ArrowRight class="h-3.5 w-3.5" />
+                      <Palette class="h-5 w-5 shrink-0 primary-text" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openCustomizeTab('board')}
+                      class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple self-start"
+                    >
+                      <span>{tr('Open Customize', 'Abrir Personalizar')}</span>
+                      <ArrowRight class="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <Show when={!data().profile.diagnosticCompleted}>
+                    <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
+                      <div class="flex items-start justify-between gap-3">
+                        <div>
+                          <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                            {tr('Optional 3-minute level check', 'Evaluación opcional de 3 minutos')}
+                          </h3>
+                          <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
+                            {tr(
+                              'Solve 12 quick positions to tailor puzzle difficulty and suggested opponents.',
+                              'Resuelve 12 posiciones rápidas para ajustar tus puzzles y rivales sugeridos.'
+                            )}
+                          </p>
+                        </div>
+                        <Sparkles class="h-5 w-5 shrink-0 primary-text" />
                       </div>
-                    </DuTiltCard>
-                  )}
-                </For>
-              </DuFlowGroup>
+                      <button
+                        type="button"
+                        onClick={() => void startDiagnostic()}
+                        class="style-7 slim rounded surface-container anim-ripple self-start"
+                      >
+                        <span>{tr('Start Level Check', 'Iniciar evaluación')}</span>
+                      </button>
+                    </div>
+                  </Show>
+                </div>
+              </div>
             </div>
           </Show>
 
-          {/* ==================== TAB RUTA 4 ETAPAS (comp.stepper) ==================== */}
-          <Show when={tab() === 'roadmap' && curriculum()}>
-            {(cur) => (
-              <div class="space-y-5">
-                <div class="du-stepper flex-wrap" role="tablist" aria-label="Etapas del currículo">
-                  <For each={cur().stages}>
-                    {(st) => {
-                      const stageLessons = () => allLessons().filter((l) => l.stage === st.stage);
-                      const doneCount = () => stageLessons().filter((l) => l.completed).length;
-                      const isActive = () => selectedStage() === st.stage;
-                      const isDone = () => stageLessons().length > 0 && doneCount() === stageLessons().length;
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedStage(st.stage)}
-                          class={`du-step ${isActive() ? 'is-current' : isDone() ? 'is-done' : ''}`}
-                          aria-current={isActive() ? 'step' : undefined}
-                        >
-                          <span>Etapa {st.stage}</span>
-                          <span>· {st.eloRange}</span>
-                          <span class="du-badge">
-                            {doneCount()}/{stageLessons().length}
-                          </span>
-                        </button>
-                      );
-                    }}
-                  </For>
+          {/* ==================== TAB 2: DAILY PLAN & 4-STAGE ROADMAP ==================== */}
+          <Show when={tab() === 'plan'}>
+            <div class="space-y-6">
+              <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <div class="content-box surface-container-low border-radius-24 padding-20 gap-12 lg:col-span-4">
+                  <div>
+                    <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                      {tr('Skill profile', 'Perfil de habilidades')}
+                    </h3>
+                    <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
+                      {tr(
+                        'Updated automatically from your puzzles, reviews, and endgames.',
+                        'Se actualiza con tus puzzles, repasos FSRS y finales.'
+                      )}
+                    </p>
+                  </div>
+                  <SkillRadar skills={data().skillRadar} />
+                  <div class="body-small outline-text tabular-nums text-center">
+                    {tr('Estimated level:', 'Nivel estimado:')}{' '}
+                    <strong class="on-surface-text">
+                      {data().profile.estimatedElo.toLocaleString(localeTag())} Elo
+                    </strong>{' '}
+                    · {tr('Endgames:', 'Finales:')} {data().counts?.completedEndgames ?? 0}/
+                    {data().counts?.totalEndgames ?? 32}
+                  </div>
                 </div>
 
-                <DuFlowGroup class="simple-container direction-column gap-12" stagger={35}>
-                  <For each={allLessons().filter((l) => l.stage === selectedStage())}>
-                    {(lesson) => (
-                      <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
-                        <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                          <div class="flex max-w-3xl items-start gap-3">
-                            <button
-                              type="button"
-                              onClick={() => void toggleLesson(lesson.id)}
-                              class="style-7 for-icon small rounded clear shrink-0"
-                              aria-label="Marcar lección completada"
-                            >
-                              <Show
-                                when={lesson.completed}
-                                fallback={<Circle class="h-5 w-5 outline-text" />}
-                              >
-                                <CheckCircle2
-                                  class="h-5 w-5"
-                                  style={{ color: 'var(--md-sys-color-success)' }}
-                                />
-                              </Show>
-                            </button>
-                            <div>
-                              <div class="flex flex-wrap items-center gap-2">
-                                <h4 class="title-small on-surface-text" style={{ margin: 0 }}>
-                                  {lesson.title}
-                                </h4>
-                                <span class="status-chip" data-tone="primary">
-                                  {lesson.category} · {lesson.estimatedMinutes} min
-                                </span>
-                              </div>
-                              <p class="body-medium on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                                {lesson.summary}
-                              </p>
-                              <details class="pretty-details mt-3">
-                                <summary>
-                                  <span>Lista de verificación ({lesson.checklist.length} puntos)</span>
-                                  <span class="pretty-details__chevron" aria-hidden="true">
-                                    ▾
+                <div class="space-y-4 lg:col-span-8">
+                  <Show when={curriculum()}>
+                    {(cur) => (
+                      <>
+                        <div
+                          class="du-stepper flex-wrap"
+                          role="tablist"
+                          aria-label={tr('Learning stages', 'Etapas de aprendizaje')}
+                        >
+                          <For each={cur().stages}>
+                            {(st) => {
+                              const stageLessons = () => allLessons().filter((l) => l.stage === st.stage);
+                              const doneCount = () => stageLessons().filter((l) => l.completed).length;
+                              const isActive = () => selectedStage() === st.stage;
+                              const isDone = () =>
+                                stageLessons().length > 0 && doneCount() === stageLessons().length;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedStage(st.stage)}
+                                  class={`du-step ${isActive() ? 'is-current' : isDone() ? 'is-done' : ''}`}
+                                  aria-current={isActive() ? 'step' : undefined}
+                                >
+                                  <span>
+                                    {tr('Stage', 'Etapa')} {st.stage}
                                   </span>
-                                </summary>
-                                <div class="pretty-details__panel">
-                                  <ul class="space-y-1.5" style={{ margin: 0, 'padding-left': '16px' }}>
-                                    <For each={lesson.checklist}>
-                                      {(c) => <li class="body-small on-surface-variant-text">{c}</li>}
-                                    </For>
-                                  </ul>
-                                </div>
-                              </details>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => setModule(lesson.actionModule)}
-                            class="style-7 slim rounded primary-container on-primary-container-text anim-ripple shrink-0"
-                          >
-                            <Compass class="h-3.5 w-3.5" />
-                            <span>{lesson.actionLabel}</span>
-                          </button>
+                                  <span>· {st.eloRange}</span>
+                                  <span class="du-badge">
+                                    {doneCount()}/{stageLessons().length}
+                                  </span>
+                                </button>
+                              );
+                            }}
+                          </For>
                         </div>
-                      </div>
+
+                        <div class="simple-container direction-column gap-10">
+                          <For each={allLessons().filter((l) => l.stage === selectedStage())}>
+                            {(lesson) => (
+                              <div class="content-box surface-container-low border-radius-20 padding-16 gap-10">
+                                <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                  <div class="flex items-start gap-3">
+                                    <button
+                                      type="button"
+                                      onClick={() => void toggleLesson(lesson.id)}
+                                      class="style-7 for-icon small rounded clear shrink-0"
+                                      aria-label={tr('Toggle lesson completed', 'Marcar lección completada')}
+                                    >
+                                      <Show
+                                        when={lesson.completed}
+                                        fallback={<Circle class="h-5 w-5 outline-text" />}
+                                      >
+                                        <CheckCircle2
+                                          class="h-5 w-5"
+                                          style={{ color: 'var(--md-sys-color-success)' }}
+                                        />
+                                      </Show>
+                                    </button>
+                                    <div>
+                                      <h4 class="title-small on-surface-text" style={{ margin: 0 }}>
+                                        {lesson.title}
+                                      </h4>
+                                      <p
+                                        class="body-small on-surface-variant-text mt-1"
+                                        style={{ margin: 0 }}
+                                      >
+                                        {lesson.summary}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setModule(lesson.actionModule)}
+                                    class="style-7 slim rounded surface-container anim-ripple shrink-0"
+                                  >
+                                    <Compass class="h-3.5 w-3.5" />
+                                    <span>{tr('Open', 'Abrir')}</span>
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </For>
+                        </div>
+                      </>
                     )}
-                  </For>
-                </DuFlowGroup>
+                  </Show>
+                </div>
               </div>
-            )}
+            </div>
           </Show>
 
-          {/* ==================== TAB DIAGNÓSTICO ==================== */}
+          {/* ==================== TAB 3: LEVEL CHECK ==================== */}
           <Show when={tab() === 'diagnostic'}>
             <div class="content-box surface-container-low border-radius-24 padding-20 gap-16">
               <Show
@@ -734,7 +751,7 @@ export function DashboardModule() {
                           onClick={() => void startDiagnostic()}
                           class="style-7 rounded primary-container on-primary-container-text variant-bright animation-spring-pop"
                         >
-                          Comenzar evaluación diagnóstica
+                          {tr('Start Level Check', 'Comenzar evaluación')}
                         </button>
                       </div>
                     }
@@ -755,10 +772,10 @@ export function DashboardModule() {
                           <div class="space-y-4 lg:col-span-6">
                             <div class="flex items-center justify-between body-small outline-text tabular-nums">
                               <span>
-                                Posición {diagIndex() + 1} de {diagQuestions().length}
+                                {tr('Position', 'Posición')} {diagIndex() + 1} / {diagQuestions().length}
                               </span>
                               <span class="status-chip" data-tone="primary">
-                                Referencia: {q().difficultyElo} ELO
+                                ~{q().difficultyElo} Elo
                               </span>
                             </div>
                             <h3 class="headline-small on-surface-text" style={{ margin: 0 }}>
@@ -774,8 +791,10 @@ export function DashboardModule() {
                               />
                             </div>
                             <p class="body-small outline-text">
-                              Mueve la pieza directamente sobre el tablero. Sin límite de reloj: calcula con
-                              calma la mejor continuación.
+                              {tr(
+                                'Play the best move directly on the board. No timer — take your time.',
+                                'Mueve la pieza directamente sobre el tablero. Sin reloj, calcula con calma.'
+                              )}
                             </p>
                           </div>
                         </div>
@@ -787,33 +806,35 @@ export function DashboardModule() {
                 {(res) => {
                   const items = () => res().details ?? res().breakdown ?? [];
                   const hits = () => res().correct ?? res().score ?? 0;
-                  const stageNum = () => res().assignedStage ?? res().stage ?? 1;
                   return (
                     <div class="space-y-5">
                       <div class="flex flex-wrap items-center justify-between gap-4">
                         <div>
                           <h3 class="headline-small on-surface-text" style={{ margin: 0 }}>
-                            Resultado: <DuRollingNumber value={res().estimatedElo} /> ELO estimado
+                            {tr('Estimated level:', 'Nivel estimado:')}{' '}
+                            <DuRollingNumber value={res().estimatedElo} /> Elo
                           </h3>
                           <p class="body-medium on-surface-variant-text mt-1">
-                            Acertaste {hits()} de {res().total} posiciones. Tu ruta se calibró a la Etapa{' '}
-                            {stageNum()}.
+                            {tr(
+                              `You solved ${hits()} of ${res().total} positions.`,
+                              `Acertaste ${hits()} de ${res().total} posiciones.`
+                            )}
                           </p>
                         </div>
                         <div class="flex gap-2">
                           <button
                             type="button"
-                            onClick={() => setTab('today')}
+                            onClick={() => setTab('overview')}
                             class="style-7 rounded primary-container on-primary-container-text variant-bright"
                           >
-                            Ir a mi rutina diaria
+                            {tr('Back to Home', 'Volver al inicio')}
                           </button>
                           <button
                             type="button"
                             onClick={() => void startDiagnostic()}
                             class="style-7 rounded surface-container"
                           >
-                            Repetir
+                            {tr('Retake', 'Repetir')}
                           </button>
                         </div>
                       </div>
@@ -825,7 +846,8 @@ export function DashboardModule() {
                               <div class="flex items-center justify-between gap-2">
                                 <span class="label-large on-surface-text">{d.title}</span>
                                 <span class="status-chip" data-tone={d.correct ? 'success' : 'error'}>
-                                  {d.correct ? 'Correcto' : 'Por reforzar'} · {d.difficultyElo}
+                                  {d.correct ? tr('Correct', 'Correcto') : tr('Review', 'Reforzar')} ·{' '}
+                                  {d.difficultyElo}
                                 </span>
                               </div>
                               <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
@@ -840,81 +862,6 @@ export function DashboardModule() {
                 }}
               </Show>
             </div>
-          </Show>
-
-          {/* ==================== TAB GUÍA MX / FENAMAC (du-table-wrap) ==================== */}
-          <Show when={tab() === 'mexico' && mxGuide()}>
-            {(guide) => (
-              <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                <div class="content-box surface-container-low border-radius-24 padding-20 gap-16 lg:col-span-7">
-                  <div>
-                    <h3 class="title-medium on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
-                      <Award class="h-4 w-4 primary-text" />
-                      Equivalencia aproximada de ratings en México
-                    </h3>
-                    <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                      Referencia orientativa entre plataformas online y torneos presenciales avalados por
-                      FENAMAC y FIDE.
-                    </p>
-                  </div>
-
-                  <div class="du-table-wrap" style={{ 'max-block-size': 'none' }}>
-                    <table
-                      class="du-table"
-                      style={{
-                        '--label-1': '"Categoría"',
-                        '--label-2': '"Chess.com"',
-                        '--label-3': '"Lichess"',
-                        '--label-4': '"FIDE / FENAMAC"',
-                      }}
-                    >
-                      <thead>
-                        <tr>
-                          <th>Categoría</th>
-                          <th>Chess.com Rápidas</th>
-                          <th>Lichess Rápidas</th>
-                          <th>FIDE / FENAMAC</th>
-                        </tr>
-                      </thead>
-                      <tbody class="tabular-nums">
-                        <For each={guide().ratingEquivalences}>
-                          {(row) => (
-                            <tr>
-                              <th>{row.band}</th>
-                              <td class="on-surface-variant-text">{row.chesscomRapid}</td>
-                              <td class="on-surface-variant-text">{row.lichessRapid}</td>
-                              <td class="primary-text" style={{ 'font-weight': '600' }}>
-                                {row.fideFenamac}
-                              </td>
-                            </tr>
-                          )}
-                        </For>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                <div class="content-box surface-container-low border-radius-24 padding-20 gap-12 lg:col-span-5">
-                  <h3 class="title-medium on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
-                    <GraduationCap class="h-4 w-4 primary-text" />
-                    Principios de mejora para adulto en México
-                  </h3>
-                  <ul
-                    class="space-y-3 body-medium on-surface-variant-text"
-                    style={{ margin: 0, padding: 0, 'list-style': 'none' }}
-                  >
-                    <For each={guide().otbTips}>
-                      {(tip, i) => (
-                        <li class="flex items-start gap-3">
-                          <span class="du-badge shrink-0">{i() + 1}</span>
-                          <span>{tip}</span>
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                </div>
-              </div>
-            )}
           </Show>
         </div>
       )}

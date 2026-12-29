@@ -1,4 +1,5 @@
 import { Show } from 'solid-js';
+import { tr } from '../../lib/i18n';
 
 export interface WdlBarProps {
   white: number;
@@ -17,13 +18,14 @@ export function WdlBar(props: WdlBarProps) {
   const dPct = () => props.drawPct ?? Math.round((props.draws / total()) * 100);
   const bPct = () => props.blackPct ?? Math.max(0, 100 - wPct() - dPct());
 
+  const summary = () =>
+    tr(
+      `White ${wPct()}%, Draws ${dPct()}%, Black ${bPct()}%`,
+      `Blancas ${wPct()}%, Tablas ${dPct()}%, Negras ${bPct()}%`
+    );
+
   return (
-    <div
-      class={`dc-wdl-bar ${props.class ?? ''}`}
-      role="img"
-      aria-label={`Blancas ${wPct()}%, Tablas ${dPct()}%, Negras ${bPct()}%`}
-      title={`Blancas ${wPct()}% · Tablas ${dPct()}% · Negras ${bPct()}%`}
-    >
+    <div class={`dc-wdl-bar ${props.class ?? ''}`} role="img" aria-label={summary()} title={summary()}>
       <Show when={wPct() > 0}>
         <div class="dc-wdl-bar__w" style={{ width: `${wPct()}%` }}>
           {wPct() >= 14 ? `${wPct()}%` : ''}

@@ -7,6 +7,7 @@ import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { normalizeBoardTheme, normalizePieceSet, pieceSvgUrl } from '../../lib/boardPrefs';
+import { lang, tr } from '../../lib/i18n';
 import { boardPrefs } from '../../store/appStore';
 
 export type BoardBrush = 'green' | 'purple' | 'blue' | 'yellow' | 'red';
@@ -35,7 +36,6 @@ export interface ChessboardSolidProps {
   onMove?: (from: string, to: string, promotion?: string) => void;
   onSquareClick?: (square: string) => void;
   maxWidth?: number;
-  // Overrides opcionales para vistas previas en vivo (BoardStudio / Broadcasts)
   pieceSet?: PieceSet;
   boardTheme?: BoardTheme;
   boardCoords?: BoardCoords;
@@ -74,10 +74,10 @@ function isPromotionMove(fen: string, from: string, to: string): boolean {
 }
 
 const PROMO_PIECES = [
-  { code: 'q' as const, svgKey: 'Q', label: 'Dama' },
-  { code: 'r' as const, svgKey: 'R', label: 'Torre' },
-  { code: 'b' as const, svgKey: 'B', label: 'Alfil' },
-  { code: 'n' as const, svgKey: 'N', label: 'Caballo' },
+  { code: 'q' as const, svgKey: 'Q', labelEn: 'Queen', labelEs: 'Dama' },
+  { code: 'r' as const, svgKey: 'R', labelEn: 'Rook', labelEs: 'Torre' },
+  { code: 'b' as const, svgKey: 'B', labelEn: 'Bishop', labelEs: 'Alfil' },
+  { code: 'n' as const, svgKey: 'N', labelEn: 'Knight', labelEs: 'Caballo' },
 ];
 
 export function ChessboardSolid(props: ChessboardSolidProps) {
@@ -85,6 +85,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
   let cgApi: Api | null = null;
   let latestShapes: DrawShape[] = [];
 
+  // Guard against Chessground rendering NaN SVG coordinates when mounted inside a 0x0 hidden container
   const hasNonZeroBounds = () =>
     Boolean(containerEl && containerEl.clientWidth > 0 && containerEl.clientHeight > 0);
 
@@ -281,25 +282,28 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
             <div class="absolute inset-0 z-30 flex items-center justify-center bg-black/60 backdrop-blur-[6px]">
               <div class="modal-window d2-modal--mini animation-spring-pop" style={{ padding: '18px' }}>
                 <p class="title-small on-surface-text text-center" style={{ margin: 0 }}>
-                  Pieza de coronación
+                  {tr('Promote pawn to', 'Pieza de coronación')}
                 </p>
                 <div class="grid grid-cols-4 gap-2">
                   <For each={PROMO_PIECES}>
-                    {(item) => (
-                      <button
-                        type="button"
-                        onClick={() => choosePromotion(item.code)}
-                        class="style-3 surface-container flex-col anim-ripple"
-                        style={{ padding: '10px 6px', 'border-radius': '16px' }}
-                      >
-                        <img
-                          src={pieceSvgUrl(activePieceSet(), `${promo().color}${item.svgKey}`)}
-                          alt={item.label}
-                          class="h-9 w-9 object-contain"
-                        />
-                        <span class="label-small outline-text mt-1">{item.label}</span>
-                      </button>
-                    )}
+                    {(item) => {
+                      const label = () => (lang() === 'es' ? item.labelEs : item.labelEn);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => choosePromotion(item.code)}
+                          class="style-3 surface-container flex-col anim-ripple"
+                          style={{ padding: '10px 6px', 'border-radius': '16px' }}
+                        >
+                          <img
+                            src={pieceSvgUrl(activePieceSet(), `${promo().color}${item.svgKey}`)}
+                            alt={label()}
+                            class="h-9 w-9 object-contain"
+                          />
+                          <span class="label-small outline-text mt-1">{label()}</span>
+                        </button>
+                      );
+                    }}
                   </For>
                 </div>
                 <button
@@ -307,7 +311,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
                   onClick={() => setPendingPromo(null)}
                   class="style-7 slim rounded clear full-width"
                 >
-                  Cancelar
+                  {tr('Cancel', 'Cancelar')}
                 </button>
               </div>
             </div>

@@ -1,4 +1,12 @@
-import type { BoardAnimMs, BoardCoords, BoardRadius, BoardTheme, PieceSet } from './customization.js';
+import type {
+  AppLanguage,
+  AppStage,
+  BoardAnimMs,
+  BoardCoords,
+  BoardRadius,
+  BoardTheme,
+  PieceSet,
+} from './customization.js';
 
 export type NotationStyle = 'es' | 'en';
 export type UiTheme = 'dark' | 'light';
@@ -14,6 +22,25 @@ export interface ApiErrorEnvelope {
   };
 }
 
+export interface ApiHealthResponse {
+  status: 'ok';
+  app: string;
+  brand: string;
+  version: string;
+  stage: AppStage;
+  runtime: string;
+  sqliteDriver: 'bun:sqlite' | 'node:sqlite';
+  uptimeSec: number;
+  bloodMode: 'blood-native' | 'ts-fallback';
+  duckdbReady: boolean;
+  engines: {
+    stockfish: boolean;
+    lc0: boolean;
+    maia3: boolean;
+    vision: boolean;
+  };
+}
+
 export interface UserProfile {
   id: number;
   displayName: string;
@@ -24,6 +51,7 @@ export interface UserProfile {
   stage: 1 | 2 | 3 | 4;
   dailyGoalMinutes: 30 | 45 | 60;
   notation: NotationStyle;
+  language: AppLanguage;
   pieceSet: PieceSet;
   boardTheme: BoardTheme;
   boardCoords: BoardCoords;

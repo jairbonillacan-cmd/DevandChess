@@ -13,13 +13,11 @@ import {
   Library,
   Microscope,
   Plus,
-  Radio,
   Sparkles,
   Trash2,
 } from 'lucide-solid';
 import { createEffect, createMemo, createSignal, For, onMount, Show } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
-import { LiveBroadcastsSection } from '../../components/broadcasts/LiveBroadcastsSection';
 import {
   DuHoldConfirmButton,
   DuPrettyTabs,
@@ -27,18 +25,18 @@ import {
   DuSwitch,
 } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
+import { tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 export function StudiesModule() {
-  const notation = () => profile()?.notation ?? 'es';
+  const notation = () => profile()?.notation ?? 'en';
   const soundOn = () => boardPrefs().soundEnabled;
 
-  const [tab, setTab] = createSignal<'broadcasts' | 'classics' | 'studies'>('broadcasts');
+  const [tab, setTab] = createSignal<'classics' | 'studies'>('classics');
 
-  // 13 Clásicas ("Adivina la Jugada")
   const [classics, setClassics] = createSignal<ClassicGameSummary[]>([]);
   const [activeClassic, setActiveClassic] = createSignal<ClassicGame | null>(null);
   const [classicPly, setClassicPly] = createSignal(0);
@@ -50,7 +48,6 @@ export function StudiesModule() {
   const [classicFeedback, setClassicFeedback] = createSignal('');
   const [classicArrows, setClassicArrows] = createSignal<BoardArrow[]>([]);
 
-  // Estudios personales por capítulos
   const [studies, setStudies] = createSignal<StudyRecord[]>([]);
   const [selectedStudyId, setSelectedStudyId] = createSignal('');
   const [chapters, setChapters] = createSignal<StudyChapter[]>([]);
@@ -134,11 +131,15 @@ export function StudiesModule() {
     const nextIdx = game.moves.findIndex((m, idx) => idx >= classicPly() && m.isKeyMove);
     if (nextIdx >= 0) {
       goClassicPly(nextIdx);
+      const masterName = game.playerColor === 'white' ? game.white : game.black;
       setClassicFeedback(
-        `Momento clave: encuentra la jugada de ${game.playerColor === 'white' ? game.white : game.black}.`
+        tr(`Key moment: find ${masterName}'s move.`, `Momento clave: encuentra la jugada de ${masterName}.`)
       );
     } else {
-      showToast('Llegaste al último momento clave de esta obra maestra.', 'info');
+      showToast(
+        tr('You reached the last key moment in this game.', 'Último momento clave alcanzado.'),
+        'info'
+      );
     }
   };
 
@@ -161,14 +162,17 @@ export function StudiesModule() {
       setClassicFen(chess.fen());
       setClassicLastMove([mv.from, mv.to]);
       setClassicArrows([]);
-      setClassicFeedback(`Acertaste ${formatSan(mv.san, notation())}. ${expected.comment ?? ''}`);
+      setClassicFeedback(
+        `${tr('You found', 'Acertaste')} ${formatSan(mv.san, notation())}. ${expected.comment ?? ''}`
+      );
       playChessSound('correct', soundOn());
     } else {
       playChessSound('wrong', soundOn());
       setClassicFeedback(
-        `Jugaste ${formatSan(mv.san, notation())}, pero el maestro encontró algo más contundente.${
-          expected.hint ? ` Pista: ${expected.hint}` : ''
-        }`
+        tr(
+          `You played ${formatSan(mv.san, notation())}, but the master found something stronger.${expected.hint ? ` Hint: ${expected.hint}` : ''}`,
+          `Jugaste ${formatSan(mv.san, notation())}, pero el maestro encontró algo más fuerte.${expected.hint ? ` Pista: ${expected.hint}` : ''}`
+        )
       );
     }
   };
@@ -181,7 +185,7 @@ export function StudiesModule() {
     if (mv) {
       setClassicArrows([{ from: mv.from, to: mv.to, brush: 'green' }]);
       setClassicFeedback(
-        `La jugada del maestro fue ${formatSan(expected.san, notation())}. ${expected.comment ?? ''}`
+        `${tr('Master move:', 'Jugada maestra:')} ${formatSan(expected.san, notation())}. ${expected.comment ?? ''}`
       );
     }
   };
@@ -190,35 +194,24 @@ export function StudiesModule() {
     <div class="space-y-5">
       <DuPrettyTabs
         size="sm"
-        ariaLabel="Secciones de torneos en vivo, clásicas y estudios"
+        ariaLabel={tr('Studies and classics', 'Estudios y clásicas')}
         value={tab()}
         onChange={setTab}
         options={[
           {
-            id: 'broadcasts',
-            label: 'Torneos en Vivo',
-            icon: () => <Radio class="h-3.5 w-3.5" />,
-          },
-          {
             id: 'classics',
-            label: 'Clásicas · Adivina la Jugada',
+            label: tr('Classics · Guess the Move', 'Clásicas · Adivina la Jugada'),
             icon: () => <Sparkles class="h-3.5 w-3.5" />,
             badge: 13,
           },
           {
             id: 'studies',
-            label: 'Mis estudios por capítulos',
+            label: tr('My Study Notebooks', 'Mis cuadernos de estudio'),
             icon: () => <Library class="h-3.5 w-3.5" />,
           },
         ]}
       />
 
-      {/* TORNEOS EN VIVO (Lichess Live Broadcasts + Offline Cache) */}
-      <Show when={tab() === 'broadcasts'}>
-        <LiveBroadcastsSection />
-      </Show>
-
-      {/* CLÁSICAS */}
       <Show when={tab() === 'classics'}>
         <div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
           <div class="content-box surface-container-low border-radius-24 padding-12 max-h-[640px] overflow-y-auto gap-4 xl:col-span-3">
@@ -233,9 +226,7 @@ export function StudiesModule() {
                   <span class="d2-select-opt-label">{c.title}</span>
                   <span class="d2-select-opt-desc">
                     {c.year} · {c.event}
-                    {c.keyMovesCount
-                      ? ` · ${c.keyMovesCount === 1 ? '1 momento clave' : `${c.keyMovesCount} momentos clave`}`
-                      : ''}
+                    {c.keyMovesCount ? ` · ${c.keyMovesCount} ${tr('key moves', 'momentos')}` : ''}
                   </span>
                 </button>
               )}
@@ -263,18 +254,19 @@ export function StudiesModule() {
                           type="button"
                           onClick={() => goClassicPly(classicPly() - 1)}
                           class="style-7 for-icon small rounded surface-container"
-                          aria-label="Jugada anterior"
+                          aria-label={tr('Previous move', 'Jugada anterior')}
                         >
                           <ChevronLeft class="h-4 w-4" />
                         </button>
                         <span class="body-small on-surface-text px-2 tabular-nums">
-                          Jugada <DuRollingNumber value={classicPly()} />/{game().moves.length}
+                          {tr('Move', 'Jugada')} <DuRollingNumber value={classicPly()} />/
+                          {game().moves.length}
                         </span>
                         <button
                           type="button"
                           onClick={() => goClassicPly(classicPly() + 1)}
                           class="style-7 for-icon small rounded surface-container"
-                          aria-label="Jugada siguiente"
+                          aria-label={tr('Next move', 'Jugada siguiente')}
                         >
                           <ChevronRight class="h-4 w-4" />
                         </button>
@@ -285,7 +277,7 @@ export function StudiesModule() {
                         onClick={jumpToNextKeyMove}
                         class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
                       >
-                        Ir al siguiente momento clave
+                        {tr('Next key moment', 'Siguiente momento clave')}
                       </button>
                     </div>
                   </div>
@@ -303,7 +295,7 @@ export function StudiesModule() {
                       {game().year} · {game().eco}
                     </span>
                     <span class="body-small primary-text tabular-nums" style={{ 'font-weight': '600' }}>
-                      Aciertos: <DuRollingNumber value={guessHits()} />/{guessTries()}
+                      {tr('Hits:', 'Aciertos:')} <DuRollingNumber value={guessHits()} />/{guessTries()}
                     </span>
                   </div>
                   <h3 class="headline-small on-surface-text" style={{ margin: 0 }}>
@@ -316,7 +308,7 @@ export function StudiesModule() {
                   <DuSwitch
                     checked={guessMode()}
                     onChange={setGuessMode}
-                    label="Pausar en jugadas maestras para adivinar"
+                    label={tr('Pause on master moves to guess', 'Pausar en jugadas maestras')}
                   />
 
                   <div
@@ -335,19 +327,19 @@ export function StudiesModule() {
                         type="button"
                         onClick={() => {
                           const h = nextExpected()?.hint;
-                          if (h) setClassicFeedback(`Pista: ${h}`);
+                          if (h) setClassicFeedback(`${tr('Hint:', 'Pista:')} ${h}`);
                         }}
                         class="style-7 slim rounded surface-container anim-ripple"
                       >
                         <HelpCircle class="h-3.5 w-3.5" />
-                        <span>Pista</span>
+                        <span>{tr('Hint', 'Pista')}</span>
                       </button>
                       <button
                         type="button"
                         onClick={revealClassicMove}
                         class="style-7 slim rounded surface-container anim-ripple"
                       >
-                        Revelar jugada
+                        {tr('Reveal move', 'Revelar jugada')}
                       </button>
                     </div>
                   </Show>
@@ -363,7 +355,7 @@ export function StudiesModule() {
                     class="style-7 slim rounded surface-container full-width anim-ripple"
                   >
                     <Microscope class="h-3.5 w-3.5" />
-                    <span>Abrir partida en Laboratorio</span>
+                    <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
                   </button>
                 </div>
               )}
@@ -372,12 +364,11 @@ export function StudiesModule() {
         </div>
       </Show>
 
-      {/* MIS ESTUDIOS */}
       <Show when={tab() === 'studies'}>
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div class="lg:col-span-4">
             <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
-              <div class="title-small on-surface-text">Cuadernos de estudio</div>
+              <div class="title-small on-surface-text">{tr('Study notebooks', 'Cuadernos de estudio')}</div>
               <div class="simple-container direction-column gap-6">
                 <For each={studies()}>
                   {(s) => (
@@ -393,7 +384,9 @@ export function StudiesModule() {
                         style={{ border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}
                       >
                         <div class="truncate label-large on-surface-text">{s.title}</div>
-                        <div class="body-small outline-text">{s.chapterCount ?? 0} capítulos</div>
+                        <div class="body-small outline-text">
+                          {s.chapterCount ?? 0} {tr('chapters', 'capítulos')}
+                        </div>
                       </button>
                     </div>
                   )}
@@ -402,8 +395,8 @@ export function StudiesModule() {
 
               <Show when={selectedStudyId()}>
                 <DuHoldConfirmButton
-                  label="Mantén para borrar estudio"
-                  confirmedLabel="Estudio eliminado"
+                  label={tr('Hold to delete study', 'Mantén para borrar estudio')}
+                  confirmedLabel={tr('Study deleted', 'Estudio eliminado')}
                   icon={() => <Trash2 class="h-3.5 w-3.5" />}
                   onConfirm={() => {
                     const id = selectedStudyId();
@@ -411,7 +404,7 @@ export function StudiesModule() {
                     void api.delete(`/api/studies/${id}`).then(async () => {
                       setSelectedStudyId('');
                       await loadStudies();
-                      showToast('Estudio eliminado.', 'info');
+                      showToast(tr('Study deleted.', 'Estudio eliminado.'), 'info');
                     });
                   }}
                   class="w-full justify-center py-2 text-xs"
@@ -423,7 +416,7 @@ export function StudiesModule() {
                   type="text"
                   value={newStudyTitle()}
                   onInput={(e) => setNewStudyTitle(e.currentTarget.value)}
-                  placeholder="Nuevo estudio..."
+                  placeholder={tr('New study...', 'Nuevo estudio...')}
                   class="style-2 flex-1"
                 />
                 <button
@@ -438,7 +431,7 @@ export function StudiesModule() {
                     setSelectedStudyId(res.id);
                   }}
                   class="style-7 for-icon rounded primary-container on-primary-container-text"
-                  aria-label="Crear estudio"
+                  aria-label={tr('Create study', 'Crear estudio')}
                 >
                   <Plus class="h-4 w-4" />
                 </button>
@@ -472,7 +465,7 @@ export function StudiesModule() {
                     type="text"
                     value={newChapTitle()}
                     onInput={(e) => setNewChapTitle(e.currentTarget.value)}
-                    placeholder="Título del capítulo..."
+                    placeholder={tr('Chapter title...', 'Título del capítulo...')}
                     class="style-2"
                   />
                   <button
@@ -488,7 +481,7 @@ export function StudiesModule() {
                     }}
                     class="style-7 slim rounded primary-container on-primary-container-text"
                   >
-                    Añadir
+                    {tr('Add', 'Añadir')}
                   </button>
                 </div>
               </Show>
@@ -498,7 +491,10 @@ export function StudiesModule() {
               when={activeChapter()}
               fallback={
                 <p class="body-medium outline-text">
-                  Añade un capítulo para comenzar a redactar tu cuaderno de estudio.
+                  {tr(
+                    'Add a chapter to start taking structured chess notes.',
+                    'Añade un capítulo para comenzar tu cuaderno de estudio.'
+                  )}
                 </p>
               }
             >
@@ -521,26 +517,29 @@ export function StudiesModule() {
                       class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
                     >
                       <Microscope class="h-3.5 w-3.5" />
-                      <span>Abrir capítulo en Laboratorio</span>
+                      <span>{tr('Open chapter in Analyze', 'Abrir en Analizar')}</span>
                     </button>
                   </div>
                   <textarea
                     rows={7}
                     value={chapNotes()}
                     onInput={(e) => setChapNotes(e.currentTarget.value)}
-                    placeholder="Anota planes estratégicos, ideas clave o conclusiones..."
+                    placeholder={tr(
+                      'Write strategic plans, key ideas, or takeaways...',
+                      'Anota planes estratégicos, ideas clave o conclusiones...'
+                    )}
                     class="style-2 du-autogrow full-width"
                   />
                   <button
                     type="button"
                     onClick={async () => {
                       await api.patch(`/api/studies/chapters/${ch().id}`, { notes: chapNotes() });
-                      showToast('Notas del capítulo guardadas.', 'ok');
+                      showToast(tr('Chapter notes saved.', 'Notas guardadas.'), 'ok');
                       await loadStudyDetail(selectedStudyId());
                     }}
                     class="style-7 slim rounded surface-container anim-ripple"
                   >
-                    Guardar notas
+                    {tr('Save notes', 'Guardar notas')}
                   </button>
                 </div>
               )}

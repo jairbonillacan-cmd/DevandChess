@@ -1,4 +1,27 @@
-export const PIECE_SETS = ['cburnett', 'merida', 'alpha', 'staunty', 'california', 'maestro', 'neo'] as const;
+export const APP_VERSION = '0.1.0-alpha' as const;
+export const APP_STAGE = 'alpha' as const;
+export type AppStage = 'alpha' | 'beta' | 'stable';
+
+export const APP_LANGUAGES = ['en', 'es'] as const;
+export type AppLanguage = (typeof APP_LANGUAGES)[number];
+export const DEFAULT_LANGUAGE: AppLanguage = 'en';
+
+export const PIECE_SETS = [
+  'cburnett',
+  'merida',
+  'alpha',
+  'staunty',
+  'california',
+  'maestro',
+  'neo',
+  'cardinal',
+  'fresca',
+  'tatiana',
+  'governor',
+  'dubrovny',
+  'kosal',
+  'companion',
+] as const;
 
 export type PieceSet = (typeof PIECE_SETS)[number];
 
@@ -13,6 +36,14 @@ export const BOARD_THEMES = [
   'cobre',
   'bosque',
   'arena',
+  'oliva',
+  'cerezo',
+  'indigo',
+  'caoba',
+  'grafito',
+  'lino',
+  'oceano',
+  'terracota',
 ] as const;
 
 export type BoardTheme = (typeof BOARD_THEMES)[number];
@@ -30,7 +61,7 @@ export const LEGACY_BOARD_THEME_MAP: Readonly<Record<string, BoardTheme>> = {
   slate: 'pizarra',
   walnut: 'nogal',
   emerald: 'esmeralda',
-  olivo: 'esmeralda',
+  olivo: 'oliva',
 };
 
 export interface BoardPreferences {
@@ -42,6 +73,7 @@ export interface BoardPreferences {
   showDestinations: boolean;
   showLastMove: boolean;
   soundEnabled: boolean;
+  language: AppLanguage;
 }
 
 export const DEFAULT_BOARD_PREFERENCES: Readonly<BoardPreferences> = {
@@ -53,13 +85,19 @@ export const DEFAULT_BOARD_PREFERENCES: Readonly<BoardPreferences> = {
   showDestinations: true,
   showLastMove: true,
   soundEnabled: true,
+  language: DEFAULT_LANGUAGE,
 };
 
+const APP_LANGUAGE_LOOKUP = new Set<string>(APP_LANGUAGES);
 const PIECE_SET_LOOKUP = new Set<string>(PIECE_SETS);
 const BOARD_THEME_LOOKUP = new Set<string>(BOARD_THEMES);
 const BOARD_COORDS_LOOKUP = new Set<string>(BOARD_COORDS_OPTIONS);
 const BOARD_ANIM_MS_LOOKUP = new Set<number>(BOARD_ANIM_MS_OPTIONS);
 const BOARD_RADIUS_LOOKUP = new Set<string>(BOARD_RADIUS_OPTIONS);
+
+export function isLanguage(value: unknown): value is AppLanguage {
+  return typeof value === 'string' && APP_LANGUAGE_LOOKUP.has(value);
+}
 
 export function isPieceSet(value: unknown): value is PieceSet {
   return typeof value === 'string' && PIECE_SET_LOOKUP.has(value);
@@ -81,9 +119,18 @@ export function isBoardRadius(value: unknown): value is BoardRadius {
   return typeof value === 'string' && BOARD_RADIUS_LOOKUP.has(value);
 }
 
+export function normalizeLanguage(
+  value: unknown,
+  fallback: AppLanguage = DEFAULT_BOARD_PREFERENCES.language
+): AppLanguage {
+  if (typeof value !== 'string') return fallback;
+  const normalized = value.trim().toLowerCase();
+  return APP_LANGUAGE_LOOKUP.has(normalized) ? (normalized as AppLanguage) : fallback;
+}
+
 /**
  * Resolves either a canonical BoardTheme or a legacy theme alias
- * (`slate` -> `pizarra`, `walnut` -> `nogal`, `emerald` -> `esmeralda`, `olivo` -> `esmeralda`).
+ * (`slate` -> `pizarra`, `walnut` -> `nogal`, `emerald` -> `esmeralda`, `olivo` -> `oliva`).
  * Returns `null` when the input is neither valid nor a known legacy alias.
  */
 export function resolveBoardTheme(value: unknown): BoardTheme | null {
@@ -165,5 +212,6 @@ export function normalizeBoardPreferences(
       typeof raw.showDestinations === 'boolean' ? raw.showDestinations : defaults.showDestinations,
     showLastMove: typeof raw.showLastMove === 'boolean' ? raw.showLastMove : defaults.showLastMove,
     soundEnabled: typeof raw.soundEnabled === 'boolean' ? raw.soundEnabled : defaults.soundEnabled,
+    language: normalizeLanguage(raw.language, defaults.language),
   };
 }

@@ -1,5 +1,6 @@
 import { cpToWinProbability, formatEvalScore } from '@escaque/shared';
 import { createMemo } from 'solid-js';
+import { tr } from '../../lib/i18n';
 
 export interface EvalBarProps {
   scoreCp?: number;
@@ -27,18 +28,19 @@ export function EvalBar(props: EvalBarProps) {
   );
 
   const whiteAtBottom = () => (props.orientation ?? 'white') === 'white';
+  const ariaText = () => `${tr('Engine evaluation', 'Evaluación del motor')}: ${label()}`;
 
   return (
     <div
       role="img"
-      aria-label={`Evaluación del motor: ${label()}`}
+      aria-label={ariaText()}
       class="relative flex w-9 shrink-0 flex-col overflow-hidden select-none"
       style={{
         'border-radius': '14px',
         'box-shadow': '0 0 0 1px var(--md-sys-color-outline-variant)',
         background: '#1c1c20',
       }}
-      title={`Evaluación del motor: ${label()}`}
+      title={ariaText()}
     >
       <div
         class="w-full"

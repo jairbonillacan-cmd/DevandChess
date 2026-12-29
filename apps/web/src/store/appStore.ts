@@ -1,7 +1,9 @@
 import {
+  type AppLanguage,
   type BoardPreferences,
   DEFAULT_BOARD_PREFERENCES,
   normalizeBoardPreferences,
+  normalizeLanguage,
   type UiTheme,
   type UserProfile,
 } from '@escaque/shared';
@@ -20,18 +22,27 @@ import {
 } from 'devand-ui';
 import { createSignal } from 'solid-js';
 import { api } from '../lib/api';
-import { readStoredBoardPrefs, writeStoredBoardPrefs } from '../lib/boardPrefs';
+import { type CuratedPreset, readStoredBoardPrefs, writeStoredBoardPrefs } from '../lib/boardPrefs';
+import { applyDocumentLanguage, hasStoredLanguagePreference, lang, setLangLocal, tr } from '../lib/i18n';
 
+/** Calm 6-destination top-level navigation. */
+export type NavDestination = 'home' | 'analyze' | 'play' | 'train' | 'library' | 'customize';
+export type TrainSubTab = 'puzzles' | 'openings' | 'endgames' | 'vision';
+export type LibrarySubTab = 'games' | 'broadcasts' | 'studies' | 'books';
+export type CustomizeSubTab = 'board' | 'appearance' | 'engines';
+
+/** Backward-compatible module target union (maps cleanly onto the 6 destinations + sub-tabs). */
 export type NavModule =
+  | NavDestination
   | 'dashboard'
   | 'analysis'
   | 'tactics'
   | 'openings'
   | 'endgames'
-  | 'play'
   | 'calculation'
   | 'books'
   | 'database'
+  | 'broadcasts'
   | 'studies'
   | 'settings';
 
@@ -79,14 +90,18 @@ function readInitialMotionScale(): number {
   return 1;
 }
 
-const [activeModule, setActiveModuleSignal] = createSignal<NavModule>('dashboard');
+const [activeDestination, setActiveDestinationSignal] = createSignal<NavDestination>('home');
+const [trainTab, setTrainTab] = createSignal<TrainSubTab>('puzzles');
+const [libraryTab, setLibraryTab] = createSignal<LibrarySubTab>('games');
+const [customizeTab, setCustomizeTab] = createSignal<CustomizeSubTab>('board');
+
 const [profile, setProfile] = createSignal<UserProfile | null>(null);
 const [boardPrefs, setBoardPrefsSignal] = createSignal<BoardPreferences>(readStoredBoardPrefs());
 const [bloodStatus, setBloodStatus] = createSignal<BloodStatusSummary | null>(null);
 const [commandOpen, setCommandOpen] = createSignal(false);
 const [analysisTransfer, setAnalysisTransfer] = createSignal<AnalysisTransfer | null>(null);
 
-// Estado nativo de devand-ui (19 temas, esquema light/dark/system, 7 nav styles y escala de movimiento)
+// Native devand-ui runtime state (19 themes, light/dark/system, 7 nav styles, motion scale)
 const [devandTheme, setDevandThemeSignal] = createSignal<ThemeId>('obsidian');
 const [devandScheme, setDevandSchemeSignal] = createSignal<ColorScheme>('dark');
 const [resolvedScheme, setResolvedSchemeSignal] = createSignal<ResolvedScheme>('dark');
@@ -100,6 +115,7 @@ let toastHost: ToastHost | null = null;
 export function initDevandRuntime(): () => void {
   if (typeof document === 'undefined') return () => {};
 
+  applyDocumentLanguage(lang());
   const initialScale = motionScale();
   document.documentElement.style.setProperty('--motion-scale', String(initialScale));
 
@@ -221,19 +237,78 @@ export function showToast(
   toastHost?.show({
     message,
     variant: variantMap[kind],
-    duration: opts?.duration ?? 3800,
+    duration: opts?.duration ?? 3600,
     action: opts?.action ?? null,
   });
 }
 
-export function setModule(mod: NavModule): void {
-  if (mod === activeModule()) return;
-  setActiveModuleSignal(mod);
+/** Navigate to any top-level destination or legacy module key (setting its sub-tab automatically). */
+export function setModule(target: NavModule): void {
+  switch (target) {
+    case 'home':
+    case 'dashboard':
+      setActiveDestinationSignal('home');
+      break;
+    case 'analyze':
+    case 'analysis':
+      setActiveDestinationSignal('analyze');
+      break;
+    case 'play':
+      setActiveDestinationSignal('play');
+      break;
+    case 'train':
+      setActiveDestinationSignal('train');
+      break;
+    case 'tactics':
+      setTrainTab('puzzles');
+      setActiveDestinationSignal('train');
+      break;
+    case 'openings':
+      setTrainTab('openings');
+      setActiveDestinationSignal('train');
+      break;
+    case 'endgames':
+      setTrainTab('endgames');
+      setActiveDestinationSignal('train');
+      break;
+    case 'calculation':
+      setTrainTab('vision');
+      setActiveDestinationSignal('train');
+      break;
+    case 'library':
+      setActiveDestinationSignal('library');
+      break;
+    case 'database':
+      setLibraryTab('games');
+      setActiveDestinationSignal('library');
+      break;
+    case 'broadcasts':
+      setLibraryTab('broadcasts');
+      setActiveDestinationSignal('library');
+      break;
+    case 'studies':
+      setLibraryTab('studies');
+      setActiveDestinationSignal('library');
+      break;
+    case 'books':
+      setLibraryTab('books');
+      setActiveDestinationSignal('library');
+      break;
+    case 'customize':
+    case 'settings':
+      setActiveDestinationSignal('customize');
+      break;
+  }
+}
+
+export function openCustomizeTab(tab: CustomizeSubTab): void {
+  setCustomizeTab(tab);
+  setActiveDestinationSignal('customize');
 }
 
 export function openInAnalysis(transfer: AnalysisTransfer): void {
   setAnalysisTransfer({ newTab: true, ...transfer });
-  setActiveModuleSignal('analysis');
+  setActiveDestinationSignal('analyze');
 }
 
 export function consumeAnalysisTransfer(): AnalysisTransfer | null {
@@ -249,6 +324,11 @@ export async function loadProfile(): Promise<UserProfile | null> {
     const normalized = normalizeBoardPreferences(res as unknown as Partial<Record<string, unknown>>);
     setBoardPrefsSignal(normalized);
     writeStoredBoardPrefs(normalized);
+
+    if (!hasStoredLanguagePreference() && res.language) {
+      setLangLocal(normalizeLanguage(res.language));
+    }
+
     try {
       const stored = localStorage.getItem(THEME_STORAGE_KEY);
       if (!stored && (res.uiTheme === 'light' || res.uiTheme === 'dark')) {
@@ -283,11 +363,37 @@ export async function updateProfile(patch: Partial<UserProfile>): Promise<UserPr
     if (patch.uiTheme) {
       setDevandScheme(updated.uiTheme === 'light' ? 'light' : 'dark', true);
     }
+    if (patch.language) {
+      setLangLocal(normalizeLanguage(updated.language));
+    }
     return updated;
   } catch (err) {
-    showToast(err instanceof Error ? err.message : 'No se pudo actualizar el perfil.', 'err');
+    showToast(
+      err instanceof Error
+        ? err.message
+        : tr('Could not update profile.', 'No se pudo actualizar el perfil.'),
+      'err'
+    );
     return null;
   }
+}
+
+export async function switchLanguage(next: AppLanguage): Promise<void> {
+  const normalized = normalizeLanguage(next);
+  if (normalized === lang()) return;
+  setLangLocal(normalized);
+  const nextPrefs = normalizeBoardPreferences({ ...boardPrefs(), language: normalized });
+  setBoardPrefsSignal(nextPrefs);
+  writeStoredBoardPrefs(nextPrefs);
+  try {
+    const updated = await api.patch<UserProfile>('/api/profile', { language: normalized });
+    setProfile(updated);
+  } catch {
+    // Applied locally even if backend is offline
+  }
+  showToast(normalized === 'es' ? 'Idioma cambiado a Español' : 'Language switched to English', 'info', {
+    duration: 2000,
+  });
 }
 
 export async function updateBoardPrefs(patch: Partial<BoardPreferences>): Promise<void> {
@@ -298,21 +404,63 @@ export async function updateBoardPrefs(patch: Partial<BoardPreferences>): Promis
     const updated = await api.patch<UserProfile>('/api/profile', patch);
     setProfile(updated);
   } catch {
-    // Preferencias ya aplicadas y persistidas en localStorage si el backend está offline
+    // Applied locally and persisted in localStorage
   }
 }
 
+export async function applyCuratedPreset(preset: CuratedPreset): Promise<void> {
+  setDevandTheme(preset.devandTheme, true);
+  setDevandScheme(preset.scheme, true);
+  const nextPrefs = normalizeBoardPreferences({
+    ...boardPrefs(),
+    boardTheme: preset.boardTheme,
+    pieceSet: preset.pieceSet,
+  });
+  setBoardPrefsSignal(nextPrefs);
+  writeStoredBoardPrefs(nextPrefs);
+
+  try {
+    const updated = await api.patch<UserProfile>('/api/profile', {
+      boardTheme: preset.boardTheme,
+      pieceSet: preset.pieceSet,
+      uiTheme: preset.scheme,
+    });
+    setProfile(updated);
+  } catch {
+    // Applied locally
+  }
+
+  const presetLabel = lang() === 'es' ? preset.labelEs : preset.labelEn;
+  showToast(tr(`Preset applied: ${presetLabel}`, `Estilo aplicado: ${presetLabel}`), 'ok', {
+    duration: 2200,
+  });
+}
+
 export async function resetBoardPrefs(): Promise<void> {
-  await updateBoardPrefs({ ...DEFAULT_BOARD_PREFERENCES });
-  showToast('Tablero restablecido a Hielo Azul y Cburnett.', 'info');
+  await updateBoardPrefs({
+    pieceSet: DEFAULT_BOARD_PREFERENCES.pieceSet,
+    boardTheme: DEFAULT_BOARD_PREFERENCES.boardTheme,
+    boardCoords: DEFAULT_BOARD_PREFERENCES.boardCoords,
+    boardAnimMs: DEFAULT_BOARD_PREFERENCES.boardAnimMs,
+    boardRadius: DEFAULT_BOARD_PREFERENCES.boardRadius,
+    showDestinations: DEFAULT_BOARD_PREFERENCES.showDestinations,
+    showLastMove: DEFAULT_BOARD_PREFERENCES.showLastMove,
+    soundEnabled: DEFAULT_BOARD_PREFERENCES.soundEnabled,
+  });
+  showToast(
+    tr('Board reset to Nordic Ice and Cburnett.', 'Tablero restablecido a Hielo Azul y Cburnett.'),
+    'info'
+  );
 }
 
 export async function toggleNotation(): Promise<void> {
   const cur = profile();
-  const next = cur?.notation === 'en' ? 'es' : 'en';
+  const next = cur?.notation === 'es' ? 'en' : 'es';
   await updateProfile({ notation: next });
   showToast(
-    next === 'es' ? 'Notación en español (R, D, T, A, C)' : 'Notación internacional (K, Q, R, B, N)',
+    next === 'es'
+      ? tr('Notation: Spanish (R, D, T, A, C)', 'Notación en español (R, D, T, A, C)')
+      : tr('Notation: International (K, Q, R, B, N)', 'Notación internacional (K, Q, R, B, N)'),
     'info'
   );
 }
@@ -324,16 +472,22 @@ export async function toggleUiTheme(): Promise<void> {
 }
 
 export {
-  activeModule,
+  activeDestination,
   bloodStatus,
   boardPrefs,
   commandOpen,
+  customizeTab,
   devandNavStyle,
   devandScheme,
   devandTheme,
+  libraryTab,
   motionScale,
   profile,
   reducedMotionOverride,
   resolvedScheme,
   setCommandOpen,
+  setCustomizeTab,
+  setLibraryTab,
+  setTrainTab,
+  trainTab,
 };

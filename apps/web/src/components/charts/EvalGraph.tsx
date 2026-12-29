@@ -1,5 +1,6 @@
 import { cpToWinProbability, MOVE_CLASS_META, type ReviewedMove } from '@escaque/shared';
 import { createMemo, For, Show } from 'solid-js';
+import { tr } from '../../lib/i18n';
 
 export interface EvalGraphProps {
   moves: ReviewedMove[];
@@ -45,7 +46,7 @@ export function EvalGraph(props: EvalGraphProps) {
           viewBox={`0 0 ${width} ${height}`}
           class="h-24 w-full"
           role="img"
-          aria-label="Gráfica de evaluación de la partida"
+          aria-label={tr('Game evaluation chart', 'Gráfica de evaluación de la partida')}
         >
           <line
             x1={padX}
@@ -97,8 +98,8 @@ export function EvalGraph(props: EvalGraphProps) {
               <button
                 type="button"
                 onClick={() => props.onSelectPly(p.move.ply)}
-                aria-label={`Ir a jugada ${p.move.moveNumber} (${p.move.san})`}
-                title={`Jugada ${p.move.moveNumber} · ${p.move.san}`}
+                aria-label={`${tr('Go to move', 'Ir a jugada')} ${p.move.moveNumber} (${p.move.san})`}
+                title={`${tr('Move', 'Jugada')} ${p.move.moveNumber} · ${p.move.san}`}
                 class="h-full flex-1 cursor-pointer bg-transparent"
               />
             )}

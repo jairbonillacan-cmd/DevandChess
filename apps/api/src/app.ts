@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { APP_STAGE, APP_VERSION } from '@escaque/shared';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
@@ -71,6 +72,8 @@ export async function createEscaqueApp(opts: { logger?: boolean } = {}): Promise
       status: 'ok',
       app: 'devandchess',
       brand: 'DevandChess',
+      version: APP_VERSION,
+      stage: APP_STAGE,
       runtime,
       sqliteDriver: db.driver,
       uptimeSec: Math.round((Date.now() - startedAt) / 1000),

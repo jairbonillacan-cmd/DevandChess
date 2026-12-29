@@ -1,4 +1,5 @@
 import { createMemo, For } from 'solid-js';
+import { lang, tr } from '../../lib/i18n';
 
 export interface SkillRadarProps {
   skills: {
@@ -11,13 +12,13 @@ export interface SkillRadarProps {
   };
 }
 
-const AXES: Array<{ key: keyof SkillRadarProps['skills']; label: string }> = [
-  { key: 'tactica', label: 'Táctica' },
-  { key: 'aperturas', label: 'Aperturas' },
-  { key: 'finales', label: 'Finales' },
-  { key: 'calculo', label: 'Cálculo' },
-  { key: 'precision', label: 'Precisión' },
-  { key: 'constancia', label: 'Constancia' },
+const AXES: Array<{ key: keyof SkillRadarProps['skills']; labelEn: string; labelEs: string }> = [
+  { key: 'tactica', labelEn: 'Tactics', labelEs: 'Táctica' },
+  { key: 'aperturas', labelEn: 'Openings', labelEs: 'Aperturas' },
+  { key: 'finales', labelEn: 'Endgames', labelEs: 'Finales' },
+  { key: 'calculo', labelEn: 'Vision', labelEs: 'Cálculo' },
+  { key: 'precision', labelEn: 'Accuracy', labelEs: 'Precisión' },
+  { key: 'constancia', labelEn: 'Consistency', labelEs: 'Constancia' },
 ];
 
 const RINGS = [25, 50, 75, 100];
@@ -48,7 +49,7 @@ export function SkillRadar(props: SkillRadarProps) {
       viewBox="0 0 260 230"
       class="mx-auto w-full max-w-[260px]"
       role="img"
-      aria-label="Radar de habilidades"
+      aria-label={tr('Skill radar', 'Radar de habilidades')}
     >
       <For each={RINGS}>
         {(rPct) => {
@@ -84,7 +85,7 @@ export function SkillRadar(props: SkillRadarProps) {
                 font-size="11"
                 font-weight="500"
               >
-                {axis.label}
+                {lang() === 'es' ? axis.labelEs : axis.labelEn}
               </text>
             </g>
           );

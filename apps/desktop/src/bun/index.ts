@@ -176,7 +176,7 @@ function detectApiCommand(repoRoot: string): string[] {
   }
 
   throw new Error(
-    `No se encontró el servidor DevandChess API en ${apiDir} (ni dist/index.js ni src/index.ts).`
+    `Could not find the DevandChess API server in ${apiDir} (neither dist/index.js nor src/index.ts).`
   );
 }
 
@@ -215,9 +215,9 @@ function formatStartupFailure(reason: string): string {
   const stderr = apiStderrTail.trim();
   if (!stderr) return reason;
   if (/EADDRINUSE/i.test(stderr)) {
-    return `El puerto ${API_PORT} ya está ocupado por otro proceso.\n\n${stderr}`;
+    return `Port ${API_PORT} is already in use by another process.\n\n${stderr}`;
   }
-  return `${reason}\n\nDetalle del servidor:\n${stderr}`;
+  return `${reason}\n\nServer output:\n${stderr}`;
 }
 
 async function waitForApiHealth(child: Bun.Subprocess): Promise<void> {
@@ -226,9 +226,7 @@ async function waitForApiHealth(child: Bun.Subprocess): Promise<void> {
     if (child.exitCode !== null) {
       await Bun.sleep(60);
       throw new Error(
-        formatStartupFailure(
-          `El servidor local DevandChess terminó inesperadamente (código ${child.exitCode}).`
-        )
+        formatStartupFailure(`Local DevandChess server exited unexpectedly (exit code ${child.exitCode}).`)
       );
     }
     if (await isApiHealthy(1200)) {
@@ -238,9 +236,7 @@ async function waitForApiHealth(child: Bun.Subprocess): Promise<void> {
   }
 
   throw new Error(
-    formatStartupFailure(
-      `Tiempo de espera agotado (${HEALTH_TIMEOUT_MS / 1000}s) esperando respuesta de ${HEALTH_URL}.`
-    )
+    formatStartupFailure(`Timed out after ${HEALTH_TIMEOUT_MS / 1000}s waiting for ${HEALTH_URL}.`)
   );
 }
 
@@ -285,11 +281,11 @@ function escapeHtml(value: string): string {
 
 function renderSplashHtml(): string {
   return `<!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="color-scheme" content="dark" />
-<title>DevandChess</title>
+<title>DevandChess · Alpha</title>
 <style>
   :root {
     color-scheme: dark;
@@ -392,11 +388,11 @@ function renderSplashHtml(): string {
       <img class="mark" src="${DEVANDCHESS_LOGO_DATA_URI}" alt="DevandChess" />
     </div>
     <h1 class="wordmark">DevandChess</h1>
-    <p class="subtitle">Entorno Local-First de Maestría en Ajedrez</p>
-    <div class="track" role="progressbar" aria-label="Iniciando DevandChess">
+    <p class="subtitle">Early Alpha · Local-first chess studio</p>
+    <div class="track" role="progressbar" aria-label="Starting DevandChess">
       <div class="bar"></div>
     </div>
-    <p class="status">Iniciando núcleo local en ${escapeHtml(API_HOST)}:${API_PORT}…</p>
+    <p class="status">Starting local engines on ${escapeHtml(API_HOST)}:${API_PORT}…</p>
   </main>
 </body>
 </html>`;
@@ -408,15 +404,15 @@ function renderStartupErrorHtml(errorMessage: string, repoRoot: string, webDistP
   const safeHealth = escapeHtml(HEALTH_URL);
   const safeApiUrl = escapeHtml(API_URL);
   const hint = webDistPresent
-    ? `Verifica si el puerto ${API_PORT} está libre o ejecuta <code>DevandChess.ps1</code> desde una terminal para ver los logs completos.`
-    : 'Falta compilar la interfaz web (<code>apps/web/dist/index.html</code>). Ejecuta <code>bun run build</code> en la raíz del proyecto y vuelve a abrir DevandChess.';
+    ? `Check whether port ${API_PORT} is free, or run <code>.\\scripts\\launch\\DevandChess.ps1</code> from a terminal to inspect full logs.`
+    : 'The web interface has not been built yet (<code>apps/web/dist/index.html</code>). Run <code>bun run build</code> from the repository root and relaunch DevandChess.';
 
   return `<!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="color-scheme" content="dark" />
-<title>DevandChess · Recuperación de inicio</title>
+<title>DevandChess · Startup Recovery</title>
 <style>
   :root {
     color-scheme: dark;
@@ -577,26 +573,26 @@ function renderStartupErrorHtml(errorMessage: string, repoRoot: string, webDistP
     <div class="header">
       <img class="logo" src="${DEVANDCHESS_LOGO_DATA_URI}" alt="DevandChess" />
       <div>
-        <div class="badge">Recuperación de inicio</div>
-        <h1>No se pudo iniciar el núcleo local de DevandChess</h1>
+        <div class="badge">Startup recovery</div>
+        <h1>Could not start the local DevandChess server</h1>
       </div>
     </div>
-    <p>La aplicación de escritorio no recibió respuesta en <code>${safeHealth}</code>.</p>
+    <p>The desktop shell did not receive a healthy response from <code>${safeHealth}</code>.</p>
     <pre id="diag-log">${safeError}</pre>
     <div class="meta-grid">
       <div class="meta-box">
-        <div class="meta-label">Raíz de proyecto detectada</div>
+        <div class="meta-label">Detected workspace root</div>
         <div class="meta-value">${safeRoot}</div>
       </div>
       <div class="meta-box">
-        <div class="meta-label">Interfaz web compilada</div>
-        <div class="meta-value">${webDistPresent ? 'apps/web/dist/index.html (OK)' : 'No encontrada (requiere bun run build)'}</div>
+        <div class="meta-label">Built web bundle</div>
+        <div class="meta-value">${webDistPresent ? 'apps/web/dist/index.html (OK)' : 'Missing (run bun run build)'}</div>
       </div>
     </div>
     <p>${hint}</p>
     <div class="actions">
-      <button type="button" class="btn-primary" id="retry-btn">Reintentar conexión</button>
-      <button type="button" class="btn-ghost" id="copy-btn">Copiar diagnóstico</button>
+      <button type="button" class="btn-primary" id="retry-btn">Retry connection</button>
+      <button type="button" class="btn-ghost" id="copy-btn">Copy diagnostics</button>
       <span class="probe-msg" id="probe-msg"></span>
     </div>
   </main>
@@ -607,16 +603,16 @@ function renderStartupErrorHtml(errorMessage: string, repoRoot: string, webDistP
     const diagText = document.getElementById('diag-log')?.textContent || '';
 
     retryBtn?.addEventListener('click', async () => {
-      if (probeMsg) probeMsg.textContent = 'Comprobando ${safeHealth}…';
+      if (probeMsg) probeMsg.textContent = 'Checking ${safeHealth}…';
       try {
         const res = await fetch('${safeHealth}', { cache: 'no-store' });
         if (res.ok) {
           window.location.href = '${safeApiUrl}';
           return;
         }
-        if (probeMsg) probeMsg.textContent = 'El servidor respondió HTTP ' + res.status;
+        if (probeMsg) probeMsg.textContent = 'Server responded with HTTP ' + res.status;
       } catch {
-        if (probeMsg) probeMsg.textContent = 'Sin conexión en ${safeApiUrl}. Inicia DevandChess.ps1 y reintenta.';
+        if (probeMsg) probeMsg.textContent = 'No connection at ${safeApiUrl}. Start the local server and retry.';
       }
     });
 
@@ -625,9 +621,9 @@ function renderStartupErrorHtml(errorMessage: string, repoRoot: string, webDistP
         await navigator.clipboard.writeText(
           'DevandChess Startup Diagnostic\\nURL: ${safeHealth}\\nRoot: ${safeRoot}\\n\\n' + diagText
         );
-        if (probeMsg) probeMsg.textContent = 'Diagnóstico copiado al portapapeles.';
+        if (probeMsg) probeMsg.textContent = 'Diagnostics copied to clipboard.';
       } catch {
-        if (probeMsg) probeMsg.textContent = 'No se pudo copiar automáticamente.';
+        if (probeMsg) probeMsg.textContent = 'Could not copy automatically.';
       }
     });
   </script>
@@ -738,7 +734,7 @@ async function main(): Promise<void> {
   try {
     if (!webDistPresent) {
       throw new Error(
-        `No se encontró el frontend compilado en ${join(repoRoot, 'apps', 'web', 'dist', 'index.html')}.`
+        `Built frontend bundle was not found at ${join(repoRoot, 'apps', 'web', 'dist', 'index.html')}.`
       );
     }
 
@@ -761,7 +757,7 @@ async function main(): Promise<void> {
       await Bun.sleep(220 - elapsed);
     }
 
-    mainWindow.setTitle('DevandChess · Recuperación de inicio');
+    mainWindow.setTitle('DevandChess · Startup Recovery');
     mainWindow.webview.loadHTML(renderStartupErrorHtml(message, repoRoot, webDistPresent));
   }
 }

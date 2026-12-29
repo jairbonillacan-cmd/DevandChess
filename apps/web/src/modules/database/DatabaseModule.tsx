@@ -21,6 +21,7 @@ import {
   DuTiltCard,
 } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
+import { tr } from '../../lib/i18n';
 import { openInAnalysis, profile, showToast } from '../../store/appStore';
 
 interface LocalReportCompat {
@@ -76,7 +77,7 @@ function OpponentMoveTreeRow(props: { node: OpponentMoveNode; notation: 'es' | '
               </Show>
             </span>
             <span class="col-span-2 text-right body-small outline-text tabular-nums">
-              {props.node.games}p · {props.node.scorePct}%
+              {props.node.games}g · {props.node.scorePct}%
             </span>
             <div class="col-span-5">
               <WdlBar
@@ -105,7 +106,7 @@ function OpponentMoveTreeRow(props: { node: OpponentMoveNode; notation: 'es' | '
                 </Show>
               </span>
               <span class="col-span-2 text-right body-small outline-text tabular-nums">
-                {props.node.games}p · {props.node.scorePct}%
+                {props.node.games}g · {props.node.scorePct}%
               </span>
               <div class="col-span-5">
                 <WdlBar
@@ -137,28 +138,24 @@ function OpponentMoveTreeRow(props: { node: OpponentMoveNode; notation: 'es' | '
 }
 
 export function DatabaseModule() {
-  const notation = () => profile()?.notation ?? 'es';
+  const notation = () => profile()?.notation ?? 'en';
   const [tab, setTab] = createSignal<'games' | 'report' | 'sync'>('games');
   const [games, setGames] = createSignal<GameRecord[]>([]);
   const [search, setSearch] = createSignal('');
   const [sourceFilter, setSourceFilter] = createSignal('all');
 
-  // Confirmación danger-pop de borrado de partida
   const [pendingDelete, setPendingDelete] = createSignal<{
     game: GameRecord;
     origin: HTMLElement | null;
   } | null>(null);
 
-  // Sync Lichess / Chess.com
   const [lichessUser, setLichessUser] = createSignal(profile()?.lichessUsername ?? '');
   const [chesscomUser, setChesscomUser] = createSignal(profile()?.chesscomUsername ?? '');
   const [asOpponent, setAsOpponent] = createSignal(false);
   const [syncing, setSyncing] = createSignal(false);
 
-  // Import PGN manual
   const [pgnText, setPgnText] = createSignal('');
 
-  // Reporte local + Preparación de rival online (Opponent Scout)
   const [reportPlayer, setReportPlayer] = createSignal('');
   const [report, setReport] = createSignal<LocalReportCompat | null>(null);
   const [prepUser, setPrepUser] = createSignal('');
@@ -196,9 +193,18 @@ export function DatabaseModule() {
         max: 40,
       });
       setPrepReport(res);
-      showToast(`Preparación generada para ${res.username} (${res.gamesAnalyzed} partidas).`, 'ok');
+      showToast(
+        tr(
+          `Report ready for ${res.username} (${res.gamesAnalyzed} games).`,
+          `Preparación generada para ${res.username} (${res.gamesAnalyzed} partidas).`
+        ),
+        'ok'
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'No se pudo analizar al rival.', 'err');
+      showToast(
+        err instanceof Error ? err.message : tr('Could not scout opponent.', 'No se pudo analizar al rival.'),
+        'err'
+      );
     } finally {
       setPrepLoading(false);
     }
@@ -227,12 +233,18 @@ export function DatabaseModule() {
         }
       );
       showToast(
-        `Lichess: ${res.imported} partidas nuevas importadas (de ${res.total ?? res.totalFetched ?? res.imported}).`,
+        tr(
+          `Lichess: imported ${res.imported} new games.`,
+          `Lichess: ${res.imported} partidas nuevas importadas.`
+        ),
         'ok'
       );
       await loadGames();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error sincronizando Lichess.', 'err');
+      showToast(
+        err instanceof Error ? err.message : tr('Lichess sync failed.', 'Error sincronizando Lichess.'),
+        'err'
+      );
     } finally {
       setSyncing(false);
     }
@@ -251,12 +263,18 @@ export function DatabaseModule() {
         }
       );
       showToast(
-        `Chess.com: ${res.imported} partidas nuevas importadas (de ${res.total ?? res.totalFetched ?? res.imported}).`,
+        tr(
+          `Chess.com: imported ${res.imported} new games.`,
+          `Chess.com: ${res.imported} partidas nuevas importadas.`
+        ),
         'ok'
       );
       await loadGames();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error sincronizando Chess.com.', 'err');
+      showToast(
+        err instanceof Error ? err.message : tr('Chess.com sync failed.', 'Error sincronizando Chess.com.'),
+        'err'
+      );
     } finally {
       setSyncing(false);
     }
@@ -267,11 +285,14 @@ export function DatabaseModule() {
     try {
       await api.post('/api/games', { source: 'pgn', pgn: pgnText().trim() });
       setPgnText('');
-      showToast('Partida PGN guardada y clasificada por ECO DuckDB.', 'ok');
+      showToast(tr('PGN saved to local library.', 'Partida PGN guardada.'), 'ok');
       await loadGames();
       setTab('games');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error importando PGN.', 'err');
+      showToast(
+        err instanceof Error ? err.message : tr('Could not import PGN.', 'Error importando PGN.'),
+        'err'
+      );
     }
   };
 
@@ -284,25 +305,24 @@ export function DatabaseModule() {
     <div class="space-y-5">
       <DuPrettyTabs
         size="sm"
-        ariaLabel="Secciones de base de partidas"
+        ariaLabel={tr('Game library sections', 'Secciones de partidas')}
         value={tab()}
         onChange={setTab}
         options={[
-          { id: 'games', label: 'Base local', badge: games().length },
+          { id: 'games', label: tr('Local Games', 'Base local'), badge: games().length },
           {
             id: 'report',
-            label: 'Preparación rival y reporte',
+            label: tr('Opponent Prep & Stats', 'Preparación rival y reporte'),
             icon: () => <BarChart3 class="h-3.5 w-3.5" />,
           },
           {
             id: 'sync',
-            label: 'Importar Lichess, Chess.com y PGN',
+            label: tr('Import Games', 'Importar partidas'),
             icon: () => <CloudDownload class="h-3.5 w-3.5" />,
           },
         ]}
       />
 
-      {/* LISTA DE PARTIDAS */}
       <Show when={tab() === 'games'}>
         <div class="space-y-4">
           <div class="flex flex-wrap items-center gap-2">
@@ -312,7 +332,10 @@ export function DatabaseModule() {
                 value={search()}
                 onInput={(e) => setSearch(e.currentTarget.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void loadGames()}
-                placeholder="Buscar jugador, apertura ECO o evento..."
+                placeholder={tr(
+                  'Search player, ECO opening, or event...',
+                  'Buscar jugador, apertura ECO o evento...'
+                )}
                 class="d2-select-search-input"
               />
               <span class="d2-select-search-ico" aria-hidden="true">
@@ -322,17 +345,17 @@ export function DatabaseModule() {
 
             <select
               value={sourceFilter()}
-              aria-label="Filtrar partidas por origen"
+              aria-label={tr('Filter by source', 'Filtrar por origen')}
               onChange={(e) => setSourceFilter(e.currentTarget.value)}
               class="du-custom-select"
               style={{ 'min-inline-size': '170px' }}
             >
-              <option value="all">Todas las fuentes</option>
-              <option value="sparring">Sparring local</option>
-              <option value="tournament">Torneos locales</option>
+              <option value="all">{tr('All sources', 'Todas las fuentes')}</option>
+              <option value="sparring">{tr('Local play', 'Partidas locales')}</option>
+              <option value="tournament">{tr('Local tournaments', 'Torneos locales')}</option>
               <option value="lichess">Lichess</option>
               <option value="chesscom">Chess.com</option>
-              <option value="pgn">PGN importado</option>
+              <option value="pgn">{tr('Imported PGN', 'PGN importado')}</option>
             </select>
 
             <button
@@ -340,7 +363,7 @@ export function DatabaseModule() {
               onClick={() => void loadGames()}
               class="style-7 slim rounded surface-container anim-ripple"
             >
-              Buscar
+              {tr('Search', 'Buscar')}
             </button>
           </div>
 
@@ -349,11 +372,13 @@ export function DatabaseModule() {
             fallback={
               <div class="content-box surface-container-low border-radius-24 padding-32 text-center gap-8">
                 <p class="body-medium outline-text" style={{ margin: 0 }}>
-                  Todavía no hay partidas en tu base local SQLite.
+                  {tr('No games saved locally yet.', 'Todavía no hay partidas en tu biblioteca local.')}
                 </p>
                 <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
-                  Juega en <strong>Sparring</strong> o importa tus partidas públicas de{' '}
-                  <strong>Lichess / Chess.com</strong> en la pestaña Importar.
+                  {tr(
+                    'Play a game or import your public Lichess / Chess.com history in the Import Games tab.',
+                    'Juega una partida o importa tu historial de Lichess / Chess.com en la pestaña Importar.'
+                  )}
                 </p>
               </div>
             }
@@ -362,12 +387,12 @@ export function DatabaseModule() {
               <table class="du-table">
                 <thead>
                   <tr>
-                    <th>Fecha</th>
-                    <th>Blancas vs. Negras</th>
-                    <th>Resultado</th>
-                    <th>Apertura (ECO)</th>
-                    <th>Precisión</th>
-                    <th style={{ 'text-align': 'end' }}>Acciones</th>
+                    <th>{tr('Date', 'Fecha')}</th>
+                    <th>{tr('Players', 'Jugadores')}</th>
+                    <th>{tr('Result', 'Resultado')}</th>
+                    <th>{tr('Opening', 'Apertura')}</th>
+                    <th>{tr('Accuracy', 'Precisión')}</th>
+                    <th style={{ 'text-align': 'end' }}>{tr('Actions', 'Acciones')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -393,7 +418,7 @@ export function DatabaseModule() {
                               {g.eco}
                             </span>
                           </Show>
-                          {g.openingName || 'Sin clasificar'}
+                          {g.openingName || tr('Unclassified', 'Sin clasificar')}
                         </td>
                         <td class="tabular-nums on-surface-variant-text">
                           {g.accuracyWhite !== null &&
@@ -401,7 +426,7 @@ export function DatabaseModule() {
                           g.accuracyBlack !== null &&
                           g.accuracyBlack !== undefined
                             ? `${g.accuracyWhite}% / ${g.accuracyBlack}%`
-                            : 'Sin revisar'}
+                            : tr('Not reviewed', 'Sin revisar')}
                         </td>
                         <td class="whitespace-nowrap" style={{ 'text-align': 'end' }}>
                           <div class="inline-flex items-center gap-1.5">
@@ -419,13 +444,13 @@ export function DatabaseModule() {
                               class="style-7 slim rounded surface-container anim-ripple"
                             >
                               <Microscope class="h-3.5 w-3.5" />
-                              <span>Analizar</span>
+                              <span>{tr('Analyze', 'Analizar')}</span>
                             </button>
                             <button
                               type="button"
                               onClick={(e) => setPendingDelete({ game: g, origin: e.currentTarget })}
                               class="style-7 for-icon small rounded clear error-text"
-                              aria-label="Eliminar partida"
+                              aria-label={tr('Delete game', 'Eliminar partida')}
                             >
                               <Trash2 class="h-3.5 w-3.5" />
                             </button>
@@ -441,18 +466,19 @@ export function DatabaseModule() {
         </div>
       </Show>
 
-      {/* REPORTE LOCAL Y PREPARACIÓN DE RIVALES (ÁRBOL DE JUGADAS + BARRAS W/D/L) */}
       <Show when={tab() === 'report'}>
         <div class="space-y-6">
           <section class="content-box surface-container-low border-radius-24 padding-20 gap-16">
             <div>
               <h3 class="title-medium on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
                 <UserSearch class="h-4 w-4 primary-text" />
-                Preparación contra rival (Lichess, Chess.com o base local)
+                <span>{tr('Opponent Prep (Lichess, Chess.com, or local)', 'Preparación contra rival')}</span>
               </h3>
               <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                Perfilamiento por apertura con barras horizontales V/E/D, Elo promedio y árbol de jugadas de
-                hasta 4 medias jugadas para detectar fugas de puntos.
+                {tr(
+                  'Opening breakdown with Win/Draw/Loss bars, average rating, and move tree to spot weaknesses.',
+                  'Desglose por apertura con barras V/E/D, Elo promedio y árbol de jugadas para detectar fugas.'
+                )}
               </p>
             </div>
 
@@ -462,11 +488,11 @@ export function DatabaseModule() {
                 value={prepUser()}
                 onInput={(e) => setPrepUser(e.currentTarget.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void runOpponentPrep()}
-                placeholder="Usuario público del rival..."
+                placeholder={tr('Public opponent username...', 'Usuario público del rival...')}
                 class="style-2 min-w-[220px] flex-1"
               />
               <DuPrettyChoice
-                ariaLabel="Plataforma del rival"
+                ariaLabel={tr('Opponent platform', 'Plataforma del rival')}
                 value={prepPlatform()}
                 onChange={setPrepPlatform}
                 options={[
@@ -482,12 +508,17 @@ export function DatabaseModule() {
                   prepLoading() ? 'anim-shimmer-sweep' : ''
                 }`}
               >
-                {prepLoading() ? 'Perfilando rival...' : 'Analizar rival'}
+                {prepLoading() ? tr('Scouting...', 'Perfilando...') : tr('Scout opponent', 'Analizar rival')}
               </button>
             </div>
 
             <Show when={prepLoading()}>
-              <DuMatrixThinking label="Descargando historial y construyendo árbol de aperturas..." />
+              <DuMatrixThinking
+                label={tr(
+                  'Fetching games and building opening tree...',
+                  'Construyendo árbol de aperturas...'
+                )}
+              />
             </Show>
 
             <Show when={prepReport()}>
@@ -505,16 +536,16 @@ export function DatabaseModule() {
                   <div class="space-y-4 pt-2 animation-spring-pop">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                       <div class="title-small on-surface-text">
-                        Dossier: {pr().username} ({pr().source ?? pr().platform}) · {pr().gamesAnalyzed}{' '}
-                        partidas
+                        {pr().username} ({pr().source ?? pr().platform}) · {pr().gamesAnalyzed}{' '}
+                        {tr('games', 'partidas')}
                       </div>
                       <DuPrettyChoice
-                        ariaLabel="Color del rival"
+                        ariaLabel={tr('Opponent color', 'Color del rival')}
                         value={prepColorTab()}
                         onChange={setPrepColorTab}
                         options={[
-                          { id: 'asWhite', label: 'Con Blancas' },
-                          { id: 'asBlack', label: 'Con Negras' },
+                          { id: 'asWhite', label: tr('As White', 'Con Blancas') },
+                          { id: 'asBlack', label: tr('As Black', 'Con Negras') },
                         ]}
                       />
                     </div>
@@ -532,24 +563,27 @@ export function DatabaseModule() {
                       </div>
                     </Show>
 
-                    {/* Desglose de aperturas con barras horizontales W/D/L */}
                     <div class="content-box background border-radius-16 padding-16 gap-10">
                       <div class="label-large on-surface-text">
-                        Desglose de aperturas ({prepColorTab() === 'asWhite' ? 'Blancas' : 'Negras'})
+                        {tr('Opening breakdown', 'Desglose de aperturas')} (
+                        {prepColorTab() === 'asWhite' ? tr('White', 'Blancas') : tr('Black', 'Negras')})
                       </div>
                       <Show
                         when={breakdownList().length > 0}
                         fallback={
                           <p class="body-small outline-text" style={{ margin: 0 }}>
-                            Sin suficientes partidas con este color para desglose.
+                            {tr(
+                              'Not enough games with this color yet.',
+                              'Sin suficientes partidas con este color.'
+                            )}
                           </p>
                         }
                       >
                         <div class="space-y-2">
                           <div class="grid grid-cols-12 items-center gap-2 px-1 body-small outline-text">
-                            <span class="col-span-5">Apertura</span>
-                            <span class="col-span-2 text-right">Partidas</span>
-                            <span class="col-span-4 text-center">V · E · D</span>
+                            <span class="col-span-5">{tr('Opening', 'Apertura')}</span>
+                            <span class="col-span-2 text-right">{tr('Games', 'Partidas')}</span>
+                            <span class="col-span-4 text-center">{tr('W · D · L', 'V · E · D')}</span>
                             <span class="col-span-1 text-right">Elo</span>
                           </div>
                           <For each={breakdownList().slice(0, 8)}>
@@ -584,15 +618,11 @@ export function DatabaseModule() {
                       </Show>
                     </div>
 
-                    {/* Árbol jugada por jugada (hasta 4 plies) */}
                     <Show when={treeNodes().length > 0}>
                       <div class="content-box background border-radius-16 padding-16 gap-10">
                         <div class="simple-container align-center gap-6 label-large on-surface-text">
                           <GitBranch class="h-4 w-4 primary-text" />
-                          <span>
-                            Árbol de aperturas jugada a jugada (
-                            {prepColorTab() === 'asWhite' ? 'Blancas' : 'Negras'})
-                          </span>
+                          <span>{tr('Move-by-move opening tree', 'Árbol jugada a jugada')}</span>
                         </div>
                         <div class="space-y-1.5">
                           <For each={treeNodes().slice(0, 6)}>
@@ -613,7 +643,10 @@ export function DatabaseModule() {
                 type="text"
                 value={reportPlayer()}
                 onInput={(e) => setReportPlayer(e.currentTarget.value)}
-                placeholder="Déjalo vacío para tu reporte local propio, o filtra por nombre..."
+                placeholder={tr(
+                  'Leave blank for your local report, or filter by player name...',
+                  'Déjalo vacío para tu reporte local, o filtra por nombre...'
+                )}
                 class="style-2 min-w-[240px] flex-1"
               />
               <button
@@ -621,7 +654,7 @@ export function DatabaseModule() {
                 onClick={() => void loadReport(reportPlayer())}
                 class="style-7 slim rounded surface-container anim-ripple"
               >
-                Actualizar reporte local
+                {tr('Refresh local report', 'Actualizar reporte')}
               </button>
             </div>
           </div>
@@ -631,23 +664,27 @@ export function DatabaseModule() {
               <div class="space-y-4">
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <DuTiltCard class="padding-20">
-                    <div class="label-small outline-text">Perfil analizado</div>
+                    <div class="label-small outline-text">{tr('Analyzed profile', 'Perfil analizado')}</div>
                     <div class="title-large on-surface-text mt-1">
-                      {rep().playerLabel || profile()?.displayName || 'Tu base local'}
+                      {rep().playerLabel || profile()?.displayName || tr('Your local games', 'Tu base local')}
                     </div>
                     <div class="body-small on-surface-variant-text tabular-nums mt-1">
-                      {rep().totalGames} partidas · Precisión:{' '}
-                      {reportAvgAcc() !== null ? `${reportAvgAcc()}%` : 'Pendiente'}
+                      {rep().totalGames} {tr('games', 'partidas')} · {tr('Accuracy:', 'Precisión:')}{' '}
+                      {reportAvgAcc() !== null ? `${reportAvgAcc()}%` : tr('Pending', 'Pendiente')}
                     </div>
                   </DuTiltCard>
                   <DuTiltCard class="padding-20 tabular-nums">
-                    <div class="label-small outline-text">Con Blancas (V / E / D)</div>
+                    <div class="label-small outline-text">
+                      {tr('As White (W / D / L)', 'Con Blancas (V / E / D)')}
+                    </div>
                     <div class="headline-small on-surface-text mt-1">
                       {whiteStats().wins} / {whiteStats().draws} / {whiteStats().losses}
                     </div>
                   </DuTiltCard>
                   <DuTiltCard class="padding-20 tabular-nums">
-                    <div class="label-small outline-text">Con Negras (V / E / D)</div>
+                    <div class="label-small outline-text">
+                      {tr('As Black (W / D / L)', 'Con Negras (V / E / D)')}
+                    </div>
                     <div class="headline-small on-surface-text mt-1">
                       {blackStats().wins} / {blackStats().draws} / {blackStats().losses}
                     </div>
@@ -656,13 +693,16 @@ export function DatabaseModule() {
 
                 <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
                   <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
-                    Rendimiento por apertura en tu base local
+                    {tr('Opening performance in your local library', 'Rendimiento por apertura')}
                   </h3>
                   <Show
                     when={reportOpenings().length > 0}
                     fallback={
                       <p class="body-small outline-text" style={{ margin: 0 }}>
-                        Aún no hay suficientes partidas para estadísticas de apertura.
+                        {tr(
+                          'Not enough games yet for opening statistics.',
+                          'Aún no hay suficientes partidas.'
+                        )}
                       </p>
                     }
                   >
@@ -670,11 +710,11 @@ export function DatabaseModule() {
                       <table class="du-table tabular-nums">
                         <thead>
                           <tr>
-                            <th>Color</th>
-                            <th>Apertura</th>
-                            <th style={{ 'text-align': 'end' }}>Partidas</th>
-                            <th style={{ 'min-inline-size': '150px' }}>V · E · D</th>
-                            <th style={{ 'text-align': 'end' }}>Efectividad</th>
+                            <th>{tr('Color', 'Color')}</th>
+                            <th>{tr('Opening', 'Apertura')}</th>
+                            <th style={{ 'text-align': 'end' }}>{tr('Games', 'Partidas')}</th>
+                            <th style={{ 'min-inline-size': '150px' }}>{tr('W · D · L', 'V · E · D')}</th>
+                            <th style={{ 'text-align': 'end' }}>{tr('Score', 'Efectividad')}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -682,7 +722,11 @@ export function DatabaseModule() {
                             {(o) => (
                               <tr>
                                 <td>
-                                  {o.color === 'black' ? 'Negras' : o.color === 'white' ? 'Blancas' : 'Mixto'}
+                                  {o.color === 'black'
+                                    ? tr('Black', 'Negras')
+                                    : o.color === 'white'
+                                      ? tr('White', 'Blancas')
+                                      : tr('Both', 'Mixto')}
                                 </td>
                                 <th>
                                   <span class="status-chip mr-1.5" data-tone="primary">
@@ -722,17 +766,16 @@ export function DatabaseModule() {
         </div>
       </Show>
 
-      {/* IMPORTAR LICHESS / CHESS.COM / PGN */}
       <Show when={tab() === 'sync'}>
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div class="content-box surface-container-low border-radius-24 padding-20 gap-16">
             <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-              Sincronización directa (APIs públicas, sin contraseñas)
+              {tr('Direct Sync (Public APIs, no password)', 'Sincronización directa (sin contraseñas)')}
             </h3>
             <DuSwitch
               checked={asOpponent()}
               onChange={setAsOpponent}
-              label="Etiquetar como partidas de un rival para preparación"
+              label={tr('Tag imported games as opponent prep', 'Etiquetar como partidas de un rival')}
             />
 
             <div class="du-field-group">
@@ -745,7 +788,7 @@ export function DatabaseModule() {
                   type="text"
                   value={lichessUser()}
                   onInput={(e) => setLichessUser(e.currentTarget.value)}
-                  placeholder="Usuario en Lichess"
+                  placeholder={tr('Lichess username', 'Usuario en Lichess')}
                   class="style-2 flex-1"
                 />
                 <button
@@ -754,7 +797,7 @@ export function DatabaseModule() {
                   onClick={() => void syncLichess()}
                   class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
                 >
-                  Importar 30
+                  {tr('Import 30', 'Importar 30')}
                 </button>
               </div>
             </div>
@@ -769,7 +812,7 @@ export function DatabaseModule() {
                   type="text"
                   value={chesscomUser()}
                   onInput={(e) => setChesscomUser(e.currentTarget.value)}
-                  placeholder="Usuario en Chess.com"
+                  placeholder={tr('Chess.com username', 'Usuario en Chess.com')}
                   class="style-2 flex-1"
                 />
                 <button
@@ -778,7 +821,7 @@ export function DatabaseModule() {
                   onClick={() => void syncChesscom()}
                   class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
                 >
-                  Importar 30
+                  {tr('Import 30', 'Importar 30')}
                 </button>
               </div>
             </div>
@@ -786,13 +829,13 @@ export function DatabaseModule() {
 
           <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
             <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-              Importar partida PGN manual
+              {tr('Paste PGN manually', 'Importar PGN manual')}
             </h3>
             <textarea
               rows={8}
               value={pgnText()}
               onInput={(e) => setPgnText(e.currentTarget.value)}
-              placeholder='[Event "Torneo CDMX"]\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 ...'
+              placeholder='[Event "Club Game"]\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 ...'
               class="style-2 du-autogrow full-width"
             />
             <button
@@ -801,29 +844,28 @@ export function DatabaseModule() {
               class="style-7 rounded primary-container on-primary-container-text variant-bright anim-ripple"
             >
               <Plus class="h-4 w-4" />
-              <span>Guardar PGN en base local</span>
+              <span>{tr('Save PGN to Library', 'Guardar PGN en biblioteca')}</span>
             </button>
           </div>
         </div>
       </Show>
 
-      {/* Modal danger-pop de confirmación al eliminar partida */}
       <DuModal
         open={Boolean(pendingDelete())}
         onClose={() => setPendingDelete(null)}
         originEl={pendingDelete()?.origin ?? null}
         variant="danger-pop"
         size="mini"
-        title="Eliminar partida"
+        title={tr('Delete game', 'Eliminar partida')}
       >
         <Show when={pendingDelete()}>
           {(target) => (
             <div class="d2-confirm-dialog">
               <div class="d2-confirm-copy">
-                <h2 class="title-large on-surface-text">¿Eliminar partida?</h2>
+                <h2 class="title-large on-surface-text">{tr('Delete this game?', '¿Eliminar partida?')}</h2>
                 <p class="body-medium on-surface-variant-text">
-                  Se borrará <strong>{target().game.white}</strong> vs <strong>{target().game.black}</strong>{' '}
-                  de tu base SQLite local.
+                  <strong>{target().game.white}</strong> vs <strong>{target().game.black}</strong>{' '}
+                  {tr('will be removed from your local database.', 'se borrará de tu base local.')}
                 </p>
               </div>
               <div class="d2-confirm-actions">
@@ -832,7 +874,7 @@ export function DatabaseModule() {
                   onClick={() => setPendingDelete(null)}
                   class="style-7 slim rounded surface-container"
                 >
-                  Cancelar
+                  {tr('Cancel', 'Cancelar')}
                 </button>
                 <button
                   type="button"
@@ -841,11 +883,11 @@ export function DatabaseModule() {
                     setPendingDelete(null);
                     await api.delete(`/api/games/${id}`);
                     await loadGames();
-                    showToast('Partida eliminada.', 'info');
+                    showToast(tr('Game deleted.', 'Partida eliminada.'), 'info');
                   }}
                   class="style-7 slim rounded error-container on-error-container-text d2-danger-btn"
                 >
-                  Eliminar
+                  {tr('Delete', 'Eliminar')}
                 </button>
               </div>
             </div>

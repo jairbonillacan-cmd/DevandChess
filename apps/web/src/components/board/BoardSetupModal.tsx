@@ -2,6 +2,7 @@ import { Chess } from 'chess.js';
 import { CheckCircle2, Eraser, FlipVertical2, RotateCcw, Trash2, X } from 'lucide-solid';
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { getBoardThemeMeta, pieceSvgUrl } from '../../lib/boardPrefs';
+import { lang, tr } from '../../lib/i18n';
 import { boardPrefs, showToast } from '../../store/appStore';
 import { DuModal, DuPrettyChoice } from '../devand/DevandPrimitives';
 
@@ -22,7 +23,22 @@ const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
 const WHITE_PALETTE = ['wK', 'wQ', 'wR', 'wB', 'wN', 'wP'] as const;
 const BLACK_PALETTE = ['bK', 'bQ', 'bR', 'bB', 'bN', 'bP'] as const;
 
-const PIECE_LABELS: Record<string, string> = {
+const PIECE_LABELS_EN: Record<string, string> = {
+  wK: 'White King',
+  wQ: 'White Queen',
+  wR: 'White Rook',
+  wB: 'White Bishop',
+  wN: 'White Knight',
+  wP: 'White Pawn',
+  bK: 'Black King',
+  bQ: 'Black Queen',
+  bR: 'Black Rook',
+  bB: 'Black Bishop',
+  bN: 'Black Knight',
+  bP: 'Black Pawn',
+};
+
+const PIECE_LABELS_ES: Record<string, string> = {
   wK: 'Rey blanco',
   wQ: 'Dama blanca',
   wR: 'Torre blanca',
@@ -36,6 +52,10 @@ const PIECE_LABELS: Record<string, string> = {
   bN: 'Caballo negro',
   bP: 'Peón negro',
 };
+
+function pieceLabel(code: string): string {
+  return (lang() === 'es' ? PIECE_LABELS_ES[code] : PIECE_LABELS_EN[code]) ?? code;
+}
 
 function fenCharToCode(ch: string): string | null {
   const isWhite = ch === ch.toUpperCase();
@@ -156,7 +176,6 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
     } else if (cur[sq] === tool && !painting()) {
       delete cur[sq];
     } else {
-      // Garantizar un solo rey por bando al pintar un rey
       if (tool === 'wK' || tool === 'bK') {
         for (const [k, v] of Object.entries(cur)) {
           if (v === tool) delete cur[k];
@@ -174,15 +193,25 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
     const wKings = vals.filter((v) => v === 'wK').length;
     const bKings = vals.filter((v) => v === 'bK').length;
     if (wKings !== 1 || bKings !== 1) {
-      return { ok: false, message: 'Coloca exactamente un Rey blanco y un Rey negro.' };
+      return {
+        ok: false,
+        message: tr(
+          'Place exactly one White King and one Black King.',
+          'Coloca exactamente un Rey blanco y un Rey negro.'
+        ),
+      };
     }
     try {
       new Chess(fen);
-      return { ok: true, message: 'Posición legal lista para analizar.' };
+      return {
+        ok: true,
+        message: tr('Legal position ready to analyze.', 'Posición legal lista para analizar.'),
+      };
     } catch (err) {
       return {
         ok: false,
-        message: err instanceof Error ? err.message : 'FEN no válida para motor.',
+        message:
+          err instanceof Error ? err.message : tr('Invalid FEN for engine.', 'FEN no válida para el motor.'),
       };
     }
   });
@@ -215,7 +244,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
       originEl={props.originEl ?? null}
       variant="radial-origin"
       size="increased"
-      title="Editor de posición (Board Setup)"
+      title={tr('Board Setup', 'Editor de posición')}
     >
       <Show when={props.open}>
         <div
@@ -226,16 +255,19 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
           <div class="simple-container justify-between align-center gap-12">
             <div>
               <h2 class="title-large on-surface-text" style={{ margin: 0 }}>
-                Editor de posición
+                {tr('Board Setup', 'Editor de posición')}
               </h2>
               <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
-                Selecciona una pieza o el borrador y haz clic o arrastra sobre el tablero 8×8.
+                {tr(
+                  'Pick a piece or the eraser, then click or drag across squares.',
+                  'Selecciona una pieza o el borrador y haz clic o arrastra sobre el tablero.'
+                )}
               </p>
             </div>
             <button
               type="button"
               class="style-7 for-icon small rounded clear"
-              aria-label="Cerrar editor de posición"
+              aria-label={tr('Close board setup', 'Cerrar editor de posición')}
               onClick={props.onClose}
             >
               <X class="h-4 w-4" />
@@ -243,7 +275,6 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
           </div>
 
           <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-            {/* Tablero interactivo 8x8 con tema y piezas activas */}
             <div class="flex flex-col items-center gap-2.5 lg:col-span-6">
               <div
                 class="grid aspect-square w-full max-w-[340px] grid-cols-8 overflow-hidden rounded-2xl shadow-md select-none"
@@ -259,7 +290,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                         return (
                           <button
                             type="button"
-                            aria-label={`Casilla ${sq}${pieceCode() ? ` (${PIECE_LABELS[pieceCode()]})` : ''}`}
+                            aria-label={`${tr('Square', 'Casilla')} ${sq}${pieceCode() ? ` (${pieceLabel(pieceCode()!)})` : ''}`}
                             onPointerDown={(e) => {
                               e.preventDefault();
                               applySquarePaint(sq);
@@ -279,7 +310,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                               {(code) => (
                                 <img
                                   src={pieceSvgUrl(pieceSet(), code())}
-                                  alt={PIECE_LABELS[code()] ?? code()}
+                                  alt={pieceLabel(code())}
                                   class="pointer-events-none h-[88%] w-[88%] object-contain"
                                   draggable={false}
                                 />
@@ -300,7 +331,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                   class="style-7 slim rounded surface-container anim-ripple"
                 >
                   <RotateCcw class="h-3.5 w-3.5" />
-                  <span>Posición inicial</span>
+                  <span>{tr('Starting position', 'Posición inicial')}</span>
                 </button>
                 <button
                   type="button"
@@ -308,7 +339,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                   class="style-7 slim rounded surface-container anim-ripple"
                 >
                   <Trash2 class="h-3.5 w-3.5" />
-                  <span>Vaciar tablero</span>
+                  <span>{tr('Clear board', 'Vaciar tablero')}</span>
                 </button>
                 <button
                   type="button"
@@ -316,16 +347,15 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                   class="style-7 slim rounded surface-container anim-ripple"
                 >
                   <FlipVertical2 class="h-3.5 w-3.5" />
-                  <span>Voltear</span>
+                  <span>{tr('Flip', 'Voltear')}</span>
                 </button>
               </div>
             </div>
 
-            {/* Paleta de 12 piezas + borrador + Turno + Enroques + FEN */}
             <div class="space-y-3 lg:col-span-6">
               <div class="content-box surface-container-low border-radius-20 padding-12 gap-8">
                 <div class="simple-container justify-between align-center">
-                  <span class="label-large on-surface-text">Paleta de piezas</span>
+                  <span class="label-large on-surface-text">{tr('Piece palette', 'Paleta de piezas')}</span>
                   <button
                     type="button"
                     onClick={() => setSelectedTool('erase')}
@@ -334,7 +364,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                     style={{ padding: '5px 10px', 'font-size': '12px' }}
                   >
                     <Eraser class="h-3.5 w-3.5" />
-                    <span>Borrador</span>
+                    <span>{tr('Eraser', 'Borrador')}</span>
                   </button>
                 </div>
 
@@ -345,8 +375,8 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                         <button
                           type="button"
                           onClick={() => setSelectedTool(code)}
-                          aria-label={PIECE_LABELS[code]}
-                          title={PIECE_LABELS[code]}
+                          aria-label={pieceLabel(code)}
+                          title={pieceLabel(code)}
                           data-active={selectedTool() === code ? 'true' : 'false'}
                           class="dc-swatch-card items-center justify-center"
                           style={{
@@ -355,7 +385,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                               'linear-gradient(135deg, rgba(226, 231, 236, 0.96) 50%, rgba(146, 166, 178, 0.96) 50%)',
                           }}
                         >
-                          <img src={pieceSvgUrl(pieceSet(), code)} alt={PIECE_LABELS[code]} class="h-8 w-8" />
+                          <img src={pieceSvgUrl(pieceSet(), code)} alt={pieceLabel(code)} class="h-8 w-8" />
                         </button>
                       )}
                     </For>
@@ -367,8 +397,8 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                         <button
                           type="button"
                           onClick={() => setSelectedTool(code)}
-                          aria-label={PIECE_LABELS[code]}
-                          title={PIECE_LABELS[code]}
+                          aria-label={pieceLabel(code)}
+                          title={pieceLabel(code)}
                           data-active={selectedTool() === code ? 'true' : 'false'}
                           class="dc-swatch-card items-center justify-center"
                           style={{
@@ -377,7 +407,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                               'linear-gradient(135deg, rgba(226, 231, 236, 0.96) 50%, rgba(146, 166, 178, 0.96) 50%)',
                           }}
                         >
-                          <img src={pieceSvgUrl(pieceSet(), code)} alt={PIECE_LABELS[code]} class="h-8 w-8" />
+                          <img src={pieceSvgUrl(pieceSet(), code)} alt={pieceLabel(code)} class="h-8 w-8" />
                         </button>
                       )}
                     </For>
@@ -387,30 +417,32 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
 
               <div class="content-box surface-container-low border-radius-20 padding-12 gap-10">
                 <div class="simple-container justify-between align-center wrap gap-8">
-                  <span class="label-large on-surface-text">Turno al mover</span>
+                  <span class="label-large on-surface-text">{tr('Side to move', 'Turno al mover')}</span>
                   <DuPrettyChoice
-                    ariaLabel="Turno al mover"
+                    ariaLabel={tr('Side to move', 'Turno al mover')}
                     value={turn()}
                     onChange={(v) => {
                       setTurn(v);
                       syncFenFromState(squares(), v, castling());
                     }}
                     options={[
-                      { id: 'w', label: 'Blancas' },
-                      { id: 'b', label: 'Negras' },
+                      { id: 'w', label: tr('White', 'Blancas') },
+                      { id: 'b', label: tr('Black', 'Negras') },
                     ]}
                   />
                 </div>
 
                 <div class="space-y-2">
-                  <div class="label-medium on-surface-variant-text">Derechos de enroque</div>
+                  <div class="label-medium on-surface-variant-text">
+                    {tr('Castling rights', 'Derechos de enroque')}
+                  </div>
                   <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <For
                       each={[
-                        { id: 'K' as const, label: 'Blancas O-O' },
-                        { id: 'Q' as const, label: 'Blancas O-O-O' },
-                        { id: 'k' as const, label: 'Negras O-O' },
-                        { id: 'q' as const, label: 'Negras O-O-O' },
+                        { id: 'K' as const, label: tr('White O-O', 'Blancas O-O') },
+                        { id: 'Q' as const, label: tr('White O-O-O', 'Blancas O-O-O') },
+                        { id: 'k' as const, label: tr('Black O-O', 'Negras O-O') },
+                        { id: 'q' as const, label: tr('Black O-O-O', 'Negras O-O-O') },
                       ]}
                     >
                       {(c) => (
@@ -430,7 +462,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
 
                 <div class="du-field-group">
                   <label class="du-field-label" for="board-setup-fen">
-                    Cadena FEN en vivo
+                    {tr('Live FEN', 'Cadena FEN en vivo')}
                   </label>
                   <input
                     id="board-setup-fen"
@@ -466,7 +498,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
 
               <div class="d2-confirm-actions pt-1">
                 <button type="button" onClick={props.onClose} class="style-7 slim rounded surface-container">
-                  Cancelar
+                  {tr('Cancel', 'Cancelar')}
                 </button>
                 <button
                   type="button"
@@ -474,7 +506,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                   onClick={handleApply}
                   class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
                 >
-                  Aplicar posición
+                  {tr('Apply position', 'Aplicar posición')}
                 </button>
               </div>
             </div>

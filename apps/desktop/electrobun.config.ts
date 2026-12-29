@@ -4,8 +4,8 @@ export default {
   app: {
     name: 'DevandChess',
     identifier: 'net.devand.chess',
-    version: '1.0.0',
-    description: 'DevandChess · Entorno Local-First de Maestría en Ajedrez',
+    version: '0.1.0-alpha.1',
+    description: 'DevandChess · Local-first chess studio (Early Alpha)',
   },
   build: {
     mainProcess: 'bun',

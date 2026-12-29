@@ -35,6 +35,7 @@ import {
   DuSwitch,
 } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
+import { lang, localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, loadProfile, openInAnalysis, profile, showToast } from '../../store/appStore';
 
@@ -47,21 +48,24 @@ type StatsCompat = Partial<PuzzleStats> & {
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
+function formatThemeLabel(key: string): string {
+  if (lang() === 'es') return translateTheme(key);
+  return key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+}
+
 export function TacticsModule() {
-  const notation = () => profile()?.notation ?? 'es';
+  const notation = () => profile()?.notation ?? 'en';
   const soundOn = () => boardPrefs().soundEnabled;
 
   const [tab, setTab] = createSignal<TacticsTab>('adaptive');
   const [stats, setStats] = createSignal<StatsCompat | null>(null);
   const [dueFsrsCount, setDueFsrsCount] = createSignal(0);
 
-  // Filtros adaptativos / temáticos
   const [themeFilter, setThemeFilter] = createSignal('all');
   const [minRating, setMinRating] = createSignal(600);
   const [maxRating, setMaxRating] = createSignal(2200);
   const [customRange, setCustomRange] = createSignal(false);
 
-  // Puzzle activo
   const [puzzle, setPuzzle] = createSignal<PuzzleRecord | null>(null);
   const [fen, setFen] = createSignal(START_FEN);
   const [orientation, setOrientation] = createSignal<'white' | 'black'>('white');
@@ -75,16 +79,14 @@ export function TacticsModule() {
   let seenIds: string[] = [];
   let startTimeMs = Date.now();
 
-  // Storm 3 min
   const [stormActive, setStormActive] = createSignal(false);
   const [stormSeconds, setStormSeconds] = createSignal(180);
   const [stormScore, setStormScore] = createSignal(0);
   const [stormStreak, setStormStreak] = createSignal(0);
   const [stormErrors, setStormErrors] = createSignal(0);
 
-  // Woodpecker
   const [wpSets, setWpSets] = createSignal<WoodpeckerSet[]>([]);
-  const [wpName, setWpName] = createSignal('Ciclo Woodpecker #1');
+  const [wpName, setWpName] = createSignal('Woodpecker Set #1');
   const [wpCount, setWpCount] = createSignal(50);
   const [wpMin, setWpMin] = createSignal(900);
   const [wpMax, setWpMax] = createSignal(1400);
@@ -96,7 +98,6 @@ export function TacticsModule() {
     index: number;
   } | null>(null);
 
-  // Mazo FSRS
   const [fsrsQueue, setFsrsQueue] = createSignal<FsrsCardRecord[]>([]);
   const [fsrsIdx, setFsrsIdx] = createSignal(0);
   const [fsrsAwaitingGrade, setFsrsAwaitingGrade] = createSignal(false);
@@ -110,7 +111,7 @@ export function TacticsModule() {
       setStats(s);
       setDueFsrsCount(due.totalDue ?? due.cards.length);
     } catch {
-      // ignore initial error
+      // ignore
     }
   };
 
@@ -285,7 +286,13 @@ export function TacticsModule() {
         });
         await loadWoodpecker();
         if (completed) {
-          showToast('Ciclo Woodpecker completado. Compara tu velocidad en el siguiente ciclo.', 'ok');
+          showToast(
+            tr(
+              'Woodpecker cycle complete! Compare your speed on the next cycle.',
+              'Ciclo Woodpecker completado.'
+            ),
+            'ok'
+          );
           setActiveWp(null);
         } else {
           window.setTimeout(() => {
@@ -358,10 +365,13 @@ export function TacticsModule() {
         maxRating: wpMax(),
         count: wpCount(),
       });
-      showToast('Set Woodpecker creado desde DuckDB Parquet.', 'ok');
+      showToast(tr('Woodpecker set created.', 'Set Woodpecker creado.'), 'ok');
       await loadWoodpecker();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error creando set Woodpecker.', 'err');
+      showToast(
+        err instanceof Error ? err.message : tr('Could not create Woodpecker set.', 'Error creando set.'),
+        'err'
+      );
     }
   };
 
@@ -401,7 +411,13 @@ export function TacticsModule() {
     const card = fsrsQueue()[fsrsIdx()];
     if (!card) return;
     const res = await api.post<{ card: FsrsCardRecord }>(`/api/fsrs/${card.id}/review`, { grade });
-    showToast(`Próximo repaso FSRS: ${describeIntervalEs(res.card.scheduledDays)}`, 'ok');
+    showToast(
+      tr(
+        `Next review in ${res.card.scheduledDays}d`,
+        `Próximo repaso FSRS: ${describeIntervalEs(res.card.scheduledDays)}`
+      ),
+      'ok'
+    );
     const next = fsrsIdx() + 1;
     if (next < fsrsQueue().length) {
       setFsrsIdx(next);
@@ -431,21 +447,32 @@ export function TacticsModule() {
 
   return (
     <div class="space-y-5">
-      {/* Barra de modos con PrettyTabs + RollingNumber */}
       <div class="flex flex-wrap items-center justify-between gap-3">
         <DuPrettyTabs
           size="sm"
-          ariaLabel="Modos de táctica"
+          ariaLabel={tr('Puzzle modes', 'Modos de táctica')}
           value={tab()}
           onChange={switchTab}
           options={[
-            { id: 'adaptive', label: 'Adaptativo', icon: () => <Brain class="h-3.5 w-3.5" /> },
+            {
+              id: 'adaptive',
+              label: tr('Adaptive', 'Adaptativo'),
+              icon: () => <Brain class="h-3.5 w-3.5" />,
+            },
             { id: 'woodpecker', label: 'Woodpecker', icon: () => <Layers class="h-3.5 w-3.5" /> },
-            { id: 'storm', label: 'Storm 3 min', icon: () => <Timer class="h-3.5 w-3.5" /> },
-            { id: 'blindfold', label: 'A ciegas', icon: () => <EyeOff class="h-3.5 w-3.5" /> },
+            {
+              id: 'storm',
+              label: tr('3-min Storm', 'Storm 3 min'),
+              icon: () => <Timer class="h-3.5 w-3.5" />,
+            },
+            {
+              id: 'blindfold',
+              label: tr('Blindfold', 'A ciegas'),
+              icon: () => <EyeOff class="h-3.5 w-3.5" />,
+            },
             {
               id: 'fsrs',
-              label: 'Mazo FSRS',
+              label: tr('Review Deck', 'Repaso FSRS'),
               icon: () => <Flame class="h-3.5 w-3.5" />,
               badge: dueFsrsCount(),
             },
@@ -456,15 +483,16 @@ export function TacticsModule() {
           {(st) => (
             <div class="simple-container align-center gap-12 body-small on-surface-variant-text tabular-nums">
               <span class="status-chip" data-tone="primary">
-                Rating: <DuRollingNumber value={st().tacticalRating ?? 1000} />
+                {tr('Rating:', 'Rating:')} <DuRollingNumber value={st().tacticalRating ?? 1000} />
               </span>
-              <span>Parquet DuckDB: {totalInParquet().toLocaleString('es-MX')}</span>
+              <span>
+                {totalInParquet().toLocaleString(localeTag())} {tr('offline puzzles', 'puzzles offline')}
+              </span>
             </div>
           )}
         </Show>
       </div>
 
-      {/* Gestión Woodpecker vs Tablero de entrenamiento */}
       <Show
         when={tab() === 'woodpecker' && !activeWp()}
         fallback={
@@ -493,13 +521,14 @@ export function TacticsModule() {
                         </span>
                         <div class="body-small on-surface-variant-text">
                           <div>
-                            Puntos:{' '}
+                            {tr('Score:', 'Puntos:')}{' '}
                             <strong class="on-surface-text">
                               <DuRollingNumber value={stormScore()} />
                             </strong>
                           </div>
                           <div>
-                            Racha: {stormStreak()} · Errores: {stormErrors()}
+                            {tr('Streak:', 'Racha:')} {stormStreak()} · {tr('Misses:', 'Errores:')}{' '}
+                            {stormErrors()}
                           </div>
                         </div>
                       </div>
@@ -515,7 +544,9 @@ export function TacticsModule() {
                         }}
                         class="style-7 slim rounded primary-container on-primary-container-text variant-bright animation-spring-pop"
                       >
-                        {stormActive() ? 'Reiniciar Storm' : 'Iniciar Storm'}
+                        {stormActive()
+                          ? tr('Restart Storm', 'Reiniciar')
+                          : tr('Start Storm', 'Iniciar Storm')}
                       </button>
                     </div>
                   </div>
@@ -528,7 +559,8 @@ export function TacticsModule() {
                         <div>
                           <div class="title-small on-surface-text">{wp().set.name}</div>
                           <div class="body-small outline-text tabular-nums">
-                            Ejercicio <DuRollingNumber value={wp().index + 1} /> de {wp().puzzles.length}
+                            {tr('Puzzle', 'Ejercicio')} <DuRollingNumber value={wp().index + 1} /> /{' '}
+                            {wp().puzzles.length}
                           </div>
                         </div>
                         <button
@@ -536,7 +568,7 @@ export function TacticsModule() {
                           onClick={() => setActiveWp(null)}
                           class="style-7 slim rounded surface-container"
                         >
-                          Salir del ciclo
+                          {tr('Exit cycle', 'Salir')}
                         </button>
                       </div>
                     </div>
@@ -549,12 +581,14 @@ export function TacticsModule() {
                     <>
                       <div class="simple-container justify-between align-center gap-8">
                         <span class="title-medium on-surface-text">
-                          Juegan las {orientation() === 'white' ? 'Blancas' : 'Negras'}
+                          {orientation() === 'white'
+                            ? tr('White to move', 'Juegan las Blancas')
+                            : tr('Black to move', 'Juegan las Negras')}
                         </span>
                         <Show when={puzzle()}>
                           {(p) => (
                             <span class="status-chip tabular-nums" data-tone="primary">
-                              {p().rating} ELO
+                              {p().rating} Elo
                             </span>
                           )}
                         </Show>
@@ -562,8 +596,10 @@ export function TacticsModule() {
 
                       <Show when={tab() === 'blindfold'}>
                         <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
-                          Modo a ciegas activo: pasa el cursor sobre el tablero solo si necesitas verificar
-                          brevemente la colocación.
+                          {tr(
+                            'Blindfold mode: hover the board briefly only if you need to check piece placement.',
+                            'Modo a ciegas: pasa el cursor sobre el tablero solo si necesitas confirmar posiciones.'
+                          )}
                         </p>
                       </Show>
 
@@ -574,10 +610,10 @@ export function TacticsModule() {
                             style={{ color: 'var(--md-sys-color-success)' }}
                           />
                           <span class="body-small on-surface-text">
-                            Resuelto.{' '}
+                            {tr('Solved.', 'Resuelto.')}{' '}
                             <Show when={ratingDelta() !== null}>
                               <strong class="tabular-nums">
-                                ({(ratingDelta() ?? 0) >= 0 ? `+${ratingDelta()}` : ratingDelta()} ELO)
+                                ({(ratingDelta() ?? 0) >= 0 ? `+${ratingDelta()}` : ratingDelta()} Elo)
                               </strong>
                             </Show>
                           </span>
@@ -588,8 +624,10 @@ export function TacticsModule() {
                         <div class="du-banner anim-error-shake" data-tone="error">
                           <XCircle class="h-4 w-4 shrink-0" />
                           <span class="body-small">
-                            Esa jugada no es la más fuerte. Revisa jaques, capturas y amenazas e intenta de
-                            nuevo.
+                            {tr(
+                              'Not the strongest move. Look for checks, captures, and threats, then try again.',
+                              'No es la más fuerte. Revisa jaques, capturas y amenazas e intenta de nuevo.'
+                            )}
                           </span>
                         </div>
                       </Show>
@@ -601,7 +639,7 @@ export function TacticsModule() {
                           class="style-7 slim rounded surface-container anim-ripple"
                         >
                           <HelpCircle class="h-3.5 w-3.5" />
-                          <span>Pista</span>
+                          <span>{tr('Hint', 'Pista')}</span>
                         </button>
                         <Show when={puzzle() && status() !== 'solved'}>
                           <button
@@ -610,7 +648,13 @@ export function TacticsModule() {
                               const exp = puzzle()?.movesUci[moveIndex()];
                               if (exp) {
                                 const san = uciToSan(fen(), exp) ?? exp;
-                                showToast(`Mejor jugada: ${formatSan(san, notation())}`, 'info');
+                                showToast(
+                                  tr(
+                                    `Best move: ${formatSan(san, notation())}`,
+                                    `Mejor jugada: ${formatSan(san, notation())}`
+                                  ),
+                                  'info'
+                                );
                                 setHintArrow([
                                   { from: exp.slice(0, 2), to: exp.slice(2, 4), brush: 'green' },
                                 ]);
@@ -618,7 +662,7 @@ export function TacticsModule() {
                             }}
                             class="style-7 slim rounded surface-container anim-ripple"
                           >
-                            Ver solución
+                            {tr('Solution', 'Ver solución')}
                           </button>
                         </Show>
                         <button
@@ -629,7 +673,7 @@ export function TacticsModule() {
                           class="style-7 slim rounded surface-container anim-ripple"
                         >
                           <Microscope class="h-3.5 w-3.5" />
-                          <span>Analizar</span>
+                          <span>{tr('Analyze', 'Analizar')}</span>
                         </button>
                         <button
                           type="button"
@@ -637,7 +681,7 @@ export function TacticsModule() {
                           class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple ml-auto"
                         >
                           <RefreshCw class="h-3.5 w-3.5" />
-                          <span>Siguiente</span>
+                          <span>{tr('Next', 'Siguiente')}</span>
                         </button>
                       </div>
 
@@ -646,7 +690,7 @@ export function TacticsModule() {
                           <For each={puzzle()!.themes.slice(0, 5)}>
                             {(th) => (
                               <span class="status-chip" data-tone="primary">
-                                {translateTheme(th)}
+                                {formatThemeLabel(th)}
                               </span>
                             )}
                           </For>
@@ -659,8 +703,10 @@ export function TacticsModule() {
                     when={activeFsrsCard()}
                     fallback={
                       <p class="body-medium on-surface-variant-text">
-                        No tienes tarjetas tácticas pendientes en FSRS. Cada puzzle que falles o error que
-                        envíes desde el Laboratorio aparecerá aquí automáticamente.
+                        {tr(
+                          'No tactical review cards due right now. Missed puzzles and mistakes sent from Analyze appear here automatically.',
+                          'No tienes tarjetas pendientes en FSRS. Los puzzles fallados o errores enviados desde Analizar aparecerán aquí.'
+                        )}
                       </p>
                     }
                   >
@@ -668,9 +714,11 @@ export function TacticsModule() {
                       <div class="space-y-3">
                         <div class="simple-container justify-between body-small outline-text tabular-nums">
                           <span>
-                            Tarjeta {fsrsIdx() + 1} de {fsrsQueue().length}
+                            {tr('Card', 'Tarjeta')} {fsrsIdx() + 1} / {fsrsQueue().length}
                           </span>
-                          <span>Repeticiones: {card().reps}</span>
+                          <span>
+                            {tr('Reps:', 'Repasos:')} {card().reps}
+                          </span>
                         </div>
                         <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
                           {card().title}
@@ -682,7 +730,10 @@ export function TacticsModule() {
                         <Show when={fsrsAwaitingGrade()}>
                           <div class="space-y-2 pt-2">
                             <p class="body-small" style={{ color: 'var(--md-sys-color-success)', margin: 0 }}>
-                              Exacto. Califica tu recuerdo para calcular el siguiente intervalo FSRS v6:
+                              {tr(
+                                'Correct. Rate recall difficulty to schedule the next FSRS interval:',
+                                'Exacto. Califica tu recuerdo para calcular el siguiente intervalo FSRS:'
+                              )}
                             </p>
                             <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
                               <button
@@ -690,28 +741,28 @@ export function TacticsModule() {
                                 onClick={() => void gradeFsrs(1)}
                                 class="style-7 slim rounded error-container on-error-container-text anim-ripple"
                               >
-                                Otra vez
+                                {tr('Again', 'Otra vez')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void gradeFsrs(2)}
                                 class="style-7 slim rounded secondary-container on-secondary-container-text anim-ripple"
                               >
-                                Difícil
+                                {tr('Hard', 'Difícil')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void gradeFsrs(3)}
                                 class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
                               >
-                                Bien
+                                {tr('Good', 'Bien')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void gradeFsrs(4)}
                                 class="style-7 slim rounded tertiary-container on-tertiary-container-text anim-ripple"
                               >
-                                Fácil
+                                {tr('Easy', 'Fácil')}
                               </button>
                             </div>
                           </div>
@@ -722,15 +773,14 @@ export function TacticsModule() {
                 </Show>
               </div>
 
-              {/* Filtros temáticos y de rango */}
               <Show when={tab() === 'adaptive' || tab() === 'blindfold'}>
                 <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
                   <h4 class="title-small on-surface-text" style={{ margin: 0 }}>
-                    Filtros de entrenamiento
+                    {tr('Puzzle filters', 'Filtros de entrenamiento')}
                   </h4>
                   <div class="du-field-group">
                     <label class="du-field-label" for="tactics-theme-select">
-                      Motivo táctico (50+ temas)
+                      {tr('Tactical motif', 'Motivo táctico')}
                     </label>
                     <select
                       id="tactics-theme-select"
@@ -741,9 +791,13 @@ export function TacticsModule() {
                       }}
                       class="du-custom-select full-width"
                     >
-                      <option value="all">Todos los motivos (adaptativo)</option>
+                      <option value="all">
+                        {tr('All motifs (adaptive)', 'Todos los motivos (adaptativo)')}
+                      </option>
                       <For each={Object.entries(TACTIC_THEMES_ES)}>
-                        {([k, v]) => <option value={k}>{v.label}</option>}
+                        {([k, v]) => (
+                          <option value={k}>{lang() === 'es' ? v.label : formatThemeLabel(k)}</option>
+                        )}
                       </For>
                     </select>
                   </div>
@@ -751,7 +805,7 @@ export function TacticsModule() {
                   <DuSwitch
                     checked={customRange()}
                     onChange={setCustomRange}
-                    label="Fijar rango manual de ELO"
+                    label={tr('Custom Elo range', 'Rango manual de ELO')}
                   />
 
                   <Show when={customRange()}>
@@ -762,7 +816,7 @@ export function TacticsModule() {
                         value={minRating()}
                         onInput={(e) => setMinRating(Number(e.currentTarget.value))}
                         class="style-2 tabular-nums"
-                        placeholder="Mínimo"
+                        placeholder={tr('Min', 'Mín.')}
                       />
                       <input
                         type="number"
@@ -770,7 +824,7 @@ export function TacticsModule() {
                         value={maxRating()}
                         onInput={(e) => setMaxRating(Number(e.currentTarget.value))}
                         class="style-2 tabular-nums"
-                        placeholder="Máximo"
+                        placeholder={tr('Max', 'Máx.')}
                       />
                     </div>
                   </Show>
@@ -780,22 +834,23 @@ export function TacticsModule() {
           </div>
         }
       >
-        {/* Gestión de sets Woodpecker */}
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div class="content-box surface-container-low border-radius-24 padding-20 gap-16 lg:col-span-5">
             <div>
               <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                Crear set del Método Woodpecker
+                {tr('New Woodpecker Set', 'Crear set Woodpecker')}
               </h3>
               <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                Resuelve el mismo bloque de ejercicios en ciclos sucesivos cada vez más rápidos hasta volver
-                automático el reconocimiento de patrones.
+                {tr(
+                  'Solve the same block of puzzles in faster repeated cycles to build instant pattern recognition.',
+                  'Resuelve el mismo bloque de ejercicios en ciclos cada vez más rápidos para automatizar patrones.'
+                )}
               </p>
             </div>
             <div class="space-y-3">
               <div class="du-field-group">
                 <label class="du-field-label" for="wp-name">
-                  Nombre del set
+                  {tr('Set name', 'Nombre del set')}
                 </label>
                 <input
                   id="wp-name"
@@ -808,7 +863,7 @@ export function TacticsModule() {
               <div class="grid grid-cols-3 gap-2">
                 <div class="du-field-group">
                   <label class="du-field-label" for="wp-count">
-                    Cantidad
+                    {tr('Count', 'Cantidad')}
                   </label>
                   <input
                     id="wp-count"
@@ -822,7 +877,7 @@ export function TacticsModule() {
                 </div>
                 <div class="du-field-group">
                   <label class="du-field-label" for="wp-min">
-                    ELO mín.
+                    {tr('Min Elo', 'ELO mín.')}
                   </label>
                   <input
                     id="wp-min"
@@ -835,7 +890,7 @@ export function TacticsModule() {
                 </div>
                 <div class="du-field-group">
                   <label class="du-field-label" for="wp-max">
-                    ELO máx.
+                    {tr('Max Elo', 'ELO máx.')}
                   </label>
                   <input
                     id="wp-max"
@@ -853,7 +908,7 @@ export function TacticsModule() {
                 class="style-7 rounded primary-container on-primary-container-text variant-bright full-width animation-spring-pop anim-ripple"
               >
                 <Plus class="h-4 w-4" />
-                <span>Crear set y Ciclo 1</span>
+                <span>{tr('Create Set & Cycle 1', 'Crear set y Ciclo 1')}</span>
               </button>
             </div>
           </div>
@@ -864,7 +919,10 @@ export function TacticsModule() {
               fallback={
                 <div class="content-box surface-container-low border-radius-24 padding-32 text-center">
                   <span class="body-medium outline-text">
-                    Aún no tienes sets Woodpecker. Crea tu primer bloque de 50 o 100 puzzles a la izquierda.
+                    {tr(
+                      'No Woodpecker sets yet. Create your first block of 50 or 100 puzzles on the left.',
+                      'Aún no tienes sets Woodpecker. Crea tu primer bloque de 50 o 100 puzzles a la izquierda.'
+                    )}
                   </span>
                 </div>
               }
@@ -879,7 +937,7 @@ export function TacticsModule() {
                             {set.name}
                           </h4>
                           <p class="body-small outline-text tabular-nums mt-0.5" style={{ margin: 0 }}>
-                            {set.puzzleIds.length} puzzles · Rango {set.minRating} a {set.maxRating} ELO
+                            {set.puzzleIds.length} puzzles · {set.minRating}–{set.maxRating} Elo
                           </p>
                         </div>
                         <div class="simple-container align-center gap-6">
@@ -891,8 +949,8 @@ export function TacticsModule() {
                             <Play class="h-3.5 w-3.5" />
                             <span>
                               {set.cycles.some((c) => c.status === 'active')
-                                ? 'Continuar ciclo'
-                                : 'Nuevo ciclo'}
+                                ? tr('Continue cycle', 'Continuar ciclo')
+                                : tr('Start next cycle', 'Nuevo ciclo')}
                             </span>
                           </button>
                           <button
@@ -902,8 +960,8 @@ export function TacticsModule() {
                               await loadWoodpecker();
                             }}
                             class="style-7 for-icon small rounded clear error-text"
-                            title="Eliminar set"
-                            aria-label="Eliminar set Woodpecker"
+                            title={tr('Delete set', 'Eliminar set')}
+                            aria-label={tr('Delete Woodpecker set', 'Eliminar set Woodpecker')}
                           >
                             <Trash2 class="h-4 w-4" />
                           </button>
@@ -918,12 +976,16 @@ export function TacticsModule() {
                             return (
                               <div class="content-box background border-radius-16 padding-12 gap-4">
                                 <div class="simple-container justify-between align-center">
-                                  <span class="label-medium on-surface-text">Ciclo {c.cycleNumber}</span>
+                                  <span class="label-medium on-surface-text">
+                                    {tr('Cycle', 'Ciclo')} {c.cycleNumber}
+                                  </span>
                                   <span
                                     class="status-chip"
                                     data-tone={c.status === 'completed' ? 'success' : 'primary'}
                                   >
-                                    {c.status === 'completed' ? 'Listo' : 'En curso'}
+                                    {c.status === 'completed'
+                                      ? tr('Done', 'Listo')
+                                      : tr('Active', 'En curso')}
                                   </span>
                                 </div>
                                 <div class="body-small on-surface-variant-text">

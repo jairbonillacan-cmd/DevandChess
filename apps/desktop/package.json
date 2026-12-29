@@ -1,9 +1,9 @@
 {
   "name": "@escaque/desktop",
-  "version": "1.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "type": "module",
-  "description": "DevandChess native Windows WebView2 desktop shell powered by Electrobun 2.0.8",
+  "description": "Native Windows WebView2 desktop shell for DevandChess powered by Electrobun",
   "homepage": "https://chess.devand.net",
   "scripts": {
     "prepare:devkit": "electrobun prepare",

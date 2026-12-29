@@ -1,8 +1,8 @@
 {
   "name": "escaque",
-  "version": "1.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
-  "description": "DevandChess — Entorno local-first de maestría en ajedrez con núcleo Blood, Triple Motor (Stockfish 19 + Lc0 DirectML + Maia-3), SolidJS, Electrobun, DuckDB Parquet, ChessTal ONNX y devand-ui 1:1",
+  "description": "Local-first desktop chess analysis and training studio (Early Alpha)",
   "homepage": "https://chess.devand.net",
   "repository": {
     "type": "git",

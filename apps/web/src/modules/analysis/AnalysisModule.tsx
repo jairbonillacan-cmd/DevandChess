@@ -67,6 +67,7 @@ import {
 } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
 import { engineWs } from '../../lib/engineWs';
+import { lang, localeTag, t, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, consumeAnalysisTransfer, profile, showToast } from '../../store/appStore';
 
@@ -117,15 +118,22 @@ const TABS_STORAGE_KEY = 'devandchess-analysis-tabs-v1';
 const NAG_OPTIONS: ReadonlyArray<{
   symbol: NagSymbol;
   pgnCode: string;
-  label: string;
+  labelEn: string;
+  labelEs: string;
   color: string;
 }> = [
-  { symbol: '!', pgnCode: '$1', label: 'Buena jugada', color: '#45b27a' },
-  { symbol: '?', pgnCode: '$2', label: 'Error', color: '#e69b3a' },
-  { symbol: '!!', pgnCode: '$3', label: 'Jugada brillante', color: '#2dc6c6' },
-  { symbol: '??', pgnCode: '$4', label: 'Error grave (blunder)', color: '#e05852' },
-  { symbol: '!?', pgnCode: '$5', label: 'Jugada interesante', color: '#589be0' },
-  { symbol: '?!', pgnCode: '$6', label: 'Jugada dudosa', color: '#d8b44c' },
+  { symbol: '!', pgnCode: '$1', labelEn: 'Good move', labelEs: 'Buena jugada', color: '#45b27a' },
+  { symbol: '?', pgnCode: '$2', labelEn: 'Mistake', labelEs: 'Error', color: '#e69b3a' },
+  { symbol: '!!', pgnCode: '$3', labelEn: 'Brilliant move', labelEs: 'Jugada brillante', color: '#2dc6c6' },
+  { symbol: '??', pgnCode: '$4', labelEn: 'Blunder', labelEs: 'Error grave', color: '#e05852' },
+  {
+    symbol: '!?',
+    pgnCode: '$5',
+    labelEn: 'Interesting move',
+    labelEs: 'Jugada interesante',
+    color: '#589be0',
+  },
+  { symbol: '?!', pgnCode: '$6', labelEn: 'Dubious move', labelEs: 'Jugada dudosa', color: '#d8b44c' },
 ];
 
 const NAG_TO_PGN: Record<NagSymbol, string> = {
@@ -146,23 +154,23 @@ const NAG_COLOR_MAP: Record<NagSymbol, string> = {
   '?!': '#d8b44c',
 };
 
-const MOTIF_LABELS_ES: Record<string, string> = {
-  mate_missed: 'Mate omitido',
-  mate_allowed: 'Mate permitido',
-  hanging_piece: 'Pieza indefensa',
-  material_loss: 'Pérdida de material',
-  king_exposed: 'Rey expuesto',
-  opening_development: 'Desarrollo en apertura',
-  endgame_precision: 'Precisión en final',
-  tactical_missed: 'Táctica omitida',
-  solid_play: 'Juego sólido',
+const MOTIF_LABELS: Record<string, { en: string; es: string }> = {
+  mate_missed: { en: 'Missed mate', es: 'Mate omitido' },
+  mate_allowed: { en: 'Mate allowed', es: 'Mate permitido' },
+  hanging_piece: { en: 'Undefended piece', es: 'Pieza indefensa' },
+  material_loss: { en: 'Material loss', es: 'Pérdida de material' },
+  king_exposed: { en: 'Exposed king', es: 'Rey expuesto' },
+  opening_development: { en: 'Opening development', es: 'Desarrollo en apertura' },
+  endgame_precision: { en: 'Endgame precision', es: 'Precisión en final' },
+  tactical_missed: { en: 'Missed tactic', es: 'Táctica omitida' },
+  solid_play: { en: 'Solid play', es: 'Juego sólido' },
 };
 
 function makeTabId(): string {
   return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function createEmptyTab(title = 'Análisis libre', baseFen = START_FEN): AnalysisTab {
+function createEmptyTab(title = 'Analysis 1', baseFen = START_FEN): AnalysisTab {
   return {
     id: makeTabId(),
     title,
@@ -180,28 +188,32 @@ function loadStoredTabs(): { tabs: AnalysisTab[]; activeId: string } {
   try {
     const raw = localStorage.getItem(TABS_STORAGE_KEY);
     if (!raw) {
-      const def = createEmptyTab('Análisis 1');
+      const def = createEmptyTab(tr('Analysis 1', 'Análisis 1'));
       return { tabs: [def], activeId: def.id };
     }
     const parsed = JSON.parse(raw) as { tabs?: AnalysisTab[]; activeId?: string };
     const list =
-      Array.isArray(parsed.tabs) && parsed.tabs.length > 0 ? parsed.tabs : [createEmptyTab('Análisis 1')];
-    const clean = list.map((t) => ({
-      ...t,
-      nags: t.nags ?? {},
-      comments: t.comments ?? {},
-      moves: Array.isArray(t.moves) ? t.moves : [],
-      baseFen: t.baseFen || START_FEN,
-      orientation: t.orientation === 'black' ? ('black' as const) : ('white' as const),
+      Array.isArray(parsed.tabs) && parsed.tabs.length > 0
+        ? parsed.tabs
+        : [createEmptyTab(tr('Analysis 1', 'Análisis 1'))];
+    const clean = list.map((tab) => ({
+      ...tab,
+      nags: tab.nags ?? {},
+      comments: tab.comments ?? {},
+      moves: Array.isArray(tab.moves) ? tab.moves : [],
+      baseFen: tab.baseFen || START_FEN,
+      orientation: tab.orientation === 'black' ? ('black' as const) : ('white' as const),
       currentPly: Math.max(
         0,
-        Math.min(Array.isArray(t.moves) ? t.moves.length : 0, Number(t.currentPly ?? 0))
+        Math.min(Array.isArray(tab.moves) ? tab.moves.length : 0, Number(tab.currentPly ?? 0))
       ),
     }));
-    const activeId = clean.some((t) => t.id === parsed.activeId) ? (parsed.activeId as string) : clean[0].id;
+    const activeId = clean.some((tab) => tab.id === parsed.activeId)
+      ? (parsed.activeId as string)
+      : clean[0].id;
     return { tabs: clean, activeId };
   } catch {
-    const def = createEmptyTab('Análisis 1');
+    const def = createEmptyTab(tr('Analysis 1', 'Análisis 1'));
     return { tabs: [def], activeId: def.id };
   }
 }
@@ -214,7 +226,7 @@ function buildAnnotatedPgn(tab: AnalysisTab, eco: EcoOpening | null): string {
   ];
   if (eco) {
     headers.push(`[ECO "${eco.eco}"]`);
-    headers.push(`[Opening "${(eco.nameEs || eco.name).replace(/"/g, "'")}"]`);
+    headers.push(`[Opening "${(lang() === 'es' ? eco.nameEs || eco.name : eco.name).replace(/"/g, "'")}"]`);
   }
   if (tab.baseFen !== START_FEN) {
     headers.push('[SetUp "1"]');
@@ -267,7 +279,6 @@ function parsePgnOrFenToTabData(
   const trimmed = text.trim();
   if (!trimmed) return null;
 
-  // Intento 1: FEN directa
   if (trimmed.split('/').length === 8 && trimmed.split(/\s+/).length >= 4 && !trimmed.includes('1.')) {
     try {
       const c = new Chess(trimmed);
@@ -279,11 +290,10 @@ function parsePgnOrFenToTabData(
         comments: {},
       };
     } catch {
-      // continuar como PGN
+      // fall through to PGN
     }
   }
 
-  // Intento 2: PGN completo (conservando encabezados, comentarios y NAGs si existen)
   try {
     const loader = new Chess();
     loader.loadPgn(trimmed);
@@ -334,17 +344,17 @@ function parsePgnOrFenToTabData(
 }
 
 export function AnalysisModule() {
-  const notation = () => profile()?.notation ?? 'es';
+  const notation = () => profile()?.notation ?? 'en';
   const soundOn = () => boardPrefs().soundEnabled;
 
-  // Multi-Tab State (persistido en localStorage)
   const initialTabs = loadStoredTabs();
   const [tabs, setTabs] = createSignal<AnalysisTab[]>(initialTabs.tabs);
   const [activeTabId, setActiveTabId] = createSignal<string>(initialTabs.activeId);
 
-  const activeTab = createMemo<AnalysisTab>(() => tabs().find((t) => t.id === activeTabId()) ?? tabs()[0]);
+  const activeTab = createMemo<AnalysisTab>(
+    () => tabs().find((tab) => tab.id === activeTabId()) ?? tabs()[0]
+  );
 
-  // Persistir pestañas automáticamente
   createEffect(() => {
     const payload = { tabs: tabs(), activeId: activeTabId() };
     try {
@@ -356,16 +366,14 @@ export function AnalysisModule() {
 
   const patchActiveTab = (updater: (prev: AnalysisTab) => AnalysisTab) => {
     const id = activeTab().id;
-    setTabs((prev) => prev.map((t) => (t.id === id ? updater(t) : t)));
+    setTabs((prev) => prev.map((tab) => (tab.id === id ? updater(tab) : tab)));
   };
 
-  // Context menu para pestañas
   let tabContextCtrl: DuContextMenuController | null = null;
   const [contextTabId, setContextTabId] = createSignal<string | null>(null);
   const [renameTargetId, setRenameTargetId] = createSignal<string | null>(null);
   const [renameValue, setRenameValue] = createSignal('');
 
-  // Configuración del Motor + Toggle pills (Líneas / Flechas / Barra Eval)
   const [engineEnabled, setEngineEnabled] = createSignal(true);
   const [engineMode, setEngineMode] = createSignal<EngineMode>('triple');
   const [multiPv, setMultiPv] = createSignal(3);
@@ -382,7 +390,6 @@ export function AnalysisModule() {
   const [lc0Detail, setLc0Detail] = createSignal('');
   const [maiaPred, setMaiaPred] = createSignal<MaiaPrediction | null>(null);
 
-  // ECO + Revisión + Coach + Explorador embebido
   const [eco, setEco] = createSignal<EcoOpening | null>(null);
   const [reviewMap, setReviewMap] = createSignal<Record<string, GameReviewReport>>({});
   const [reviewing, setReviewing] = createSignal(false);
@@ -395,7 +402,6 @@ export function AnalysisModule() {
   const [explorerData, setExplorerData] = createSignal<OpeningExplorerResult | null>(null);
   const [explorerLoading, setExplorerLoading] = createSignal(false);
 
-  // Modales (Import PGN/FEN, Board Setup radial-origin, Customize Board radial-origin)
   const [importOpen, setImportOpen] = createSignal(false);
   const [importOriginEl, setImportOriginEl] = createSignal<HTMLElement | null>(null);
   const [importText, setImportText] = createSignal('');
@@ -409,23 +415,22 @@ export function AnalysisModule() {
 
   let pgnFileInputEl: HTMLInputElement | undefined;
 
-  // Derivados de la pestaña activa
   const currentFen = createMemo(() => {
-    const t = activeTab();
-    if (t.currentPly === 0) return t.baseFen;
-    return t.moves[t.currentPly - 1]?.fen ?? t.baseFen;
+    const tab = activeTab();
+    if (tab.currentPly === 0) return tab.baseFen;
+    return tab.moves[tab.currentPly - 1]?.fen ?? tab.baseFen;
   });
 
   const prevFen = createMemo(() => {
-    const t = activeTab();
-    if (t.currentPly <= 1) return t.baseFen;
-    return t.moves[t.currentPly - 2]?.fen ?? t.baseFen;
+    const tab = activeTab();
+    if (tab.currentPly <= 1) return tab.baseFen;
+    return tab.moves[tab.currentPly - 2]?.fen ?? tab.baseFen;
   });
 
   const lastMove = createMemo<[string, string] | null>(() => {
-    const t = activeTab();
-    if (t.currentPly === 0) return null;
-    const m = t.moves[t.currentPly - 1];
+    const tab = activeTab();
+    if (tab.currentPly === 0) return null;
+    const m = tab.moves[tab.currentPly - 1];
     return m ? [m.from, m.to] : null;
   });
 
@@ -438,7 +443,6 @@ export function AnalysisModule() {
   const currentNag = createMemo<NagSymbol | undefined>(() => activeTab().nags[activeTab().currentPly]);
   const currentComment = createMemo<string>(() => activeTab().comments[activeTab().currentPly] ?? '');
 
-  // Gestión de pestañas
   const openNewTab = (opts?: {
     title?: string;
     baseFen?: string;
@@ -451,7 +455,7 @@ export function AnalysisModule() {
     const idx = tabs().length + 1;
     const tab: AnalysisTab = {
       id: makeTabId(),
-      title: opts?.title || `Análisis ${idx}`,
+      title: opts?.title || tr(`Analysis ${idx}`, `Análisis ${idx}`),
       baseFen: opts?.baseFen || START_FEN,
       moves: opts?.moves ?? [],
       currentPly: opts?.currentPly ?? opts?.moves?.length ?? 0,
@@ -470,13 +474,13 @@ export function AnalysisModule() {
   const closeTab = (id: string) => {
     const list = tabs();
     if (list.length <= 1) {
-      const fresh = createEmptyTab('Análisis 1');
+      const fresh = createEmptyTab(tr('Analysis 1', 'Análisis 1'));
       setTabs([fresh]);
       setActiveTabId(fresh.id);
       return;
     }
-    const idx = list.findIndex((t) => t.id === id);
-    const remaining = list.filter((t) => t.id !== id);
+    const idx = list.findIndex((tab) => tab.id === id);
+    const remaining = list.filter((tab) => tab.id !== id);
     setTabs(remaining);
     if (activeTabId() === id) {
       const fallback = remaining[Math.max(0, idx - 1)] ?? remaining[0];
@@ -485,27 +489,27 @@ export function AnalysisModule() {
   };
 
   const duplicateTab = (id: string) => {
-    const src = tabs().find((t) => t.id === id);
+    const src = tabs().find((tab) => tab.id === id);
     if (!src) return;
     openNewTab({
-      title: `${src.title} (copia)`,
+      title: `${src.title} (${tr('copy', 'copia')})`,
       baseFen: src.baseFen,
       moves: [...src.moves],
       currentPly: src.currentPly,
       nags: { ...src.nags },
       comments: { ...src.comments },
     });
-    showToast('Pestaña duplicada.', 'info');
+    showToast(tr('Tab duplicated.', 'Pestaña duplicada.'), 'info');
   };
 
   const loadPositionOrPgn = (
     text: string,
-    title = 'Partida importada',
+    title = tr('Imported Game', 'Partida importada'),
     opts?: { gameId?: string; newTab?: boolean }
   ) => {
     const parsed = parsePgnOrFenToTabData(text, title);
     if (!parsed) {
-      showToast('No se pudo leer el PGN o FEN proporcionado.', 'err');
+      showToast(tr('Could not parse the PGN or FEN.', 'No se pudo leer el PGN o FEN.'), 'err');
       return false;
     }
     const cur = activeTab();
@@ -547,7 +551,10 @@ export function AnalysisModule() {
     const tab = activeTab();
     const pgn = customPgn ?? buildAnnotatedPgn(tab, eco());
     if (tab.moves.length === 0 && !customPgn) {
-      showToast('Realiza o carga algunas jugadas primero para generar el reporte.', 'info');
+      showToast(
+        tr('Play or load a few moves first to generate a report.', 'Realiza o carga jugadas primero.'),
+        'info'
+      );
       return false;
     }
     setReviewing(true);
@@ -565,10 +572,19 @@ export function AnalysisModule() {
       const report = raw.report ?? (raw as GameReviewReport);
       setReviewMap((prev) => ({ ...prev, [tab.id]: report }));
       setRightTab('report');
-      showToast(`Reporte listo: Blancas ${report.accuracyWhite}% / Negras ${report.accuracyBlack}%`, 'ok');
+      showToast(
+        tr(
+          `Report ready: White ${report.accuracyWhite}% / Black ${report.accuracyBlack}%`,
+          `Reporte listo: Blancas ${report.accuracyWhite}% / Negras ${report.accuracyBlack}%`
+        ),
+        'ok'
+      );
       return true;
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error revisando la partida.', 'err');
+      showToast(
+        err instanceof Error ? err.message : tr('Could not review game.', 'Error revisando la partida.'),
+        'err'
+      );
       return false;
     } finally {
       setReviewing(false);
@@ -576,9 +592,9 @@ export function AnalysisModule() {
   };
 
   const fetchCoachExplain = async (useLlm = false) => {
-    const t = activeTab();
-    const ply = t.currentPly;
-    const moved = ply > 0 ? t.moves[ply - 1] : undefined;
+    const tab = activeTab();
+    const ply = tab.currentPly;
+    const moved = ply > 0 ? tab.moves[ply - 1] : undefined;
     const rev = ply > 0 ? activeReview()?.moves[ply - 1] : undefined;
     const sfTop = sfEval()?.fen === currentFen() ? sfEval()?.lines[0] : undefined;
     const lc0Top = lc0Eval()?.fen === currentFen() ? lc0Eval()?.lines[0] : undefined;
@@ -607,7 +623,12 @@ export function AnalysisModule() {
       setCoachData(res);
       if (useLlm && res.llmError) showToast(res.llmError, 'info');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'No se pudo generar la explicación.', 'err');
+      showToast(
+        err instanceof Error
+          ? err.message
+          : tr('Could not generate explanation.', 'No se pudo generar la explicación.'),
+        'err'
+      );
     } finally {
       setCoachLoading(false);
       setLlmLoading(false);
@@ -618,7 +639,7 @@ export function AnalysisModule() {
     const transfer = consumeAnalysisTransfer();
     if (transfer) {
       if (transfer.pgn) {
-        loadPositionOrPgn(transfer.pgn, transfer.title || 'Partida cargada', {
+        loadPositionOrPgn(transfer.pgn, transfer.title || tr('Loaded Game', 'Partida cargada'), {
           gameId: transfer.gameId,
           newTab: transfer.newTab ?? true,
         });
@@ -626,7 +647,7 @@ export function AnalysisModule() {
           window.setTimeout(() => void runGameReview(transfer.pgn, transfer.gameId), 160);
         }
       } else if (transfer.fen) {
-        loadPositionOrPgn(transfer.fen, transfer.title || 'Posición cargada', {
+        loadPositionOrPgn(transfer.fen, transfer.title || tr('Loaded Position', 'Posición cargada'), {
           gameId: transfer.gameId,
           newTab: transfer.newTab ?? true,
         });
@@ -640,7 +661,9 @@ export function AnalysisModule() {
     const unsubMaia = engineWs.onMaia((pred) => setMaiaPred(pred));
     const unsubStatus = engineWs.onStatus((st) => {
       if (st.engine === 'lc0') {
-        setLc0Detail(st.detail ?? (st.state === 'unavailable' ? 'Lc0 no disponible' : ''));
+        setLc0Detail(
+          st.detail ?? (st.state === 'unavailable' ? tr('Lc0 unavailable', 'Lc0 no disponible') : '')
+        );
       }
     });
     const unsubErr = engineWs.onError((err) => {
@@ -659,16 +682,16 @@ export function AnalysisModule() {
       }
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        patchActiveTab((t) => ({ ...t, currentPly: Math.max(0, t.currentPly - 1) }));
+        patchActiveTab((tab) => ({ ...tab, currentPly: Math.max(0, tab.currentPly - 1) }));
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        patchActiveTab((t) => ({ ...t, currentPly: Math.min(t.moves.length, t.currentPly + 1) }));
+        patchActiveTab((tab) => ({ ...tab, currentPly: Math.min(tab.moves.length, tab.currentPly + 1) }));
       } else if (e.key === 'Home') {
-        patchActiveTab((t) => ({ ...t, currentPly: 0 }));
+        patchActiveTab((tab) => ({ ...tab, currentPly: 0 }));
       } else if (e.key === 'End') {
-        patchActiveTab((t) => ({ ...t, currentPly: t.moves.length }));
+        patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }));
       } else if (e.key.toLowerCase() === 'f') {
-        patchActiveTab((t) => ({ ...t, orientation: t.orientation === 'white' ? 'black' : 'white' }));
+        patchActiveTab((tab) => ({ ...tab, orientation: tab.orientation === 'white' ? 'black' : 'white' }));
       } else if (e.key === ' ') {
         e.preventDefault();
         setEngineEnabled((v) => !v);
@@ -686,7 +709,6 @@ export function AnalysisModule() {
     });
   });
 
-  // Stream de motores WebSocket según selector + switch
   createEffect(() => {
     const fen = currentFen();
     const enabled = engineEnabled();
@@ -720,7 +742,6 @@ export function AnalysisModule() {
     });
   });
 
-  // Lookup ECO local desde DuckDB
   createEffect(() => {
     const fen = currentFen();
     let active = true;
@@ -735,7 +756,6 @@ export function AnalysisModule() {
     });
   });
 
-  // Embedded Opening Explorer (GET /api/explorer?fen=...&source=masters|lichess)
   createEffect(() => {
     const fen = currentFen();
     const src = explorerSource();
@@ -760,7 +780,6 @@ export function AnalysisModule() {
     });
   });
 
-  // Auto-actualizar Coach cuando la pestaña Coach está abierta
   createEffect(() => {
     const isCoach = rightTab() === 'coach';
     const _fen = currentFen();
@@ -780,8 +799,8 @@ export function AnalysisModule() {
       soundOn()
     );
 
-    patchActiveTab((t) => {
-      const kept = t.moves.slice(0, t.currentPly);
+    patchActiveTab((tab) => {
+      const kept = tab.moves.slice(0, tab.currentPly);
       const nextPly = kept.length + 1;
       const nextList: MoveEntry[] = [
         ...kept,
@@ -794,17 +813,16 @@ export function AnalysisModule() {
           to: move.to,
         },
       ];
-      // Recortar NAGs/comentarios de jugadas truncadas
       const nextNags: Record<number, NagSymbol> = {};
       const nextComments: Record<number, string> = {};
-      for (const [k, v] of Object.entries(t.nags)) {
+      for (const [k, v] of Object.entries(tab.nags)) {
         if (Number(k) <= kept.length) nextNags[Number(k)] = v;
       }
-      for (const [k, v] of Object.entries(t.comments)) {
+      for (const [k, v] of Object.entries(tab.comments)) {
         if (Number(k) <= kept.length) nextComments[Number(k)] = v;
       }
       return {
-        ...t,
+        ...tab,
         moves: nextList,
         currentPly: nextList.length,
         nags: nextNags,
@@ -823,36 +841,39 @@ export function AnalysisModule() {
   const toggleNag = (sym: NagSymbol) => {
     const ply = activeTab().currentPly;
     if (ply === 0) {
-      showToast('Avanza a una jugada para añadir una anotación (!, ?, !!, ??).', 'info');
+      showToast(
+        tr('Step to a move first to add an annotation (!, ?, !!, ??).', 'Avanza a una jugada para anotar.'),
+        'info'
+      );
       return;
     }
-    patchActiveTab((t) => {
-      const nextNags = { ...t.nags };
+    patchActiveTab((tab) => {
+      const nextNags = { ...tab.nags };
       if (nextNags[ply] === sym) delete nextNags[ply];
       else nextNags[ply] = sym;
-      return { ...t, nags: nextNags };
+      return { ...tab, nags: nextNags };
     });
   };
 
   const updateCurrentComment = (text: string) => {
     const ply = activeTab().currentPly;
-    patchActiveTab((t) => {
-      const nextComments = { ...t.comments };
+    patchActiveTab((tab) => {
+      const nextComments = { ...tab.comments };
       if (text) nextComments[ply] = text;
       else delete nextComments[ply];
-      return { ...t, comments: nextComments };
+      return { ...tab, comments: nextComments };
     });
   };
 
   const downloadPgn = () => {
-    const t = activeTab();
-    const pgn = buildAnnotatedPgn(t, eco());
+    const tab = activeTab();
+    const pgn = buildAnnotatedPgn(tab, eco());
     const blob = new Blob([pgn], { type: 'application/x-chess-pgn;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     const safeName =
-      t.title
+      tab.title
         .toLowerCase()
         .replace(/[^a-z0-9]+/gi, '-')
         .replace(/^-|-$/g, '') || 'devandchess';
@@ -861,7 +882,7 @@ export function AnalysisModule() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast('Archivo .pgn descargado con ECO, NAGs y comentarios.', 'ok');
+    showToast(tr('Downloaded .pgn with ECO, NAGs and notes.', 'Archivo .pgn descargado.'), 'ok');
   };
 
   const handlePgnFileChange = async (file: File) => {
@@ -869,29 +890,29 @@ export function AnalysisModule() {
       const text = await file.text();
       const baseTitle = file.name.replace(/\.pgn$/i, '');
       if (loadPositionOrPgn(text, baseTitle, { newTab: true })) {
-        showToast(`PGN "${file.name}" cargado en nueva pestaña.`, 'ok');
+        showToast(tr(`Loaded "${file.name}" into a new tab.`, `PGN "${file.name}" cargado.`), 'ok');
       }
     } catch {
-      showToast('No se pudo leer el archivo .pgn.', 'err');
+      showToast(tr('Could not read .pgn file.', 'No se pudo leer el archivo .pgn.'), 'err');
     }
   };
 
   const saveGameLocally = async (): Promise<boolean> => {
     const tab = activeTab();
     if (tab.moves.length === 0) {
-      showToast('Agrega al menos una jugada antes de guardar.', 'info');
+      showToast(tr('Play at least one move before saving.', 'Agrega al menos una jugada primero.'), 'info');
       return false;
     }
     const pgn = buildAnnotatedPgn(tab, eco());
     const res = await api.post<{ id: string }>('/api/games', {
       source: 'local',
-      white: profile()?.displayName || 'Blancas',
-      black: 'Análisis local',
+      white: profile()?.displayName || tr('White', 'Blancas'),
+      black: tr('Local Analysis', 'Análisis local'),
       event: tab.title,
       pgn,
     });
-    patchActiveTab((t) => ({ ...t, activeGameId: res.id }));
-    showToast('Partida guardada en tu base local SQLite.', 'ok');
+    patchActiveTab((prev) => ({ ...prev, activeGameId: res.id }));
+    showToast(tr('Game saved to your local library.', 'Partida guardada en tu biblioteca local.'), 'ok');
     return true;
   };
 
@@ -900,29 +921,34 @@ export function AnalysisModule() {
     await api.post('/api/fsrs/card', {
       cardType: 'blunder',
       refId: activeTab().activeGameId ?? 'analysis',
-      title: `Error en jugada ${m.moveNumber} (${formatSan(m.san, notation())} por ${formatSan(m.bestMoveSan ?? m.bestMoveUci, notation())})`,
+      title: tr(
+        `Move ${m.moveNumber} mistake (${formatSan(m.san, notation())} vs ${formatSan(m.bestMoveSan ?? m.bestMoveUci, notation())})`,
+        `Error en jugada ${m.moveNumber} (${formatSan(m.san, notation())} por ${formatSan(m.bestMoveSan ?? m.bestMoveUci, notation())})`
+      ),
       fen: m.fenBefore,
       solutionUci: [m.bestMoveUci],
-      promptNote: `En tu partida jugaste ${formatSan(m.san, notation())}. Encuentra la continuación exacta.`,
+      promptNote: tr(
+        `You played ${formatSan(m.san, notation())}. Find the stronger continuation.`,
+        `Jugaste ${formatSan(m.san, notation())}. Encuentra la continuación exacta.`
+      ),
     });
-    showToast('Error enviado a tu mazo de repaso FSRS.', 'ok');
+    showToast(tr('Added to your FSRS review deck.', 'Añadido a tu mazo de repaso FSRS.'), 'ok');
   };
 
   const openNotableGame = (g: ExplorerTopGame) => {
     const label = `${g.white.name} - ${g.black.name}${g.year ? ` (${g.year})` : ''}`;
     if (g.pgn) {
       loadPositionOrPgn(g.pgn, label, { newTab: true });
-      showToast(`Abierta partida notable: ${label}`, 'ok');
+      showToast(tr(`Opened: ${label}`, `Abierta: ${label}`), 'ok');
       return;
     }
-    // Si la partida notable solo trae metadatos (API masters sin PGN embebido), abre la posición actual en nueva pestaña con el título del duelo
     openNewTab({
       title: label,
       baseFen: activeTab().baseFen,
       moves: [...activeTab().moves.slice(0, activeTab().currentPly)],
       currentPly: activeTab().currentPly,
     });
-    showToast(`Posición de ${label} abierta en nueva pestaña.`, 'info');
+    showToast(tr(`Opened position from ${label}.`, `Posición de ${label} abierta.`), 'info');
   };
 
   const activeSfEval = createMemo(() => (sfEval()?.fen === currentFen() ? sfEval() : null));
@@ -956,9 +982,14 @@ export function AnalysisModule() {
     return d.white + d.draws + d.black;
   });
 
+  const openingTitle = () => {
+    const op = eco();
+    if (!op) return tr('Multi-tab local analysis board', 'Tablero de análisis multi-pestaña');
+    return lang() === 'es' ? op.nameEs || op.name : op.name;
+  };
+
   return (
     <div class="space-y-3">
-      {/* Input oculto para cargar archivos .pgn desde el botón real */}
       <input
         ref={pgnFileInputEl}
         type="file"
@@ -971,7 +1002,7 @@ export function AnalysisModule() {
         }}
       />
 
-      {/* ==================== BARRA SUPERIOR COMPACTA DE ACCIONES ==================== */}
+      {/* ==================== TOP ACTION BAR ==================== */}
       <div class="content-box surface-container-low border-radius-20 padding-12">
         <div class="flex flex-wrap items-center justify-between gap-2.5">
           <div class="min-w-0">
@@ -985,16 +1016,13 @@ export function AnalysisModule() {
                 )}
               </Show>
             </div>
-            <div class="body-small outline-text truncate">
-              {eco()?.nameEs || eco()?.name || 'Tablero de análisis multi-pestaña · Triple Motor'}
-            </div>
+            <div class="body-small outline-text truncate">{openingTitle()}</div>
           </div>
 
           <div class="flex flex-wrap items-center gap-1.5">
-            {/* Importar PGN ▾ usando 1:1 devand-ui .btn-split */}
             <DuSplitButton
               compact
-              label="Importar PGN"
+              label={tr('Import PGN', 'Importar PGN')}
               icon={() => <Upload class="h-3.5 w-3.5" />}
               onPrimaryClick={(el) => {
                 setImportOriginEl(el);
@@ -1003,7 +1031,7 @@ export function AnalysisModule() {
               options={[
                 {
                   id: 'paste',
-                  label: 'Pegar PGN o FEN',
+                  label: tr('Paste PGN or FEN', 'Pegar PGN o FEN'),
                   icon: () => <Upload class="h-3.5 w-3.5" />,
                   onSelect: (el) => {
                     setImportOriginEl(el);
@@ -1012,19 +1040,22 @@ export function AnalysisModule() {
                 },
                 {
                   id: 'file',
-                  label: 'Cargar archivo .pgn',
+                  label: tr('Load .pgn file', 'Cargar archivo .pgn'),
                   icon: () => <FileUp class="h-3.5 w-3.5" />,
                   onSelect: () => pgnFileInputEl?.click(),
                 },
                 {
                   id: 'start',
-                  label: 'Nueva posición inicial',
+                  label: tr('New starting board', 'Nueva posición inicial'),
                   icon: () => <Plus class="h-3.5 w-3.5" />,
-                  onSelect: () => openNewTab({ title: `Análisis ${tabs().length + 1}` }),
+                  onSelect: () =>
+                    openNewTab({
+                      title: tr(`Analysis ${tabs().length + 1}`, `Análisis ${tabs().length + 1}`),
+                    }),
                 },
                 {
                   id: 'empty',
-                  label: 'Tablero vacío (Editor)',
+                  label: tr('Empty board setup', 'Tablero vacío (Editor)'),
                   icon: () => <Grid2x2 class="h-3.5 w-3.5" />,
                   onSelect: (el) => {
                     setSetupOriginEl(el);
@@ -1035,47 +1066,43 @@ export function AnalysisModule() {
               ]}
             />
 
-            {/* Copy PGN (.btn-icon-swap) */}
             <DuIconSwapButton
               label="PGN"
-              swappedLabel="Copiado"
+              swappedLabel={t('common.copied')}
               icon={() => <Copy class="h-3.5 w-3.5" />}
-              title="Copiar PGN anotado al portapapeles"
+              title={tr('Copy annotated PGN', 'Copiar PGN anotado')}
               onClick={() => {
                 void navigator.clipboard?.writeText(buildAnnotatedPgn(activeTab(), eco()));
-                showToast('PGN con anotaciones copiado.', 'ok');
+                showToast(tr('PGN copied to clipboard.', 'PGN copiado al portapapeles.'), 'ok');
               }}
             />
 
-            {/* Copy FEN (.btn-icon-swap) */}
             <DuIconSwapButton
               label="FEN"
-              swappedLabel="Copiado"
+              swappedLabel={t('common.copied')}
               icon={() => <Copy class="h-3.5 w-3.5" />}
-              title="Copiar FEN de la posición actual"
+              title={tr('Copy current FEN', 'Copiar FEN actual')}
               onClick={() => {
                 void navigator.clipboard?.writeText(currentFen());
-                showToast('FEN copiada al portapapeles.', 'info');
+                showToast(tr('FEN copied to clipboard.', 'FEN copiada al portapapeles.'), 'info');
               }}
             />
 
-            {/* Descargar .pgn */}
-            <DuTooltip text="Descargar partida .pgn (incluye ECO, NAGs y comentarios)">
+            <DuTooltip text={tr('Download .pgn file', 'Descargar archivo .pgn')}>
               {(hintId) => (
                 <button
                   type="button"
                   {...({ interestfor: hintId } as Record<string, string>)}
                   onClick={downloadPgn}
                   class="style-7 for-icon small rounded surface-container anim-ripple"
-                  aria-label="Descargar archivo PGN"
+                  aria-label={tr('Download PGN file', 'Descargar archivo PGN')}
                 >
                   <Download class="h-4 w-4" />
                 </button>
               )}
             </DuTooltip>
 
-            {/* Editor de Posición (Board Setup radial-origin) */}
-            <DuTooltip text="Editor de posición (Board Setup)">
+            <DuTooltip text={tr('Board Setup', 'Editor de posición')}>
               {(hintId) => (
                 <button
                   type="button"
@@ -1086,35 +1113,33 @@ export function AnalysisModule() {
                     setSetupOpen(true);
                   }}
                   class="style-7 for-icon small rounded surface-container anim-ripple"
-                  aria-label="Abrir editor de posición"
+                  aria-label={tr('Open board setup', 'Abrir editor de posición')}
                 >
                   <Grid2x2 class="h-4 w-4" />
                 </button>
               )}
             </DuTooltip>
 
-            {/* Voltear tablero */}
-            <DuTooltip text="Voltear tablero (F)">
+            <DuTooltip text={tr('Flip board (F)', 'Voltear tablero (F)')}>
               {(hintId) => (
                 <button
                   type="button"
                   {...({ interestfor: hintId } as Record<string, string>)}
                   onClick={() =>
-                    patchActiveTab((t) => ({
-                      ...t,
-                      orientation: t.orientation === 'white' ? 'black' : 'white',
+                    patchActiveTab((tab) => ({
+                      ...tab,
+                      orientation: tab.orientation === 'white' ? 'black' : 'white',
                     }))
                   }
                   class="style-7 for-icon small rounded surface-container anim-ripple"
-                  aria-label="Voltear tablero"
+                  aria-label={tr('Flip board', 'Voltear tablero')}
                 >
                   <FlipVertical2 class="h-4 w-4" />
                 </button>
               )}
             </DuTooltip>
 
-            {/* Personalizar tablero rápido (radial-origin) */}
-            <DuTooltip text="Personalizar tablero y piezas">
+            <DuTooltip text={tr('Customize board & pieces', 'Personalizar tablero y piezas')}>
               {(hintId) => (
                 <button
                   type="button"
@@ -1124,19 +1149,18 @@ export function AnalysisModule() {
                     setBoardStudioOpen(true);
                   }}
                   class="style-7 slim rounded surface-container anim-ripple"
-                  aria-label="Personalizar tablero y piezas"
+                  aria-label={tr('Customize board and pieces', 'Personalizar tablero y piezas')}
                 >
                   <SlidersHorizontal class="h-3.5 w-3.5" />
-                  <span class="hidden md:inline">Tablero</span>
+                  <span class="hidden md:inline">{tr('Board', 'Tablero')}</span>
                 </button>
               )}
             </DuTooltip>
 
-            {/* Guardar en SQLite (.btn-async) */}
             <DuAsyncButton
-              label="Guardar"
-              loadingLabel="Guardando…"
-              successLabel="Guardada"
+              label={t('common.save')}
+              loadingLabel={t('common.saving')}
+              successLabel={t('common.saved')}
               icon={() => <Save class="h-3.5 w-3.5" />}
               onAction={saveGameLocally}
               class="style-7 slim rounded surface-container anim-ripple"
@@ -1145,8 +1169,8 @@ export function AnalysisModule() {
         </div>
       </div>
 
-      {/* ==================== MULTI-TAB ANALYSIS STRIP ==================== */}
-      <div class="dc-tab-strip" role="tablist" aria-label="Pestañas de análisis">
+      {/* ==================== MULTI-TAB STRIP ==================== */}
+      <div class="dc-tab-strip" role="tablist" aria-label={tr('Analysis tabs', 'Pestañas de análisis')}>
         <For each={tabs()}>
           {(tab) => {
             const isActive = () => tab.id === activeTab().id;
@@ -1157,7 +1181,7 @@ export function AnalysisModule() {
                 aria-selected={isActive() ? 'true' : 'false'}
                 data-active={isActive() ? 'true' : 'false'}
                 class="dc-tab"
-                title={`${tab.title} (clic derecho para opciones)`}
+                title={`${tab.title} (${tr('right-click for options', 'clic derecho para opciones')})`}
                 onClick={() => {
                   setActiveTabId(tab.id);
                   setCoachData(null);
@@ -1180,7 +1204,7 @@ export function AnalysisModule() {
                   <button
                     type="button"
                     class="dc-tab__close"
-                    aria-label={`Cerrar pestaña ${tab.title}`}
+                    aria-label={`${tr('Close tab', 'Cerrar pestaña')} ${tab.title}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       closeTab(tab.id);
@@ -1196,25 +1220,26 @@ export function AnalysisModule() {
 
         <button
           type="button"
-          onClick={() => openNewTab({ title: `Análisis ${tabs().length + 1}` })}
+          onClick={() =>
+            openNewTab({ title: tr(`Analysis ${tabs().length + 1}`, `Análisis ${tabs().length + 1}`) })
+          }
           class="style-7 for-icon small rounded clear shrink-0"
-          title="Nueva pestaña de análisis"
-          aria-label="Nueva pestaña de análisis"
+          title={tr('New analysis tab', 'Nueva pestaña de análisis')}
+          aria-label={tr('New analysis tab', 'Nueva pestaña de análisis')}
         >
           <Plus class="h-4 w-4" />
         </button>
       </div>
 
-      {/* Menú contextual 1:1 devand-ui para las pestañas */}
       <DuContextMenu
-        ariaLabel="Opciones de pestaña de análisis"
+        ariaLabel={tr('Analysis tab options', 'Opciones de pestaña')}
         onReady={(ctrl) => {
           tabContextCtrl = ctrl;
         }}
         items={[
           {
             id: 'dup',
-            label: 'Duplicar pestaña',
+            label: tr('Duplicate tab', 'Duplicar pestaña'),
             icon: () => <CopyPlus class="h-3.5 w-3.5" />,
             onSelect: () => {
               const id = contextTabId();
@@ -1223,11 +1248,11 @@ export function AnalysisModule() {
           },
           {
             id: 'rename',
-            label: 'Renombrar pestaña',
+            label: tr('Rename tab', 'Renombrar pestaña'),
             icon: () => <Pencil class="h-3.5 w-3.5" />,
             onSelect: () => {
               const id = contextTabId();
-              const found = tabs().find((t) => t.id === id);
+              const found = tabs().find((tab) => tab.id === id);
               if (found) {
                 setRenameTargetId(found.id);
                 setRenameValue(found.title);
@@ -1236,20 +1261,20 @@ export function AnalysisModule() {
           },
           {
             id: 'copy-pgn',
-            label: 'Copiar PGN',
+            label: tr('Copy PGN', 'Copiar PGN'),
             icon: () => <Copy class="h-3.5 w-3.5" />,
             onSelect: () => {
               const id = contextTabId();
-              const found = tabs().find((t) => t.id === id);
+              const found = tabs().find((tab) => tab.id === id);
               if (found) {
                 void navigator.clipboard?.writeText(buildAnnotatedPgn(found, null));
-                showToast(`PGN de "${found.title}" copiado.`, 'ok');
+                showToast(tr(`Copied PGN for "${found.title}".`, `PGN de "${found.title}" copiado.`), 'ok');
               }
             },
           },
           {
             id: 'close',
-            label: 'Cerrar pestaña',
+            label: tr('Close tab', 'Cerrar pestaña'),
             danger: true,
             dividerBefore: true,
             icon: () => <Trash2 class="h-3.5 w-3.5" />,
@@ -1261,9 +1286,8 @@ export function AnalysisModule() {
         ]}
       />
 
-      {/* ==================== CUERPO PRINCIPAL: TABLERO + RAIL DERECHO ==================== */}
+      {/* ==================== MAIN BODY: STICKY BOARD + RIGHT RAIL ==================== */}
       <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-        {/* Columna izquierda: Barra Eval + Tablero Dominante (sticky bajo .app-header al bajar al Explorador/NAGs) */}
         <div class="space-y-3 xl:sticky xl:top-[76px] xl:col-span-6 2xl:col-span-7">
           <div class="flex items-stretch justify-center gap-2.5">
             <Show when={showEvalBar()}>
@@ -1284,18 +1308,17 @@ export function AnalysisModule() {
           </div>
         </div>
 
-        {/* Columna derecha: Motor + Jugadas/Reporte/Coach + Explorador + NAG/Comentario + Transporte */}
         <div class="space-y-3 xl:col-span-6 2xl:col-span-5">
-          {/* 1. PANEL DE MOTOR COMPACTO */}
+          {/* 1. COMPACT ENGINE PANEL */}
           <section
-            class="content-box surface-container-low border-radius-20 padding-14 gap-10"
+            class="content-box surface-container-low border-radius-20 gap-10"
             style={{ padding: '14px' }}
           >
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="simple-container align-center gap-8">
                 <select
                   value={engineMode()}
-                  aria-label="Seleccionar motor de análisis"
+                  aria-label={tr('Select analysis engine', 'Seleccionar motor de análisis')}
                   onChange={(e) => setEngineMode(e.currentTarget.value as EngineMode)}
                   class="du-custom-select"
                   style={{ 'min-inline-size': '140px', padding: '5px 10px', 'font-size': '13px' }}
@@ -1303,28 +1326,29 @@ export function AnalysisModule() {
                   <option value="stockfish">Stockfish 19</option>
                   <option value="lc0">Lc0 GPU</option>
                   <option value="maia3">Maia-3</option>
-                  <option value="triple">Triple Motor</option>
+                  <option value="triple">{tr('Triple Engine', 'Triple Motor')}</option>
                 </select>
                 <DuSwitch checked={engineEnabled()} onChange={setEngineEnabled} />
               </div>
 
-              {/* MultiPV Stepper (1-4) + Profundidad */}
               <div class="simple-container align-center gap-6">
                 <Show when={engineMode() === 'stockfish' || engineMode() === 'triple'}>
                   <select
                     value={sfDepth()}
-                    aria-label="Profundidad Stockfish"
+                    aria-label={tr('Stockfish depth', 'Profundidad Stockfish')}
                     onChange={(e) => setSfDepth(Number(e.currentTarget.value))}
                     class="du-custom-select"
                     style={{ 'min-inline-size': 'auto', padding: '5px 8px', 'font-size': '12px' }}
                   >
-                    <For each={[14, 18, 20, 22, 24]}>{(d) => <option value={d}>Prof. {d}</option>}</For>
+                    <For each={[14, 18, 20, 22, 24]}>
+                      {(d) => <option value={d}>{tr(`Depth ${d}`, `Prof. ${d}`)}</option>}
+                    </For>
                   </select>
                 </Show>
 
                 <div
                   class="inline-flex items-center gap-1 rounded-xl surface-container px-1.5 py-0.5 tabular-nums"
-                  title="Líneas MultiPV (1-4)"
+                  title={tr('MultiPV lines (1–4)', 'Líneas MultiPV (1–4)')}
                 >
                   <button
                     type="button"
@@ -1332,7 +1356,7 @@ export function AnalysisModule() {
                     onClick={() => setMultiPv((n) => Math.max(1, n - 1))}
                     class="style-7 for-icon small rounded clear"
                     style={{ 'inline-size': '24px', 'block-size': '24px', padding: '2px' }}
-                    aria-label="Reducir líneas MultiPV"
+                    aria-label={tr('Fewer lines', 'Menos líneas')}
                   >
                     <Minus class="h-3 w-3" />
                   </button>
@@ -1345,7 +1369,7 @@ export function AnalysisModule() {
                     onClick={() => setMultiPv((n) => Math.min(4, n + 1))}
                     class="style-7 for-icon small rounded clear"
                     style={{ 'inline-size': '24px', 'block-size': '24px', padding: '2px' }}
-                    aria-label="Aumentar líneas MultiPV"
+                    aria-label={tr('More lines', 'Más líneas')}
                   >
                     <Plus class="h-3 w-3" />
                   </button>
@@ -1353,10 +1377,9 @@ export function AnalysisModule() {
               </div>
             </div>
 
-            {/* Quick toggle pills: Mostrar [Líneas] [Flechas] [Barra Eval] */}
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="simple-container align-center wrap gap-6">
-                <span class="body-small outline-text">Mostrar:</span>
+                <span class="body-small outline-text">{tr('Show:', 'Mostrar:')}</span>
                 <button
                   type="button"
                   data-active={showLines() ? 'true' : 'false'}
@@ -1364,7 +1387,7 @@ export function AnalysisModule() {
                   onClick={() => setShowLines((v) => !v)}
                   class="dc-toggle-pill"
                 >
-                  Líneas
+                  {tr('Lines', 'Líneas')}
                 </button>
                 <button
                   type="button"
@@ -1373,7 +1396,7 @@ export function AnalysisModule() {
                   onClick={() => setShowArrows((v) => !v)}
                   class="dc-toggle-pill"
                 >
-                  Flechas
+                  {tr('Arrows', 'Flechas')}
                 </button>
                 <button
                   type="button"
@@ -1382,35 +1405,36 @@ export function AnalysisModule() {
                   onClick={() => setShowEvalBar((v) => !v)}
                   class="dc-toggle-pill"
                 >
-                  Barra Eval
+                  {tr('Eval Bar', 'Barra Eval')}
                 </button>
               </div>
 
               <Show when={engineEnabled() && topSfLine()}>
                 {(line) => (
                   <span class="body-small outline-text tabular-nums">
-                    Prof. {line().depth}
+                    {tr('Depth', 'Prof.')} {line().depth}
                     {line().nps ? ` · ${Math.round((line().nps ?? 0) / 1000)} kN/s` : ''}
                   </span>
                 )}
               </Show>
             </div>
 
-            {/* Salida de líneas de motor */}
             <Show when={showLines()}>
               <Show
                 when={engineEnabled()}
                 fallback={
                   <p class="body-small outline-text" style={{ margin: 0 }}>
-                    Enciende el motor (o pulsa Espacio) para ver sus mejores líneas.
+                    {tr(
+                      'Turn on the engine (or press Space) to view live lines.',
+                      'Enciende el motor (o pulsa Espacio) para ver sus líneas.'
+                    )}
                   </p>
                 }
               >
                 <div class="space-y-2">
-                  {/* Stockfish 19 PV Lines */}
                   <Show when={engineMode() === 'stockfish' || engineMode() === 'triple'}>
                     <div
-                      class="content-box background border-radius-14 padding-8 gap-2"
+                      class="content-box background gap-2"
                       style={{ 'border-radius': '14px', padding: '8px' }}
                     >
                       <div class="simple-container align-center gap-6 px-1.5 pb-0.5">
@@ -1419,7 +1443,11 @@ export function AnalysisModule() {
                       </div>
                       <Show
                         when={activeSfEval()?.lines.length}
-                        fallback={<DuMatrixThinking label="Calculando líneas con Stockfish 19..." />}
+                        fallback={
+                          <DuMatrixThinking
+                            label={tr('Evaluating with Stockfish 19...', 'Calculando con Stockfish 19...')}
+                          />
+                        }
                       >
                         <For each={(activeSfEval()?.lines ?? []).slice(0, multiPv())}>
                           {(line) => (
@@ -1453,20 +1481,19 @@ export function AnalysisModule() {
                     </div>
                   </Show>
 
-                  {/* Lc0 GPU */}
                   <Show when={engineMode() === 'lc0' || engineMode() === 'triple'}>
                     <div
-                      class="content-box background padding-8 gap-2"
+                      class="content-box background gap-2"
                       style={{ 'border-radius': '14px', padding: '8px' }}
                     >
                       <div class="simple-container justify-between align-center px-1.5">
                         <span class="simple-container align-center gap-6 label-small on-surface-variant-text">
                           <Layers class="h-3.5 w-3.5" style={{ color: 'var(--engine-lc0)' }} />
-                          Lc0 DirectML GPU
+                          Lc0 GPU
                         </span>
                         <select
                           value={lc0Nodes()}
-                          aria-label="Nodos Lc0 GPU"
+                          aria-label={tr('Lc0 GPU nodes', 'Nodos Lc0 GPU')}
                           onChange={(e) => setLc0Nodes(Number(e.currentTarget.value))}
                           class="du-custom-select"
                           style={{ 'min-inline-size': 'auto', padding: '3px 7px', 'font-size': '11px' }}
@@ -1478,7 +1505,8 @@ export function AnalysisModule() {
                         when={activeLc0Eval()?.lines.length}
                         fallback={
                           <span class="px-1.5 body-small outline-text">
-                            {lc0Detail() || 'Evaluando intuición posicional GPU...'}
+                            {lc0Detail() ||
+                              tr('Evaluating positional intuition...', 'Evaluando intuición posicional...')}
                           </span>
                         }
                       >
@@ -1514,19 +1542,18 @@ export function AnalysisModule() {
                     </div>
                   </Show>
 
-                  {/* Maia-3 Human Radar */}
                   <Show when={engineMode() === 'maia3' || engineMode() === 'triple'}>
                     <div
-                      class="content-box background padding-8 gap-6"
+                      class="content-box background gap-6"
                       style={{ 'border-radius': '14px', padding: '8px' }}
                     >
                       <div class="simple-container justify-between align-center px-1.5">
                         <span class="simple-container align-center gap-6 label-small on-surface-variant-text">
                           <Sparkles class="h-3.5 w-3.5" style={{ color: 'var(--engine-maia)' }} />
-                          Radar humano Maia-3
+                          {tr('Maia-3 Human Radar', 'Radar humano Maia-3')}
                         </span>
                         <span class="label-small tabular-nums" style={{ color: 'var(--engine-maia)' }}>
-                          ELO <DuRollingNumber value={maiaElo()} />
+                          Elo <DuRollingNumber value={maiaElo()} />
                         </span>
                       </div>
 
@@ -1546,7 +1573,9 @@ export function AnalysisModule() {
                       <Show
                         when={activeMaia()?.candidates.length}
                         fallback={
-                          <span class="px-1.5 body-small outline-text">Calculando radar humano...</span>
+                          <span class="px-1.5 body-small outline-text">
+                            {tr('Predicting likely human moves...', 'Calculando radar humano...')}
+                          </span>
                         }
                       >
                         <div class="grid grid-cols-2 gap-1.5">
@@ -1579,7 +1608,7 @@ export function AnalysisModule() {
             </Show>
           </section>
 
-          {/* 2. JUGADAS / REPORTE / COACH (pretty-tabs Anchor Positioning) */}
+          {/* 2. MOVES / REPORT / COACH */}
           <section
             class="content-box surface-container-low border-radius-20 gap-10"
             style={{ padding: '14px' }}
@@ -1587,15 +1616,15 @@ export function AnalysisModule() {
             <div class="flex flex-wrap items-center justify-between gap-2">
               <DuPrettyTabs
                 size="sm"
-                ariaLabel="Vistas de partida"
+                ariaLabel={tr('Game views', 'Vistas de partida')}
                 value={rightTab()}
                 onChange={setRightTab}
                 options={[
-                  { id: 'moves', label: 'Jugadas', badge: activeTab().moves.length },
-                  { id: 'report', label: 'Reporte' },
+                  { id: 'moves', label: tr('Moves', 'Jugadas'), badge: activeTab().moves.length },
+                  { id: 'report', label: tr('Report', 'Reporte') },
                   {
                     id: 'coach',
-                    label: 'Coach',
+                    label: tr('Coach', 'Coach'),
                     icon: () => <MessageSquareText class="h-3.5 w-3.5" />,
                   },
                 ]}
@@ -1603,9 +1632,9 @@ export function AnalysisModule() {
 
               <Show when={rightTab() === 'report'}>
                 <DuAsyncButton
-                  label="Revisar"
-                  loadingLabel="Analizando…"
-                  successLabel="Listo"
+                  label={tr('Review', 'Revisar')}
+                  loadingLabel={tr('Analyzing…', 'Analizando…')}
+                  successLabel={tr('Done', 'Listo')}
                   disabled={reviewing() || activeTab().moves.length === 0}
                   onAction={() => runGameReview()}
                   class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
@@ -1613,27 +1642,29 @@ export function AnalysisModule() {
               </Show>
             </div>
 
-            {/* Pestaña Jugadas */}
             <Show when={rightTab() === 'moves'}>
               <div class="space-y-2">
                 <Show when={eco()}>
                   {(op) => (
                     <div class="body-small on-surface-variant-text truncate px-1">
                       <strong class="primary-text mr-1.5">{op().eco}</strong>
-                      <span>{op().nameEs || op().name}</span>
+                      <span>{lang() === 'es' ? op().nameEs || op().name : op().name}</span>
                     </div>
                   )}
                 </Show>
 
                 <div
-                  class="content-box background padding-10 max-h-40 overflow-y-auto"
+                  class="content-box background max-h-40 overflow-y-auto"
                   style={{ 'border-radius': '14px', padding: '10px' }}
                 >
                   <Show
                     when={activeTab().moves.length > 0}
                     fallback={
                       <p class="body-small outline-text" style={{ margin: 0 }}>
-                        Mueve piezas en el tablero, elige una línea del Explorador o importa un PGN.
+                        {tr(
+                          'Make moves on the board, click a line in Explorer, or import a PGN.',
+                          'Mueve piezas en el tablero, elige una línea del Explorador o importa un PGN.'
+                        )}
                       </p>
                     }
                   >
@@ -1664,7 +1695,7 @@ export function AnalysisModule() {
                               </Show>
                               <button
                                 type="button"
-                                onClick={() => patchActiveTab((t) => ({ ...t, currentPly: m.ply }))}
+                                onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: m.ply }))}
                                 class="style-2"
                                 {...(isActive() ? { active: '' } : {})}
                                 style={{
@@ -1723,18 +1754,19 @@ export function AnalysisModule() {
               </div>
             </Show>
 
-            {/* Pestaña Reporte */}
             <Show when={rightTab() === 'report'}>
               <Show
                 when={activeReview()}
                 fallback={
                   <div
-                    class="content-box background border-radius-14 padding-14 gap-8"
+                    class="content-box background gap-8"
                     style={{ 'border-radius': '14px', padding: '14px' }}
                   >
                     <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
-                      Ejecuta una revisión completa para calcular precisión (%), ACPL, gráfica de evaluación y
-                      enviar errores graves a tu mazo FSRS.
+                      {tr(
+                        'Run a full game review to measure accuracy (%), ACPL, evaluation graph, and send mistakes to your FSRS deck.',
+                        'Ejecuta una revisión completa para calcular precisión (%), ACPL, gráfica y enviar errores a tu mazo FSRS.'
+                      )}
                     </p>
                   </div>
                 }
@@ -1743,10 +1775,10 @@ export function AnalysisModule() {
                   <div class="space-y-3">
                     <div class="grid grid-cols-2 gap-2.5">
                       <div
-                        class="content-box background border-radius-14 padding-10 gap-2"
+                        class="content-box background gap-2"
                         style={{ 'border-radius': '14px', padding: '10px' }}
                       >
-                        <span class="label-small outline-text">Blancas</span>
+                        <span class="label-small outline-text">{tr('White', 'Blancas')}</span>
                         <div class="title-medium on-surface-text tabular-nums">{rev().accuracyWhite}%</div>
                         <div class="body-small outline-text tabular-nums">
                           ACPL {rev().acplWhite} · {rev().summaryWhite.blunder} ?? ·{' '}
@@ -1754,10 +1786,10 @@ export function AnalysisModule() {
                         </div>
                       </div>
                       <div
-                        class="content-box background border-radius-14 padding-10 gap-2"
+                        class="content-box background gap-2"
                         style={{ 'border-radius': '14px', padding: '10px' }}
                       >
-                        <span class="label-small outline-text">Negras</span>
+                        <span class="label-small outline-text">{tr('Black', 'Negras')}</span>
                         <div class="title-medium on-surface-text tabular-nums">{rev().accuracyBlack}%</div>
                         <div class="body-small outline-text tabular-nums">
                           ACPL {rev().acplBlack} · {rev().summaryBlack.blunder} ?? ·{' '}
@@ -1769,15 +1801,16 @@ export function AnalysisModule() {
                     <EvalGraph
                       moves={rev().moves}
                       currentPly={activeTab().currentPly}
-                      onSelectPly={(ply) => patchActiveTab((t) => ({ ...t, currentPly: ply }))}
+                      onSelectPly={(ply) => patchActiveTab((tab) => ({ ...tab, currentPly: ply }))}
                     />
 
                     <Show when={currentReviewed()?.isCritical ? currentReviewed() : null}>
                       {(crit) => (
                         <div class="du-banner" data-tone="error">
                           <div class="flex-1 body-small">
-                            <strong>{MOVE_CLASS_META[crit().classification].labelEs}:</strong> Jugado{' '}
-                            {formatSan(crit().san, notation())} · Mejor{' '}
+                            <strong>{MOVE_CLASS_META[crit().classification].labelEs}:</strong>{' '}
+                            {tr('Played', 'Jugado')} {formatSan(crit().san, notation())} ·{' '}
+                            {tr('Best', 'Mejor')}{' '}
                             <strong>{formatSan(crit().bestMoveSan ?? '', notation())}</strong>
                           </div>
                           <button
@@ -1786,7 +1819,7 @@ export function AnalysisModule() {
                             class="style-7 slim rounded primary-container on-primary-container-text shrink-0"
                           >
                             <PlusCircle class="h-3.5 w-3.5" />
-                            <span>A FSRS</span>
+                            <span>{tr('To FSRS', 'A FSRS')}</span>
                           </button>
                         </div>
                       )}
@@ -1796,7 +1829,6 @@ export function AnalysisModule() {
               </Show>
             </Show>
 
-            {/* Pestaña Coach */}
             <Show when={rightTab() === 'coach'}>
               <div class="space-y-2.5">
                 <Show
@@ -1805,22 +1837,27 @@ export function AnalysisModule() {
                     <Show
                       when={coachLoading()}
                       fallback={
-                        <p class="body-small outline-text">Pulsa actualizar para recibir la lectura.</p>
+                        <p class="body-small outline-text">
+                          {tr(
+                            'Click refresh for a position breakdown.',
+                            'Pulsa actualizar para ver la lectura.'
+                          )}
+                        </p>
                       }
                     >
-                      <DuMatrixThinking label="Analizando posición con Blood Core..." />
+                      <DuMatrixThinking label={tr('Reading position...', 'Analizando posición...')} />
                     </Show>
                   }
                 >
                   {(cd) => (
                     <div
-                      class="content-box background padding-12 gap-8"
+                      class="content-box background gap-8"
                       style={{ 'border-radius': '14px', padding: '12px' }}
                     >
                       <div class="simple-container justify-between align-center gap-8">
                         <span class="label-large on-surface-text">{cd().deterministic.headline}</span>
                         <span class="status-chip" data-tone="primary">
-                          Blood Core
+                          Coach
                         </span>
                       </div>
                       <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
@@ -1829,11 +1866,14 @@ export function AnalysisModule() {
                       <Show when={cd().deterministic.motifs.length > 0}>
                         <div class="simple-container wrap gap-4">
                           <For each={cd().deterministic.motifs}>
-                            {(m) => (
-                              <span class="status-chip" data-tone="primary">
-                                {MOTIF_LABELS_ES[m] ?? m}
-                              </span>
-                            )}
+                            {(m) => {
+                              const found = MOTIF_LABELS[m];
+                              return (
+                                <span class="status-chip" data-tone="primary">
+                                  {found ? (lang() === 'es' ? found.es : found.en) : m}
+                                </span>
+                              );
+                            }}
                           </For>
                         </div>
                       </Show>
@@ -1859,7 +1899,11 @@ export function AnalysisModule() {
                     class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
                   >
                     <Brain class="h-3.5 w-3.5" />
-                    <span>{llmLoading() ? 'Consultando LLM…' : 'Profundizar (LLM local)'}</span>
+                    <span>
+                      {llmLoading()
+                        ? tr('Asking local LLM…', 'Consultando LLM…')
+                        : tr('Deepen with local LLM', 'Profundizar (LLM local)')}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1867,14 +1911,14 @@ export function AnalysisModule() {
                     onClick={() => void fetchCoachExplain(false)}
                     class="style-7 slim rounded surface-container anim-ripple"
                   >
-                    Actualizar
+                    {t('common.refresh')}
                   </button>
                 </div>
               </div>
             </Show>
           </section>
 
-          {/* 3. EXPLORADOR DE APERTURAS EMBEBIDO (Maestros / Lichess + Barras W/D/L + Partidas Notables) */}
+          {/* 3. EMBEDDED OPENING EXPLORER */}
           <section
             class="content-box surface-container-low border-radius-20 gap-8"
             style={{ padding: '14px' }}
@@ -1882,45 +1926,44 @@ export function AnalysisModule() {
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="simple-container align-center gap-6">
                 <Compass class="h-4 w-4 primary-text" />
-                <span class="title-small on-surface-text">Explorador</span>
+                <span class="title-small on-surface-text">{tr('Explorer', 'Explorador')}</span>
                 <Show when={explorerData()?.offlineFallback}>
                   <span class="status-chip" data-tone="primary">
-                    Teoría local
+                    {tr('Offline book', 'Teoría local')}
                   </span>
                 </Show>
               </div>
 
               <DuPrettyChoice
-                ariaLabel="Fuente del explorador de aperturas"
+                ariaLabel={tr('Opening explorer source', 'Fuente del explorador')}
                 value={explorerSource()}
                 onChange={setExplorerSource}
                 options={[
-                  { id: 'masters', label: 'Maestros' },
+                  { id: 'masters', label: tr('Masters', 'Maestros') },
                   { id: 'lichess', label: 'Lichess' },
                 ]}
               />
             </div>
 
-            <div
-              class="content-box background padding-8 gap-4"
-              style={{ 'border-radius': '14px', padding: '10px' }}
-            >
+            <div class="content-box background gap-4" style={{ 'border-radius': '14px', padding: '10px' }}>
               <div class="grid grid-cols-12 items-center gap-2 px-1.5 body-small outline-text">
-                <span class="col-span-2">Jugada</span>
-                <span class="col-span-2 text-right">Partidas</span>
-                <span class="col-span-6 text-center">Blancas · Tablas · Negras</span>
+                <span class="col-span-2">{tr('Move', 'Jugada')}</span>
+                <span class="col-span-2 text-right">{tr('Games', 'Partidas')}</span>
+                <span class="col-span-6 text-center">
+                  {tr('White · Draw · Black', 'Blancas · Tablas · Negras')}
+                </span>
                 <span class="col-span-2 text-right">Elo</span>
               </div>
 
               <Show
                 when={!explorerLoading() || explorerData()}
-                fallback={<DuMatrixThinking label="Consultando libro de aperturas..." />}
+                fallback={<DuMatrixThinking label={tr('Loading opening book...', 'Consultando libro...')} />}
               >
                 <Show
                   when={(explorerData()?.moves?.length ?? 0) > 0}
                   fallback={
                     <p class="px-1.5 py-2 body-small outline-text" style={{ margin: 0 }}>
-                      Fuera de teoría registrada para esta posición.
+                      {tr('Out of book for this position.', 'Fuera de teoría registrada para esta posición.')}
                     </p>
                   }
                 >
@@ -1939,13 +1982,13 @@ export function AnalysisModule() {
                               {formatSan(m.san, notation())}
                             </span>
                             <span class="col-span-2 text-right body-small outline-text tabular-nums">
-                              {tot.toLocaleString('es-MX')}
+                              {tot.toLocaleString(localeTag())}
                             </span>
                             <div class="col-span-6">
                               <WdlBar white={m.white} draws={m.draws} black={m.black} />
                             </div>
                             <span class="col-span-2 text-right body-small outline-text tabular-nums">
-                              {m.averageRating ? m.averageRating.toLocaleString('es-MX') : '—'}
+                              {m.averageRating ? m.averageRating.toLocaleString(localeTag()) : '—'}
                             </span>
                           </button>
                         );
@@ -1956,19 +1999,21 @@ export function AnalysisModule() {
 
                 <Show when={explorerTotalGames() > 0}>
                   <div class="px-1.5 pt-1 body-small outline-text tabular-nums">
-                    {explorerTotalGames().toLocaleString('es-MX')} partidas desde esta posición
+                    {explorerTotalGames().toLocaleString(localeTag())}{' '}
+                    {tr('games from this position', 'partidas desde esta posición')}
                   </div>
                 </Show>
               </Show>
             </div>
 
-            {/* Partidas notables (comp.pretty-details) */}
             <Show when={(explorerData()?.topGames?.length ?? 0) > 0}>
               <DuPrettyDetails
                 summary={
                   <span class="inline-flex items-center gap-1.5">
                     <BookOpen class="h-3.5 w-3.5 primary-text" />
-                    <span>Partidas notables ({explorerData()?.topGames.length})</span>
+                    <span>
+                      {tr('Notable games', 'Partidas notables')} ({explorerData()?.topGames.length})
+                    </span>
                   </span>
                 }
               >
@@ -1994,7 +2039,7 @@ export function AnalysisModule() {
                           style={{ padding: '5px 9px', 'font-size': '11.5px' }}
                         >
                           <ExternalLink class="h-3 w-3" />
-                          <span>Abrir en pestaña</span>
+                          <span>{tr('Open tab', 'Abrir')}</span>
                         </button>
                       </div>
                     )}
@@ -2004,7 +2049,7 @@ export function AnalysisModule() {
             </Show>
           </section>
 
-          {/* 4. BARRA DE ANOTACIONES NAG (! ? !! ?? !? ?!) + COMENTARIO + TRANSPORTE */}
+          {/* 4. NAG PILLS + COMMENT + TRANSPORT */}
           <section
             class="content-box surface-container-low border-radius-20 gap-8"
             style={{ padding: '14px' }}
@@ -2015,8 +2060,9 @@ export function AnalysisModule() {
                 <For each={NAG_OPTIONS}>
                   {(n) => {
                     const active = () => currentNag() === n.symbol;
+                    const tip = () => (lang() === 'es' ? n.labelEs : n.labelEn);
                     return (
-                      <DuTooltip text={n.label}>
+                      <DuTooltip text={tip()}>
                         {(hintId) => (
                           <button
                             type="button"
@@ -2036,7 +2082,7 @@ export function AnalysisModule() {
                 </For>
               </div>
               <span class="body-small outline-text tabular-nums">
-                Jugada {activeTab().currentPly}/{activeTab().moves.length}
+                {tr('Move', 'Jugada')} {activeTab().currentPly}/{activeTab().moves.length}
               </span>
             </div>
 
@@ -2044,66 +2090,67 @@ export function AnalysisModule() {
               type="text"
               value={currentComment()}
               onInput={(e) => updateCurrentComment(e.currentTarget.value)}
-              placeholder="Comentar esta jugada..."
-              aria-label="Comentario para la jugada actual"
+              placeholder={tr('Add a note for this move...', 'Comentar esta jugada...')}
+              aria-label={tr('Comment for current move', 'Comentario para la jugada actual')}
               class="style-2 full-width"
               style={{ 'min-block-size': '38px', padding: '7px 12px', 'font-size': '13px' }}
             />
 
-            {/* Controles compactos de transporte (|< < > >|) + Hold-to-Reset */}
             <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
               <div class="simple-container align-center gap-4">
                 <button
                   type="button"
-                  onClick={() => patchActiveTab((t) => ({ ...t, currentPly: 0 }))}
+                  onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: 0 }))}
                   class="style-7 for-icon small rounded surface-container"
-                  title="Inicio (Home)"
-                  aria-label="Ir al inicio"
+                  title={tr('Start (Home)', 'Inicio (Home)')}
+                  aria-label={tr('Go to start', 'Ir al inicio')}
                 >
                   <ChevronFirst class="h-4 w-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => patchActiveTab((t) => ({ ...t, currentPly: Math.max(0, t.currentPly - 1) }))}
+                  onClick={() =>
+                    patchActiveTab((tab) => ({ ...tab, currentPly: Math.max(0, tab.currentPly - 1) }))
+                  }
                   class="style-7 for-icon small rounded surface-container"
-                  title="Anterior (←)"
-                  aria-label="Jugada anterior"
+                  title={tr('Previous (←)', 'Anterior (←)')}
+                  aria-label={tr('Previous move', 'Jugada anterior')}
                 >
                   <ChevronLeft class="h-4 w-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() =>
-                    patchActiveTab((t) => ({
-                      ...t,
-                      currentPly: Math.min(t.moves.length, t.currentPly + 1),
+                    patchActiveTab((tab) => ({
+                      ...tab,
+                      currentPly: Math.min(tab.moves.length, tab.currentPly + 1),
                     }))
                   }
                   class="style-7 for-icon small rounded surface-container"
-                  title="Siguiente (→)"
-                  aria-label="Jugada siguiente"
+                  title={tr('Next (→)', 'Siguiente (→)')}
+                  aria-label={tr('Next move', 'Jugada siguiente')}
                 >
                   <ChevronRight class="h-4 w-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => patchActiveTab((t) => ({ ...t, currentPly: t.moves.length }))}
+                  onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }))}
                   class="style-7 for-icon small rounded surface-container"
-                  title="Final (End)"
-                  aria-label="Ir al final"
+                  title={tr('End (End)', 'Final (End)')}
+                  aria-label={tr('Go to end', 'Ir al final')}
                 >
                   <ChevronLast class="h-4 w-4" />
                 </button>
               </div>
 
               <DuHoldConfirmButton
-                label="Mantén para limpiar"
-                confirmedLabel="Tablero reiniciado"
+                label={tr('Hold to clear', 'Mantén para limpiar')}
+                confirmedLabel={tr('Board cleared', 'Tablero reiniciado')}
                 icon={() => <RotateCcw class="h-3.5 w-3.5" />}
                 onConfirm={() => {
                   const id = activeTab().id;
-                  patchActiveTab((t) => ({
-                    ...t,
+                  patchActiveTab((tab) => ({
+                    ...tab,
                     baseFen: START_FEN,
                     moves: [],
                     currentPly: 0,
@@ -2117,7 +2164,7 @@ export function AnalysisModule() {
                     return next;
                   });
                   setCoachData(null);
-                  showToast('Pestaña reiniciada a la posición inicial.', 'info');
+                  showToast(tr('Tab reset to starting position.', 'Pestaña reiniciada.'), 'info');
                 }}
                 class="py-1.5 px-3 text-xs"
               />
@@ -2126,36 +2173,41 @@ export function AnalysisModule() {
         </div>
       </div>
 
-      {/* Modal 1: Importar PGN o FEN (liquid-goo) */}
+      {/* Modal 1: Import PGN or FEN */}
       <DuModal
         open={importOpen()}
         onClose={() => setImportOpen(false)}
         originEl={importOriginEl()}
         variant="liquid-goo"
         size="slim"
-        title="Importar PGN o FEN"
+        title={tr('Import PGN or FEN', 'Importar PGN o FEN')}
       >
         <div class="d2-create-task">
           <div class="d2-create-task-head">
-            <h2 class="title-large on-surface-text">Importar PGN o FEN</h2>
+            <h2 class="title-large on-surface-text">{tr('Import PGN or FEN', 'Importar PGN o FEN')}</h2>
             <button
               type="button"
               class="style-7 for-icon small rounded clear"
-              aria-label="Cerrar modal"
+              aria-label={t('common.close')}
               onClick={() => setImportOpen(false)}
             >
               <X class="h-4 w-4" />
             </button>
           </div>
           <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
-            Pega una partida en PGN o una posición FEN. Se abrirá en tu pestaña de análisis con Stockfish 19,
-            Lc0 DirectML y Maia-3.
+            {tr(
+              'Paste a PGN game or FEN string to open it in your analysis workspace.',
+              'Pega una partida PGN o una cadena FEN para abrirla en una pestaña de análisis.'
+            )}
           </p>
           <textarea
             rows={5}
             value={importText()}
             onInput={(e) => setImportText(e.currentTarget.value)}
-            placeholder="1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 ... o una posición FEN"
+            placeholder={tr(
+              '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 ... or a FEN string',
+              '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 ... o una posición FEN'
+            )}
             class="style-2 du-autogrow full-width"
             style={{ 'min-block-size': '116px' }}
           />
@@ -2166,32 +2218,36 @@ export function AnalysisModule() {
               class="style-7 slim rounded surface-container mr-auto"
             >
               <FileUp class="h-3.5 w-3.5" />
-              <span>Archivo .pgn</span>
+              <span>{tr('.pgn file', 'Archivo .pgn')}</span>
             </button>
             <button
               type="button"
               onClick={() => setImportOpen(false)}
               class="style-7 slim rounded surface-container"
             >
-              Cancelar
+              {t('common.cancel')}
             </button>
             <button
               type="button"
               onClick={() => {
-                if (loadPositionOrPgn(importText(), 'PGN / FEN importado', { newTab: true })) {
+                if (
+                  loadPositionOrPgn(importText(), tr('Imported PGN / FEN', 'PGN / FEN importado'), {
+                    newTab: true,
+                  })
+                ) {
                   setImportOpen(false);
                   setImportText('');
                 }
               }}
               class="style-7 slim rounded primary-container on-primary-container-text variant-bright"
             >
-              Cargar en pestaña
+              {tr('Load into tab', 'Cargar en pestaña')}
             </button>
           </div>
         </div>
       </DuModal>
 
-      {/* Modal 2: Editor de Posición (Board Setup — radial-origin) */}
+      {/* Modal 2: Board Setup */}
       <BoardSetupModal
         open={setupOpen()}
         initialFen={currentFen()}
@@ -2199,8 +2255,8 @@ export function AnalysisModule() {
         originEl={setupOriginEl()}
         onClose={() => setSetupOpen(false)}
         onApply={(fen) => {
-          patchActiveTab((t) => ({
-            ...t,
+          patchActiveTab((tab) => ({
+            ...tab,
             baseFen: fen,
             moves: [],
             currentPly: 0,
@@ -2208,33 +2264,36 @@ export function AnalysisModule() {
             nags: {},
             comments: {},
           }));
-          showToast('Posición personalizada aplicada al tablero.', 'ok');
+          showToast(tr('Custom position applied.', 'Posición personalizada aplicada.'), 'ok');
         }}
       />
 
-      {/* Modal 3: Estudio rápido de Tablero y Piezas (radial-origin) */}
+      {/* Modal 3: Quick Board Studio (radial-origin) */}
       <DuModal
         open={boardStudioOpen()}
         onClose={() => setBoardStudioOpen(false)}
         originEl={boardStudioOriginEl()}
         variant="radial-origin"
         size="increased"
-        title="Estudio de Tablero y Piezas"
+        title={tr('Board & Pieces', 'Tablero y Piezas')}
       >
         <div class="space-y-4 p-5 max-h-[82dvh] overflow-y-auto">
           <div class="simple-container justify-between align-center">
             <div>
               <h2 class="title-large on-surface-text" style={{ margin: 0 }}>
-                Estudio de Tablero y Piezas
+                {tr('Board & Pieces', 'Tablero y Piezas')}
               </h2>
               <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
-                7 sets de piezas SVG offline × 10 tableros curados · Cambio instantáneo
+                {tr(
+                  '6 one-click presets · 14 offline piece sets · 18 boards',
+                  '6 estilos en un clic · 14 sets de piezas offline · 18 tableros'
+                )}
               </p>
             </div>
             <button
               type="button"
               class="style-7 for-icon small rounded clear"
-              aria-label="Cerrar Estudio de Tablero"
+              aria-label={t('common.close')}
               onClick={() => setBoardStudioOpen(false)}
             >
               <X class="h-4 w-4" />
@@ -2246,17 +2305,17 @@ export function AnalysisModule() {
         </div>
       </DuModal>
 
-      {/* Modal 4: Renombrar pestaña */}
+      {/* Modal 4: Rename tab */}
       <DuModal
         open={Boolean(renameTargetId())}
         onClose={() => setRenameTargetId(null)}
         variant="fade-scale"
         size="mini"
-        title="Renombrar pestaña"
+        title={tr('Rename tab', 'Renombrar pestaña')}
       >
         <div class="d2-create-task">
           <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-            Renombrar pestaña
+            {tr('Rename tab', 'Renombrar pestaña')}
           </h3>
           <input
             type="text"
@@ -2265,13 +2324,13 @@ export function AnalysisModule() {
             onKeyDown={(e) => {
               if (e.key === 'Enter' && renameTargetId()) {
                 const id = renameTargetId()!;
-                const nextName = renameValue().trim() || 'Análisis';
-                setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, title: nextName } : t)));
+                const nextName = renameValue().trim() || tr('Analysis', 'Análisis');
+                setTabs((prev) => prev.map((tab) => (tab.id === id ? { ...tab, title: nextName } : tab)));
                 setRenameTargetId(null);
               }
             }}
             class="style-2 full-width"
-            placeholder="Nombre de la partida o estudio..."
+            placeholder={tr('Game or study name...', 'Nombre de la partida o estudio...')}
           />
           <div class="d2-confirm-actions">
             <button
@@ -2279,21 +2338,21 @@ export function AnalysisModule() {
               onClick={() => setRenameTargetId(null)}
               class="style-7 slim rounded surface-container"
             >
-              Cancelar
+              {t('common.cancel')}
             </button>
             <button
               type="button"
               onClick={() => {
                 const id = renameTargetId();
                 if (id) {
-                  const nextName = renameValue().trim() || 'Análisis';
-                  setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, title: nextName } : t)));
+                  const nextName = renameValue().trim() || tr('Analysis', 'Análisis');
+                  setTabs((prev) => prev.map((tab) => (tab.id === id ? { ...tab, title: nextName } : tab)));
                 }
                 setRenameTargetId(null);
               }}
               class="style-7 slim rounded primary-container on-primary-container-text variant-bright"
             >
-              Guardar
+              {t('common.save')}
             </button>
           </div>
         </div>

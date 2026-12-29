@@ -18,6 +18,7 @@ import {
   DuSwitch,
 } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
+import { tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, profile, showToast } from '../../store/appStore';
 
@@ -35,12 +36,11 @@ function isLightSquare(sq: string): boolean {
 }
 
 export function CalculationModule() {
-  const notation = () => profile()?.notation ?? 'es';
+  const notation = () => profile()?.notation ?? 'en';
   const soundOn = () => boardPrefs().soundEnabled;
 
   const [tab, setTab] = createSignal<'coordinates' | 'colors' | 'hanging' | 'candidates'>('coordinates');
 
-  // 1. Coordenadas 30s
   const [coordActive, setCoordActive] = createSignal(false);
   const [coordSeconds, setCoordSeconds] = createSignal(30);
   const [coordTarget, setCoordTarget] = createSignal('e4');
@@ -49,13 +49,11 @@ export function CalculationModule() {
   const [hideCoords, setHideCoords] = createSignal(true);
   const [coordOrient, setCoordOrient] = createSignal<'white' | 'black'>('white');
 
-  // 2. Color de casilla mental
   const [colorTarget, setColorTarget] = createSignal('d5');
   const [colorScore, setColorScore] = createSignal(0);
   const [colorTotal, setColorTotal] = createSignal(0);
   const [colorFeedback, setColorFeedback] = createSignal('');
 
-  // 3. Escáner de piezas indefensas (impulsado por Blood inspect-fen)
   const [scanFen, setScanFen] = createSignal(
     'r1bqk2r/pppp1ppp/2n5/4n3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 5'
   );
@@ -64,7 +62,6 @@ export function CalculationModule() {
   const [foundSquares, setFoundSquares] = createSignal<string[]>([]);
   const [scanDone, setScanDone] = createSignal(false);
 
-  // 4. Jugadas candidatas (Kotov)
   const [candFen, setCandFen] = createSignal(
     'r2q1rk1/ppp2ppp/2np1n2/2b1p1B1/2B1P3/2NP1N2/PPP2PPP/R2Q1RK1 w - - 2 8'
   );
@@ -73,7 +70,6 @@ export function CalculationModule() {
   const [candEval, setCandEval] = createSignal<EngineEvaluation | null>(null);
   const [candLoading, setCandLoading] = createSignal(false);
 
-  // Reloj 30s
   createEffect(() => {
     if (!coordActive()) return;
     const id = window.setInterval(() => {
@@ -138,7 +134,7 @@ export function CalculationModule() {
         setCandFen(c.fen());
       }
     } catch {
-      // keep default position
+      // keep default
     }
     setCandInput('');
     setCandPlan('');
@@ -173,10 +169,20 @@ export function CalculationModule() {
     setColorScore(nextScore);
 
     if (ok) {
-      setColorFeedback(`Correcto: ${target} es casilla ${actualLight ? 'clara' : 'oscura'}.`);
+      setColorFeedback(
+        tr(
+          `Correct: ${target} is a ${actualLight ? 'light' : 'dark'} square.`,
+          `Correcto: ${target} es casilla ${actualLight ? 'clara' : 'oscura'}.`
+        )
+      );
       playChessSound('correct', soundOn());
     } else {
-      setColorFeedback(`Fallaste: ${target} es casilla ${actualLight ? 'clara' : 'oscura'}.`);
+      setColorFeedback(
+        tr(
+          `Missed: ${target} is a ${actualLight ? 'light' : 'dark'} square.`,
+          `Fallaste: ${target} es casilla ${actualLight ? 'clara' : 'oscura'}.`
+        )
+      );
       playChessSound('wrong', soundOn());
     }
     setColorTarget(randomSquare());
@@ -207,12 +213,18 @@ export function CalculationModule() {
             total: targets.length,
             durationSec: 15,
           });
-          showToast('Todas las piezas indefensas detectadas.', 'ok');
+          showToast(tr('All undefended pieces found!', 'Todas las piezas indefensas detectadas.'), 'ok');
         }
       }
     } else {
       playChessSound('wrong', soundOn());
-      showToast(`${sq} está defendida o vacía. Busca piezas atacadas sin defensores.`, 'info');
+      showToast(
+        tr(
+          `${sq} is defended or empty. Look for attacked pieces with zero defenders.`,
+          `${sq} está defendida o vacía. Busca piezas atacadas sin defensores.`
+        ),
+        'info'
+      );
     }
   };
 
@@ -240,18 +252,17 @@ export function CalculationModule() {
     <div class="space-y-5">
       <DuPrettyTabs
         size="sm"
-        ariaLabel="Ejercicios de visualización y cálculo"
+        ariaLabel={tr('Board vision and calculation drills', 'Ejercicios de visualización y cálculo')}
         value={tab()}
         onChange={setTab}
         options={[
-          { id: 'coordinates', label: 'Coordenadas 30s' },
-          { id: 'colors', label: 'Color de casilla (A ciegas)' },
-          { id: 'hanging', label: 'Escáner Blood' },
-          { id: 'candidates', label: 'Candidatas (Kotov)' },
+          { id: 'coordinates', label: tr('30s Coordinates', 'Coordenadas 30s') },
+          { id: 'colors', label: tr('Square Color', 'Color de casilla') },
+          { id: 'hanging', label: tr('Loose Pieces', 'Piezas sueltas') },
+          { id: 'candidates', label: tr('Candidate Moves', 'Candidatas') },
         ]}
       />
 
-      {/* 1. COORDENADAS 30s */}
       <Show when={tab() === 'coordinates'}>
         <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
@@ -266,7 +277,9 @@ export function CalculationModule() {
           </div>
           <div class="content-box surface-container-low border-radius-24 padding-24 gap-20 lg:col-span-6">
             <div class="simple-container justify-between align-center">
-              <span class="title-medium on-surface-text">Encuentra la casilla</span>
+              <span class="title-medium on-surface-text">
+                {tr('Find the square', 'Encuentra la casilla')}
+              </span>
               <span class="headline-small primary-text tabular-nums">
                 <DuRollingNumber value={coordSeconds()} />s
               </span>
@@ -277,7 +290,7 @@ export function CalculationModule() {
                 <DuSlotText text={coordTarget()} />
               </div>
               <div class="body-medium on-surface-variant-text tabular-nums">
-                Aciertos:{' '}
+                {tr('Hits:', 'Aciertos:')}{' '}
                 <strong class="on-surface-text">
                   <DuRollingNumber value={coordScore()} />
                 </strong>{' '}
@@ -289,17 +302,17 @@ export function CalculationModule() {
               <DuSwitch
                 checked={hideCoords()}
                 onChange={setHideCoords}
-                label="Ocultar coordenadas del borde"
+                label={tr('Hide board coordinates', 'Ocultar coordenadas')}
               />
               <select
                 value={coordOrient()}
-                aria-label="Orientación del tablero"
+                aria-label={tr('Board orientation', 'Orientación del tablero')}
                 onChange={(e) => setCoordOrient(e.currentTarget.value as 'white' | 'black')}
                 class="du-custom-select"
                 style={{ 'min-inline-size': '145px' }}
               >
-                <option value="white">Vista Blancas</option>
-                <option value="black">Vista Negras</option>
+                <option value="white">{tr('White side', 'Vista Blancas')}</option>
+                <option value="black">{tr('Black side', 'Vista Negras')}</option>
               </select>
             </div>
 
@@ -315,22 +328,27 @@ export function CalculationModule() {
               class="style-7 rounded primary-container on-primary-container-text variant-bright animation-spring-pop anim-ripple"
             >
               <Play class="h-4 w-4" />
-              <span>{coordActive() ? 'Reiniciar ronda 30s' : 'Iniciar ronda de 30 segundos'}</span>
+              <span>
+                {coordActive()
+                  ? tr('Restart 30s round', 'Reiniciar ronda 30s')
+                  : tr('Start 30s round', 'Iniciar ronda 30s')}
+              </span>
             </button>
           </div>
         </div>
       </Show>
 
-      {/* 2. COLOR DE CASILLA */}
       <Show when={tab() === 'colors'}>
         <div class="mx-auto max-w-lg content-box surface-container-low border-radius-28 padding-24 align-center text-center gap-16">
           <Eye class="h-7 w-7 primary-text" />
           <h3 class="headline-small on-surface-text" style={{ margin: 0 }}>
-            ¿De qué color es esta casilla?
+            {tr('What color is this square?', '¿De qué color es esta casilla?')}
           </h3>
           <p class="body-medium on-surface-variant-text" style={{ margin: 0 }}>
-            Visualizar el color de cualquier casilla sin ver el tablero acelera el cálculo de diagonales de
-            alfil y finales de peones.
+            {tr(
+              'Instant square-color awareness speeds up bishop diagonals and pawn endgame calculation.',
+              'Visualizar el color de cada casilla acelera diagonales de alfil y finales de peones.'
+            )}
           </p>
           <div class="content-box background border-radius-24 padding-24 full-width align-center justify-center">
             <div class="display-large on-surface-text">
@@ -344,7 +362,7 @@ export function CalculationModule() {
               class="style-3"
               style={{ background: '#ede9e0', color: '#181a1e' }}
             >
-              Casilla clara
+              {tr('Light square', 'Casilla clara')}
             </button>
             <button
               type="button"
@@ -352,11 +370,11 @@ export function CalculationModule() {
               class="style-3"
               style={{ background: '#23262c', color: '#f4f1ea' }}
             >
-              Casilla oscura
+              {tr('Dark square', 'Casilla oscura')}
             </button>
           </div>
           <div class="body-small on-surface-variant-text tabular-nums">
-            Marcador:{' '}
+            {tr('Score:', 'Marcador:')}{' '}
             <strong class="on-surface-text">
               <DuRollingNumber value={colorScore()} />
             </strong>{' '}
@@ -366,7 +384,6 @@ export function CalculationModule() {
         </div>
       </Show>
 
-      {/* 3. ESCÁNER DE PIEZAS INDEFENSAS (BLOOD inspect-fen) */}
       <Show when={tab() === 'hanging'}>
         <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
@@ -381,29 +398,30 @@ export function CalculationModule() {
           <div class="content-box surface-container-low border-radius-24 padding-20 gap-16 lg:col-span-6">
             <div class="simple-container align-center gap-8 title-medium on-surface-text">
               <ShieldAlert class="h-4 w-4 primary-text" />
-              <span>Escáner de piezas atacadas sin defensa</span>
+              <span>{tr('Undefended Piece Scanner', 'Escáner de piezas sin defensa')}</span>
             </div>
             <p class="body-medium on-surface-variant-text" style={{ margin: 0 }}>
-              Haz clic sobre cada pieza (blanca o negra) atacada con <strong>cero defensores</strong>.
-              Posición auditada en tiempo real por el comando <code>inspect-fen</code> del núcleo Blood.
+              {tr(
+                'Click every piece (White or Black) that is currently attacked with zero defenders.',
+                'Haz clic sobre cada pieza (blanca o negra) atacada con cero defensores.'
+              )}
             </p>
             <div class="title-small on-surface-text tabular-nums">
-              Encontradas:{' '}
+              {tr('Found:', 'Encontradas:')}{' '}
               <span class="primary-text">
                 <DuRollingNumber value={foundSquares().length} />
               </span>{' '}
-              de {targetHangingSquares().length}
+              / {targetHangingSquares().length}
             </div>
 
             <Show when={bloodInspection()}>
               {(ins) => (
                 <div class="content-box background border-radius-16 padding-12 body-small on-surface-variant-text tabular-nums">
-                  Fase: <strong class="on-surface-text">{ins().phase}</strong> · Material:{' '}
+                  {tr('Phase:', 'Fase:')} <strong class="on-surface-text">{ins().phase}</strong> ·{' '}
+                  {tr('Material:', 'Material:')}{' '}
                   <strong class="on-surface-text">
                     {ins().material.white} vs {ins().material.black}
-                  </strong>{' '}
-                  · Casillas controladas: {ins().attackedSquares.whiteCount} B /{' '}
-                  {ins().attackedSquares.blackCount} N
+                  </strong>
                 </div>
               )}
             </Show>
@@ -412,7 +430,7 @@ export function CalculationModule() {
               <div class="du-banner animation-spring-pop">
                 <CheckCircle2 class="h-4 w-4 shrink-0" style={{ color: 'var(--md-sys-color-success)' }} />
                 <span class="body-small on-surface-text">
-                  Escaneo completo ({targetHangingSquares().join(', ')}).
+                  {tr('Scan complete', 'Escaneo completo')} ({targetHangingSquares().join(', ')}).
                 </span>
               </div>
             </Show>
@@ -423,13 +441,12 @@ export function CalculationModule() {
               class="style-7 rounded primary-container on-primary-container-text variant-bright anim-ripple"
             >
               <RefreshCw class="h-3.5 w-3.5" />
-              <span>Nueva posición real</span>
+              <span>{tr('Next position', 'Nueva posición')}</span>
             </button>
           </div>
         </div>
       </Show>
 
-      {/* 4. JUGADAS CANDIDATAS (KOTOV) */}
       <Show when={tab() === 'candidates'}>
         <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
@@ -454,39 +471,46 @@ export function CalculationModule() {
           <div class="content-box surface-container-low border-radius-24 padding-20 gap-16 lg:col-span-6">
             <div>
               <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                Protocolo de jugadas candidatas (Kotov)
+                {tr('Candidate Moves Drill', 'Protocolo de jugadas candidatas')}
               </h3>
               <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                Juegan las <strong>{candFen().split(' ')[1] === 'b' ? 'Negras' : 'Blancas'}</strong>. Sin
-                mover las piezas, lista tus 2 o 3 jugadas candidatas y el plan antes de comparar con Stockfish
-                19.
+                {candFen().split(' ')[1] === 'b'
+                  ? tr('Black to move.', 'Juegan las Negras.')
+                  : tr('White to move.', 'Juegan las Blancas.')}{' '}
+                {tr(
+                  'List 2–3 candidate moves and your plan without moving the pieces, then compare with Stockfish 19.',
+                  'Lista 2 o 3 jugadas candidatas y el plan sin mover las piezas antes de comparar con Stockfish 19.'
+                )}
               </p>
             </div>
 
             <div class="du-field-group">
               <label class="du-field-label" for="cand-moves">
-                Tus jugadas candidatas
+                {tr('Your candidate moves', 'Tus jugadas candidatas')}
               </label>
               <input
                 id="cand-moves"
                 type="text"
                 value={candInput()}
                 onInput={(e) => setCandInput(e.currentTarget.value)}
-                placeholder="Ej. 1) Cd5  2) Axf6  3) Te1"
+                placeholder={tr('e.g. 1) Nd5  2) Bxf6  3) Re1', 'Ej. 1) Cd5  2) Axf6  3) Te1')}
                 class="style-2 full-width"
               />
             </div>
 
             <div class="du-field-group">
               <label class="du-field-label" for="cand-plan">
-                Línea principal calculada y valoración
+                {tr('Calculated line and assessment', 'Línea calculada y valoración')}
               </label>
               <textarea
                 id="cand-plan"
                 rows={3}
                 value={candPlan()}
                 onInput={(e) => setCandPlan(e.currentTarget.value)}
-                placeholder="Si juego ..., el rival responde ..., y entonces tengo ..."
+                placeholder={tr(
+                  'If I play ..., the opponent responds ...',
+                  'Si juego ..., el rival responde ...'
+                )}
                 class="style-2 du-autogrow full-width"
               />
             </div>
@@ -501,26 +525,33 @@ export function CalculationModule() {
                 }`}
               >
                 <Cpu class="h-3.5 w-3.5" />
-                <span>{candLoading() ? 'Evaluando con Stockfish 19...' : 'Comparar con Stockfish 19'}</span>
+                <span>
+                  {candLoading()
+                    ? tr('Evaluating with Stockfish 19...', 'Evaluando con Stockfish 19...')
+                    : tr('Compare with Stockfish 19', 'Comparar con Stockfish 19')}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => void loadCandidatePosition()}
                 class="style-7 slim rounded surface-container anim-ripple"
               >
-                Otra posición
+                {tr('Another position', 'Otra posición')}
               </button>
             </div>
 
             <Show when={candLoading()}>
-              <DuMatrixThinking label="Calculando top 3 con Stockfish 19..." />
+              <DuMatrixThinking label={tr('Calculating top 3 lines...', 'Calculando top 3...')} />
             </Show>
 
             <Show when={candEval()}>
               {(ev) => (
                 <div class="content-box background border-radius-16 padding-16 gap-8 animation-spring-pop">
                   <div class="label-large" style={{ color: 'var(--engine-sf)' }}>
-                    Top 3 objetivas de Stockfish 19 (Prof. {ev().depth}):
+                    {tr(
+                      `Stockfish 19 Top 3 (Depth ${ev().depth}):`,
+                      `Top 3 Stockfish 19 (Prof. ${ev().depth}):`
+                    )}
                   </div>
                   <For each={ev().lines}>
                     {(line) => (

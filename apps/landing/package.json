@@ -1,9 +1,9 @@
 {
   "name": "@escaque/landing",
-  "version": "1.0.0",
+  "version": "0.1.0-alpha.1",
   "private": true,
   "type": "module",
-  "description": "Sitio oficial y Changelog interactivo de DevandChess (chess.devand.net) con devand-ui 1:1",
+  "description": "Official website and Early Alpha showcase for DevandChess (chess.devand.net)",
   "scripts": {
     "dev": "vite --port 4321",
     "build": "tsc --noEmit && vite build",

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es-MX" data-theme="obsidian" data-scheme="dark">
+<html lang="en" data-theme="obsidian" data-scheme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -9,6 +9,10 @@
     <script>
       (function () {
         try {
+          var savedLang = localStorage.getItem('devandchess-lang');
+          if (savedLang === 'es' || savedLang === 'en') {
+            document.documentElement.lang = savedLang === 'es' ? 'es-MX' : 'en';
+          }
           var raw =
             localStorage.getItem('escaque-devand-theme') ||
             localStorage.getItem('devandchess-theme');
@@ -28,7 +32,7 @@
         }
       })();
     </script>
-    <title>DevandChess · Entorno de Maestría en Ajedrez</title>
+    <title>DevandChess · Local Chess Studio (Alpha)</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

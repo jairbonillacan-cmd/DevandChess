@@ -1,10 +1,13 @@
+import type { AppLanguage } from '@escaque/shared';
 import { type ColorScheme, NAV_STYLES, type NavStyleId, THEMES, type ThemeId } from 'devand-ui';
-import { For, Show } from 'solid-js';
+import { createMemo, For, Show } from 'solid-js';
+import { lang, tr } from '../../lib/i18n';
 import {
   devandNavStyle,
   devandScheme,
   devandTheme,
   motionScale,
+  profile,
   reducedMotionOverride,
   resolvedScheme,
   setDevandNavStyle,
@@ -13,6 +16,7 @@ import {
   setMotionScaleValue,
   setReducedMotionOverride,
   showToast,
+  switchLanguage,
   updateProfile,
 } from '../../store/appStore';
 import { DuPrettyChoice, DuSwitch } from './DevandPrimitives';
@@ -23,26 +27,83 @@ export interface DuThemeStudioProps {
 
 const ORDERED_THEMES = [...THEMES].sort((a, b) => a.order - b.order);
 
-const SCHEME_OPTIONS: ReadonlyArray<{ id: ColorScheme; label: string }> = [
-  { id: 'dark', label: 'Oscuro' },
-  { id: 'light', label: 'Claro' },
-  { id: 'system', label: 'Sistema' },
-];
-
-const MOTION_PRESETS: ReadonlyArray<{ id: string; label: string; value: number }> = [
-  { id: '0.6', label: 'Rápido 0.6×', value: 0.6 },
-  { id: '1', label: 'Real 1×', value: 1 },
-  { id: '1.75', label: 'Cinemático 1.75×', value: 1.75 },
-  { id: '2.5', label: 'Inspección 2.5×', value: 2.5 },
-];
+const NAV_LABELS: Record<NavStyleId, { en: string; es: string; descEn: string; descEs: string }> = {
+  'style-1': {
+    en: 'Classic',
+    es: 'Clásica',
+    descEn: 'Clean left sidebar with subtle hairline border.',
+    descEs: 'Barra lateral clásica con separador fino.',
+  },
+  'style-2': {
+    en: 'Pills',
+    es: 'Píldoras',
+    descEn: 'Minimal floating pill links with generous breathing room.',
+    descEs: 'Píldoras flotantes minimalistas sin iconos.',
+  },
+  'style-3': {
+    en: 'Bottom Dock',
+    es: 'Dock inferior',
+    descEn: 'Floating translucent dock along the bottom edge.',
+    descEs: 'Dock translúcido flotante en el borde inferior.',
+  },
+  'style-4': {
+    en: 'Framed',
+    es: 'Enmarcada',
+    descEn: 'Airy sidebar paired with a softly framed main canvas.',
+    descEs: 'Barra lateral aireada con vista principal enmarcada.',
+  },
+  'style-5': {
+    en: 'Icon Rail',
+    es: 'Carril de iconos',
+    descEn: 'Compact 80px icon rail that gives maximum room to the board.',
+    descEs: 'Carril compacto de iconos para dar más espacio al tablero.',
+  },
+  'style-6': {
+    en: 'Soft Tint',
+    es: 'Tinte suave',
+    descEn: 'Sidebar with gentle accent tinting on the active view.',
+    descEs: 'Barra lateral con tinte suave en la vista activa.',
+  },
+  'style-7': {
+    en: 'Editorial',
+    es: 'Editorial',
+    descEn: 'Typographic sidebar with subtle hover magnification.',
+    descEs: 'Navegación tipográfica con escala suave al pasar el cursor.',
+  },
+};
 
 export function DuThemeStudio(props: DuThemeStudioProps) {
   const activeThemeObj = () => ORDERED_THEMES.find((t) => t.id === devandTheme()) ?? ORDERED_THEMES[0];
 
+  const schemeOptions = createMemo<ReadonlyArray<{ id: ColorScheme; label: string }>>(() => [
+    { id: 'dark', label: tr('Dark', 'Oscuro') },
+    { id: 'light', label: tr('Light', 'Claro') },
+    { id: 'system', label: tr('System', 'Sistema') },
+  ]);
+
+  const langOptions = createMemo<ReadonlyArray<{ id: AppLanguage; label: string }>>(() => [
+    { id: 'en', label: 'English' },
+    { id: 'es', label: 'Español' },
+  ]);
+
+  const notationOptions = createMemo<ReadonlyArray<{ id: 'en' | 'es'; label: string }>>(() => [
+    { id: 'en', label: 'K Q R B N' },
+    { id: 'es', label: 'R D T A C' },
+  ]);
+
+  const motionPresets = createMemo<ReadonlyArray<{ id: string; label: string; value: number }>>(() => [
+    { id: '0.6', label: tr('Snappy 0.6×', 'Ágil 0.6×'), value: 0.6 },
+    { id: '1', label: tr('Natural 1×', 'Natural 1×'), value: 1 },
+    { id: '1.75', label: tr('Smooth 1.75×', 'Suave 1.75×'), value: 1.75 },
+    { id: '2.5', label: tr('Slow 2.5×', 'Lento 2.5×'), value: 2.5 },
+  ]);
+
   const handleSelectTheme = (id: ThemeId) => {
     setDevandTheme(id, true);
     const meta = ORDERED_THEMES.find((t) => t.id === id);
-    showToast(`Tema devand-ui: ${meta?.label ?? id}`, 'info', { duration: 2200 });
+    showToast(tr(`Palette: ${meta?.label ?? id}`, `Paleta: ${meta?.label ?? id}`), 'info', {
+      duration: 2000,
+    });
   };
 
   const handleSelectScheme = (scheme: ColorScheme) => {
@@ -54,48 +115,89 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
 
   const handleSelectNav = (id: NavStyleId) => {
     setDevandNavStyle(id);
-    const meta = NAV_STYLES.find((n) => n.id === id);
-    showToast(`Navegación: ${meta?.label ?? id} (${id})`, 'info', { duration: 2200 });
+    const meta = NAV_LABELS[id];
+    const label = lang() === 'es' ? meta.es : meta.en;
+    showToast(tr(`Navigation: ${label}`, `Navegación: ${label}`), 'info', { duration: 2000 });
   };
 
   return (
     <div class="simple-container direction-column gap-16">
-      {/* 1. Esquema Claro / Oscuro / Sistema */}
+      {/* 1. Language & Chess Notation */}
       <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
-        <div class="simple-container justify-between align-center wrap gap-8">
+        <div class="simple-container justify-between align-center wrap gap-12">
           <div>
-            <div class="title-small on-surface-text">Esquema de color (light-dark)</div>
+            <div class="title-small on-surface-text">{tr('Interface Language', 'Idioma de la interfaz')}</div>
             <div class="body-small outline-text">
-              Activo: <strong>{activeThemeObj().label}</strong> ·{' '}
-              {resolvedScheme() === 'dark' ? 'Modo oscuro' : 'Modo claro'}
+              {tr(
+                'Switch immediately between English and Spanish.',
+                'Cambia al instante entre inglés y español.'
+              )}
             </div>
           </div>
           <DuPrettyChoice
-            options={SCHEME_OPTIONS}
-            value={devandScheme()}
-            onChange={handleSelectScheme}
-            ariaLabel="Esquema de color devand-ui"
+            options={langOptions()}
+            value={lang()}
+            onChange={(next) => void switchLanguage(next)}
+            ariaLabel={tr('Interface language', 'Idioma de la interfaz')}
+          />
+        </div>
+
+        <div class="simple-container justify-between align-center wrap gap-12 pt-1">
+          <div>
+            <div class="title-small on-surface-text">{tr('Piece Notation', 'Notación de piezas')}</div>
+            <div class="body-small outline-text">
+              {tr(
+                'International (K, Q, R, B, N) or Spanish algebraic (R, D, T, A, C).',
+                'Internacional (K, Q, R, B, N) o algebraica en español (R, D, T, A, C).'
+              )}
+            </div>
+          </div>
+          <DuPrettyChoice
+            options={notationOptions()}
+            value={profile()?.notation ?? 'en'}
+            onChange={(next) => void updateProfile({ notation: next })}
+            ariaLabel={tr('Chess move notation', 'Notación algebraica')}
           />
         </div>
       </div>
 
-      {/* 2. Los 19 Temas Curados (.theme-picker-grid + .color-ball) */}
+      {/* 2. Light / Dark / System */}
+      <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
+        <div class="simple-container justify-between align-center wrap gap-8">
+          <div>
+            <div class="title-small on-surface-text">{tr('Appearance', 'Apariencia')}</div>
+            <div class="body-small outline-text">
+              {tr('Active:', 'Activo:')} <strong>{activeThemeObj().label}</strong> ·{' '}
+              {resolvedScheme() === 'dark' ? tr('Dark mode', 'Modo oscuro') : tr('Light mode', 'Modo claro')}
+            </div>
+          </div>
+          <DuPrettyChoice
+            options={schemeOptions()}
+            value={devandScheme()}
+            onChange={handleSelectScheme}
+            ariaLabel={tr('Color appearance', 'Esquema de color')}
+          />
+        </div>
+      </div>
+
+      {/* 3. 19 Curated Palettes */}
       <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
         <div class="simple-container justify-between align-center gap-8">
           <div>
-            <div class="title-small on-surface-text">19 Paletas curadas devand-ui</div>
+            <div class="title-small on-surface-text">{tr('Color Palettes', 'Paletas de color')}</div>
             <div class="body-small outline-text">
-              Cada paleta adapta superficies tonales M3 en Claro y Oscuro con View Transitions.
+              {tr(
+                '19 tuned palettes with light and dark surfaces.',
+                '19 paletas calibradas para modo claro y oscuro.'
+              )}
             </div>
           </div>
-          <span class="du-badge shrink-0" style={{ 'white-space': 'nowrap' }}>
-            19 × 2
-          </span>
+          <span class="body-small outline-text tabular-nums shrink-0">19</span>
         </div>
 
         <fieldset
           class="theme-picker-grid"
-          aria-label="Selector de 19 temas devand-ui"
+          aria-label={tr('Select app color palette', 'Seleccionar paleta de color')}
           style={{ border: 'none', padding: 0, margin: 0 }}
         >
           <For each={ORDERED_THEMES}>
@@ -105,9 +207,9 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
                 <button
                   type="button"
                   class={`color-ball ${isSelected() ? 'active' : ''}`}
-                  aria-label={`Tema ${t.label}`}
+                  aria-label={`${tr('Theme', 'Tema')} ${t.label}`}
                   aria-pressed={isSelected() ? 'true' : 'false'}
-                  title={`${t.label} (${t.id})`}
+                  title={t.label}
                   style={{ background: t.swatch }}
                   onClick={() => handleSelectTheme(t.id)}
                 >
@@ -145,40 +247,39 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
         </div>
       </div>
 
-      {/* 3. Los 7 Estilos de Navegación :has() (.nav-picker) */}
+      {/* 4. 7 Navigation Layouts */}
       <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
         <div class="simple-container justify-between align-center gap-8">
           <div>
-            <div class="title-small on-surface-text">7 Estilos de Navegación (:has())</div>
+            <div class="title-small on-surface-text">{tr('Navigation Layout', 'Estilo de navegación')}</div>
             <div class="body-small outline-text">
-              Cambia la arquitectura completa del shell en vivo con View Transition.
+              {tr(
+                'Choose how the sidebar or dock sits around your workspace.',
+                'Elige cómo se organiza la barra lateral o el dock.'
+              )}
             </div>
           </div>
-          <span class="du-badge shrink-0" style={{ 'white-space': 'nowrap' }}>
-            {devandNavStyle()}
-          </span>
+          <span class="body-small outline-text tabular-nums shrink-0">7</span>
         </div>
 
         <fieldset
           class="simple-container wrap gap-8"
-          aria-label="Selector de estilo de navegación"
+          aria-label={tr('Select navigation layout', 'Seleccionar estilo de navegación')}
           style={{ border: 'none', padding: 0, margin: 0 }}
         >
           <For each={NAV_STYLES}>
             {(nav) => {
               const active = () => devandNavStyle() === nav.id;
+              const info = () => NAV_LABELS[nav.id];
               return (
                 <button
                   type="button"
                   class={`nav-picker ${active() ? 'active' : ''}`}
                   aria-pressed={active() ? 'true' : 'false'}
-                  title={nav.desc}
+                  title={lang() === 'es' ? info().descEs : info().descEn}
                   onClick={() => handleSelectNav(nav.id)}
                 >
-                  <span>{nav.label}</span>
-                  <span class="body-small outline-text" style={{ 'white-space': 'nowrap' }}>
-                    {nav.id}
-                  </span>
+                  <span>{lang() === 'es' ? info().es : info().en}</span>
                 </button>
               );
             }}
@@ -187,29 +288,32 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
 
         <Show when={!props.compact}>
           <div class="body-small on-surface-variant-text">
-            {NAV_STYLES.find((n) => n.id === devandNavStyle())?.desc}
+            {lang() === 'es' ? NAV_LABELS[devandNavStyle()].descEs : NAV_LABELS[devandNavStyle()].descEn}
           </div>
         </Show>
       </div>
 
-      {/* 4. Velocidad de Física y Reduced Motion (--motion-scale) */}
+      {/* 5. Motion Speed & Reduced Motion */}
       <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
         <div class="simple-container justify-between align-center wrap gap-12">
           <div>
-            <div class="title-small on-surface-text">Motor de Física (--motion-scale)</div>
+            <div class="title-small on-surface-text">{tr('Motion & Transitions', 'Animaciones y ritmo')}</div>
             <div class="body-small outline-text">
-              Ajusta resortes, transiciones y respeta <code>prefers-reduced-motion</code>.
+              {tr(
+                'Adjust interface transition speed or minimize motion.',
+                'Ajusta la velocidad de las transiciones o reduce el movimiento.'
+              )}
             </div>
           </div>
           <DuSwitch
             checked={reducedMotionOverride()}
             onChange={(checked) => setReducedMotionOverride(checked)}
-            label="Movimiento reducido"
+            label={tr('Reduce motion', 'Movimiento reducido')}
           />
         </div>
 
         <div class="simple-container wrap gap-8">
-          <For each={MOTION_PRESETS}>
+          <For each={motionPresets()}>
             {(p) => (
               <button
                 type="button"

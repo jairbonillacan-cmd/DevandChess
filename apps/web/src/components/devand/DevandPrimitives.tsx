@@ -27,6 +27,8 @@ import {
   Show,
 } from 'solid-js';
 
+import { tr } from '../../lib/i18n';
+
 /* ---------- 1. PrettyTabs (comp.pretty-tabs + Anchor Positioning) ---------- */
 export interface PrettyTabOption<T extends string = string> {
   id: T;
@@ -83,7 +85,7 @@ export function DuPrettyTabs<T extends string = string>(props: DuPrettyTabsProps
     <div
       ref={rootEl}
       role="tablist"
-      aria-label={props.ariaLabel ?? 'Pestañas'}
+      aria-label={props.ariaLabel ?? tr('Tabs', 'Pestañas')}
       class={`pretty-tabs ${orientationCls()} ${sizeCls()} ${variantCls()} ${props.class ?? ''}`}
     >
       <div class="pretty-tabs__indicator" aria-hidden="true" />
@@ -143,7 +145,7 @@ export function DuPrettyChoice<T extends string = string>(props: DuPrettyChoiceP
   return (
     <fieldset
       ref={groupEl}
-      aria-label={props.ariaLabel ?? 'Opciones'}
+      aria-label={props.ariaLabel ?? tr('Options', 'Opciones')}
       class={`pretty-choice-group ${props.class ?? ''}`}
       style={{ border: 'none', margin: 0 }}
     >
@@ -353,7 +355,7 @@ export function DuMagneticSlider(props: DuMagneticSliderProps) {
         ref={trackEl}
         role="slider"
         tabIndex={0}
-        aria-label={props.label ?? 'Deslizador'}
+        aria-label={props.label ?? tr('Slider', 'Deslizador')}
         aria-valuemin={props.min}
         aria-valuemax={props.max}
         aria-valuenow={props.value}
@@ -473,7 +475,7 @@ export function DuModal(props: DuModalProps) {
     <dialog
       ref={dialogEl}
       class="du-dialog du-dialog--stage d2-universal-dialog"
-      aria-label={props.ariaLabel ?? props.title ?? 'Diálogo'}
+      aria-label={props.ariaLabel ?? props.title ?? tr('Dialog', 'Diálogo')}
       {...({ closedby: 'any' } as Record<string, string>)}
       onClose={() => props.onClose()}
     >
@@ -595,7 +597,7 @@ export function DuSplitButton(props: DuSplitButtonProps) {
         class="btn-split__toggle"
         aria-haspopup="menu"
         aria-expanded={expanded() ? 'true' : 'false'}
-        aria-label={props.ariaMenuLabel ?? `Más opciones para ${props.label}`}
+        aria-label={props.ariaMenuLabel ?? `${tr('More options for', 'Más opciones para')} ${props.label}`}
         onClick={toggleMenu}
       >
         <ChevronDown class="h-3.5 w-3.5" />
@@ -686,7 +688,9 @@ export function DuIconSwapButton(props: DuIconSwapButtonProps) {
         </Show>
       </span>
       <Show when={!props.iconOnly && props.label}>
-        <span class="swap-label">{swapped() ? (props.swappedLabel ?? 'Copiado') : props.label}</span>
+        <span class="swap-label">
+          {swapped() ? (props.swappedLabel ?? tr('Copied', 'Copiado')) : props.label}
+        </span>
       </Show>
     </button>
   );
@@ -740,11 +744,11 @@ export function DuAsyncButton(props: DuAsyncButtonProps) {
     >
       <Show when={state() === 'loading'}>
         <span class="btn-async__spinner" aria-hidden="true" />
-        <span>{props.loadingLabel ?? 'Guardando…'}</span>
+        <span>{props.loadingLabel ?? tr('Saving…', 'Guardando…')}</span>
       </Show>
       <Show when={state() === 'success'}>
         <Check class="h-3.5 w-3.5" />
-        <span>{props.successLabel ?? 'Listo'}</span>
+        <span>{props.successLabel ?? tr('Done', 'Listo')}</span>
       </Show>
       <Show when={state() === 'idle'}>
         <Show when={props.icon}>{(renderIcon) => renderIcon()()}</Show>
@@ -817,7 +821,7 @@ export function DuHoldConfirmButton(props: DuHoldConfirmButtonProps) {
     <button
       ref={btnEl}
       type="button"
-      title={props.title ?? 'Mantén presionado para confirmar'}
+      title={props.title ?? tr('Hold to confirm', 'Mantén presionado para confirmar')}
       class={`btn-hold-confirm ${holding() ? 'is-holding' : ''} ${confirmed() ? 'is-confirmed' : ''} ${props.class ?? ''}`}
       onPointerDown={startHold}
       onPointerUp={stopHold}
@@ -837,7 +841,7 @@ export function DuHoldConfirmButton(props: DuHoldConfirmButtonProps) {
       <span class="btn-hold-confirm__fill" aria-hidden="true" />
       <Show when={props.icon}>{(renderIcon) => renderIcon()()}</Show>
       <span class="btn-hold-confirm__label">
-        {confirmed() ? (props.confirmedLabel ?? 'Confirmado') : props.label}
+        {confirmed() ? (props.confirmedLabel ?? tr('Confirmed', 'Confirmado')) : props.label}
       </span>
     </button>
   );
@@ -974,7 +978,7 @@ export function DuContextMenu(props: DuContextMenuProps) {
       <div ref={menuEl} popover="auto" class="du-context-menu">
         <div
           role="menu"
-          aria-label={props.ariaLabel ?? 'Menú contextual'}
+          aria-label={props.ariaLabel ?? tr('Context menu', 'Menú contextual')}
           {...({ focusgroup: 'menu' } as Record<string, string>)}
         >
           <For each={props.items}>

@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS user_profile (
   stage INTEGER NOT NULL DEFAULT 1 CHECK (stage BETWEEN 1 AND 4),
   daily_goal_minutes INTEGER NOT NULL DEFAULT 45 CHECK (daily_goal_minutes IN (30, 45, 60)),
   notation TEXT NOT NULL DEFAULT 'es' CHECK (notation IN ('es', 'en')),
-  board_theme TEXT NOT NULL DEFAULT 'hielo' CHECK (board_theme IN ('hielo', 'piedra', 'nogal', 'esmeralda', 'pizarra', 'obsidiana', 'marmol', 'cobre', 'bosque', 'arena')),
+  board_theme TEXT NOT NULL DEFAULT 'hielo' CHECK (board_theme IN ('hielo', 'piedra', 'nogal', 'esmeralda', 'pizarra', 'obsidiana', 'marmol', 'cobre', 'bosque', 'arena', 'oliva', 'cerezo', 'indigo', 'caoba', 'grafito', 'lino', 'oceano', 'terracota')),
   board_prefs_json TEXT NOT NULL DEFAULT '{}',
   ui_theme TEXT NOT NULL DEFAULT 'dark' CHECK (ui_theme IN ('dark', 'light')),
   sound_enabled INTEGER NOT NULL DEFAULT 1,

@@ -1,7 +1,7 @@
-# ==============================================================================
-# DevandChess — .gitignore (Hardened Release Hygiene)
-# Zero giant binaries (>20MB), zero local DBs, zero secrets, zero build scratch.
-# ==============================================================================
+# DevandChess .gitignore
+
+# Internal agent instructions (local only)
+AGENTS.md
 
 # Dependencies & package manager caches
 node_modules/
@@ -59,8 +59,8 @@ data/*.pgn
 data/*-full.parquet
 data/lichess*.parquet
 
-# Local chess engines, neural weights & Blood compiler toolchain
-# (Reproducible locally via .\scripts\setup-engines.ps1)
+# Local chess engines, neural weights & Blood toolchain
+# (Installed locally via .\scripts\setup-engines.ps1)
 engines/**
 !engines/.gitkeep
 !engines/stockfish/.gitkeep
@@ -74,7 +74,7 @@ core/escaque-blood/bin/
 core/escaque-blood/target/
 core/escaque-blood/build/
 
-# Mechanical binary & archive guardrails (prevent accidental >20MB pushes)
+# Binary & archive guardrails
 *.exe
 *.dll
 *.so

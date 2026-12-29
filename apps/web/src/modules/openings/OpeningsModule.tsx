@@ -16,6 +16,7 @@ import { type BoardArrow, ChessboardSolid } from '../../components/board/Chessbo
 import { WdlBar } from '../../components/board/WdlBar';
 import { DuPrettyChoice, DuPrettyDetails, DuPrettyTabs } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
+import { lang, localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
 
@@ -27,7 +28,7 @@ interface ExplorerCompat extends OpeningExplorerResult {
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 export function OpeningsModule() {
-  const notation = () => profile()?.notation ?? 'es';
+  const notation = () => profile()?.notation ?? 'en';
   const soundOn = () => boardPrefs().soundEnabled;
 
   const [tab, setTab] = createSignal<'repertoires' | 'drill' | 'explorer'>('repertoires');
@@ -41,14 +42,12 @@ export function OpeningsModule() {
   const [newRepName, setNewRepName] = createSignal('');
   const [newRepColor, setNewRepColor] = createSignal<'white' | 'black'>('white');
 
-  // Drill FSRS
   const [drillCards, setDrillCards] = createSignal<FsrsCardRecord[]>([]);
   const [drillIdx, setDrillIdx] = createSignal(0);
   const [drillFen, setDrillFen] = createSignal(START_FEN);
   const [drillStatus, setDrillStatus] = createSignal<'solving' | 'wrong' | 'solved'>('solving');
   const [drillHint, setDrillHint] = createSignal<BoardArrow[]>([]);
 
-  // Explorador ECO (DuckDB 3,865) + Lichess Explorer
   const [expFen, setExpFen] = createSignal(START_FEN);
   const [expSource, setExpSource] = createSignal<'lichess' | 'masters'>('lichess');
   const [expData, setExpData] = createSignal<ExplorerCompat | null>(null);
@@ -166,7 +165,7 @@ export function OpeningsModule() {
     playChessSound('move', soundOn());
     await loadRepertoireTree(rep.id);
     setCurrentNodeId(res.id);
-    showToast('Jugada añadida al repertorio y programada en FSRS v6.', 'ok');
+    showToast(tr('Move added to repertoire and scheduled in FSRS.', 'Jugada añadida al repertorio.'), 'ok');
   };
 
   const startDrill = async (repId: string, all = false) => {
@@ -178,7 +177,10 @@ export function OpeningsModule() {
       const fallback = await api.get<{ cards: FsrsCardRecord[] }>(`/api/repertoires/${repId}/drill?all=1`);
       cards = fallback.cards;
       if (cards.length > 0) {
-        showToast('Ya estabas al día en FSRS; cargando repaso completo del repertorio.', 'info');
+        showToast(
+          tr('All caught up! Loading full repertoire drill.', 'Al día en FSRS; cargando repaso completo.'),
+          'info'
+        );
       }
     }
     setDrillCards(cards);
@@ -214,7 +216,13 @@ export function OpeningsModule() {
     const card = drillCards()[drillIdx()];
     if (!card) return;
     const res = await api.post<{ card: FsrsCardRecord }>(`/api/fsrs/${card.id}/review`, { grade });
-    showToast(`Programado para: ${describeIntervalEs(res.card.scheduledDays)}`, 'ok');
+    showToast(
+      tr(
+        `Scheduled in ${res.card.scheduledDays}d`,
+        `Programado para: ${describeIntervalEs(res.card.scheduledDays)}`
+      ),
+      'ok'
+    );
     const next = drillIdx() + 1;
     if (next < drillCards().length) {
       setDrillIdx(next);
@@ -222,7 +230,7 @@ export function OpeningsModule() {
       setDrillStatus('solving');
       setDrillHint([]);
     } else {
-      showToast('Sesión FSRS de repertorio completada.', 'ok');
+      showToast(tr('Repertoire drill complete.', 'Sesión de repertorio completada.'), 'ok');
       await loadRepertoires();
       setTab('repertoires');
     }
@@ -233,12 +241,12 @@ export function OpeningsModule() {
     const res = await api.post<{ id: string }>('/api/repertoires', {
       name: newRepName().trim(),
       color: newRepColor(),
-      description: 'Repertorio personalizado',
+      description: tr('Personal repertoire', 'Repertorio personalizado'),
     });
     setNewRepName('');
     await loadRepertoires();
     setSelectedRepId(res.id);
-    showToast('Repertorio creado.', 'ok');
+    showToast(tr('Repertoire created.', 'Repertorio creado.'), 'ok');
   };
 
   const activeDrillCard = () => drillCards()[drillIdx()];
@@ -248,7 +256,7 @@ export function OpeningsModule() {
       <div class="flex flex-wrap items-center justify-between gap-3">
         <DuPrettyTabs
           size="sm"
-          ariaLabel="Secciones de repertorios y aperturas"
+          ariaLabel={tr('Openings sections', 'Secciones de aperturas')}
           value={tab()}
           onChange={(next) =>
             next === 'drill' && drillCards().length === 0 && selectedRepId()
@@ -256,19 +264,19 @@ export function OpeningsModule() {
               : setTab(next)
           }
           options={[
-            { id: 'repertoires', label: 'Mis repertorios' },
-            { id: 'drill', label: 'Entrenar FSRS v6' },
-            { id: 'explorer', label: 'Explorador ECO (3,865) y Lichess' },
+            { id: 'repertoires', label: tr('My Repertoires', 'Mis repertorios') },
+            { id: 'drill', label: tr('FSRS Drill', 'Practicar FSRS') },
+            { id: 'explorer', label: tr('ECO & Explorer', 'Explorador ECO') },
           ]}
         />
       </div>
 
-      {/* TAB 1: REPERTORIOS */}
+      {/* TAB 1: REPERTOIRES */}
       <Show when={tab() === 'repertoires'}>
         <div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
           <div class="space-y-3 xl:col-span-3">
             <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
-              <div class="title-small on-surface-text">Repertorios (Blancas / Negras)</div>
+              <div class="title-small on-surface-text">{tr('Repertoires', 'Repertorios')}</div>
               <div class="simple-container direction-column gap-6">
                 <For each={repertoires()}>
                   {(r) => {
@@ -297,7 +305,9 @@ export function OpeningsModule() {
                           <span class="du-badge tabular-nums">{r.dueCount ?? 0}</span>
                         </button>
                         <div class="simple-container justify-between align-center body-small outline-text">
-                          <span>{r.nodeCount ?? 0} posiciones</span>
+                          <span>
+                            {r.nodeCount ?? 0} {tr('positions', 'posiciones')}
+                          </span>
                           <button
                             type="button"
                             onClick={() => void startDrill(r.id)}
@@ -305,7 +315,7 @@ export function OpeningsModule() {
                             style={{ padding: '4px 8px' }}
                           >
                             <Play class="h-3 w-3" />
-                            <span>Practicar</span>
+                            <span>{tr('Drill', 'Practicar')}</span>
                           </button>
                         </div>
                       </div>
@@ -316,12 +326,12 @@ export function OpeningsModule() {
             </div>
 
             <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
-              <div class="title-small on-surface-text">Crear repertorio propio</div>
+              <div class="title-small on-surface-text">{tr('New repertoire', 'Nuevo repertorio')}</div>
               <input
                 type="text"
                 value={newRepName()}
                 onInput={(e) => setNewRepName(e.currentTarget.value)}
-                placeholder="Ej. Siciliana Dragón Acelerado"
+                placeholder={tr('e.g. Sicilian Accelerated Dragon', 'Ej. Siciliana Dragón Acelerado')}
                 class="style-2 full-width"
               />
               <div class="simple-container gap-8">
@@ -331,8 +341,8 @@ export function OpeningsModule() {
                   class="du-custom-select"
                   style={{ 'min-inline-size': '104px' }}
                 >
-                  <option value="white">Blancas</option>
-                  <option value="black">Negras</option>
+                  <option value="white">{tr('White', 'Blancas')}</option>
+                  <option value="black">{tr('Black', 'Negras')}</option>
                 </select>
                 <button
                   type="button"
@@ -340,7 +350,7 @@ export function OpeningsModule() {
                   class="style-7 slim rounded primary-container on-primary-container-text variant-bright flex-1 anim-ripple"
                 >
                   <Plus class="h-3.5 w-3.5" />
-                  <span>Crear</span>
+                  <span>{tr('Create', 'Crear')}</span>
                 </button>
               </div>
             </div>
@@ -391,7 +401,7 @@ export function OpeningsModule() {
                           await loadRepertoires();
                         }}
                         class="style-7 for-icon small rounded clear error-text"
-                        aria-label="Eliminar repertorio"
+                        aria-label={tr('Delete repertoire', 'Eliminar repertorio')}
                       >
                         <Trash2 class="h-4 w-4" />
                       </button>
@@ -399,7 +409,7 @@ export function OpeningsModule() {
                   </div>
 
                   <div class="content-box background border-radius-16 padding-12 gap-8">
-                    <div class="label-small outline-text">Línea actual (clic para navegar):</div>
+                    <div class="label-small outline-text">{tr('Current line:', 'Línea actual:')}</div>
                     <div class="simple-container wrap gap-4">
                       <For each={pathToCurrent()}>
                         {(n, i) => (
@@ -414,7 +424,7 @@ export function OpeningsModule() {
                             style={{ padding: '4px 10px', 'font-size': '12.5px' }}
                           >
                             {i() === 0
-                              ? 'Inicio'
+                              ? tr('Start', 'Inicio')
                               : `${n.ply % 2 === 1 ? `${Math.ceil(n.ply / 2)}. ` : ''}${formatSan(n.moveSan ?? '', notation())}`}
                           </button>
                         )}
@@ -424,13 +434,16 @@ export function OpeningsModule() {
 
                   <div class="simple-container direction-column gap-8">
                     <div class="label-medium on-surface-variant-text">
-                      Continuaciones (mueve en el tablero para extender):
+                      {tr('Continuations (move on board to add):', 'Continuaciones (mueve para extender):')}
                     </div>
                     <Show
                       when={childrenOfCurrent().length > 0}
                       fallback={
                         <p class="body-small outline-text" style={{ margin: 0 }}>
-                          Fin de rama. Ejecuta cualquier jugada legal en el tablero para agregarla.
+                          {tr(
+                            'End of branch. Play any legal move on the board to add it.',
+                            'Fin de rama. Haz cualquier jugada legal en el tablero para agregarla.'
+                          )}
                         </p>
                       }
                     >
@@ -457,7 +470,7 @@ export function OpeningsModule() {
                     <div class="settings-agent-card">
                       <div class="simple-container align-center gap-6 label-medium primary-text">
                         <BookMarked class="h-3.5 w-3.5" />
-                        <span>Idea estratégica</span>
+                        <span>{tr('Key idea', 'Idea estratégica')}</span>
                       </div>
                       <p class="body-small on-surface-text" style={{ margin: 0 }}>
                         {currentNode()?.comment}
@@ -471,7 +484,7 @@ export function OpeningsModule() {
                     class="style-7 rounded primary-container on-primary-container-text variant-bright full-width animation-spring-pop anim-ripple"
                   >
                     <Play class="h-4 w-4" />
-                    <span>Entrenar repertorio con FSRS</span>
+                    <span>{tr('Practice Repertoire (FSRS)', 'Practicar repertorio FSRS')}</span>
                   </button>
                 </>
               )}
@@ -480,7 +493,7 @@ export function OpeningsModule() {
         </div>
       </Show>
 
-      {/* TAB 2: DRILL FSRS */}
+      {/* TAB 2: FSRS DRILL */}
       <Show when={tab() === 'drill'}>
         <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
@@ -498,8 +511,10 @@ export function OpeningsModule() {
               when={activeDrillCard()}
               fallback={
                 <p class="body-medium on-surface-variant-text">
-                  Selecciona un repertorio en la primera pestaña para iniciar tu sesión de repetición
-                  espaciada FSRS v6.
+                  {tr(
+                    'Pick a repertoire in the first tab to start your spaced-repetition session.',
+                    'Selecciona un repertorio en la primera pestaña para iniciar tu sesión FSRS.'
+                  )}
                 </p>
               }
             >
@@ -507,23 +522,28 @@ export function OpeningsModule() {
                 <>
                   <div class="simple-container justify-between body-small outline-text tabular-nums">
                     <span>
-                      Tarjeta {drillIdx() + 1} de {drillCards().length}
+                      {tr('Card', 'Tarjeta')} {drillIdx() + 1} / {drillCards().length}
                     </span>
-                    <span>Repasos previos: {card().reps}</span>
+                    <span>
+                      {tr('Previous reps:', 'Repasos previos:')} {card().reps}
+                    </span>
                   </div>
                   <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
                     {card().title}
                   </h3>
                   <p class="body-medium on-surface-variant-text" style={{ margin: 0 }}>
-                    Ejecuta en el tablero tu jugada preparada de repertorio.
+                    {tr(
+                      'Play your prepared repertoire move on the board.',
+                      'Juega tu línea preparada en el tablero.'
+                    )}
                   </p>
 
                   <Show when={drillStatus() === 'wrong'}>
                     <div class="du-banner anim-error-shake" data-tone="error">
                       <XCircle class="h-4 w-4 shrink-0" />
                       <span class="body-small">
-                        Jugada distinta a tu repertorio. La flecha amarilla marca la preparada (
-                        {formatSan(uciToSan(drillFen(), card().solutionUci[0] ?? '') ?? '', notation())}).
+                        {tr('Different from your repertoire. Prepared move:', 'Jugada distinta. Preparada:')}{' '}
+                        {formatSan(uciToSan(drillFen(), card().solutionUci[0] ?? '') ?? '', notation())}.
                       </span>
                     </div>
                   </Show>
@@ -537,7 +557,7 @@ export function OpeningsModule() {
                         />
                         <div>
                           <div class="label-large" style={{ color: 'var(--md-sys-color-success)' }}>
-                            Exacto
+                            {tr('Exact', 'Exacto')}
                           </div>
                           <Show when={card().promptNote}>
                             <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
@@ -553,28 +573,28 @@ export function OpeningsModule() {
                           onClick={() => void submitDrillGrade(1)}
                           class="style-7 slim rounded error-container on-error-container-text"
                         >
-                          Otra vez
+                          {tr('Again', 'Otra vez')}
                         </button>
                         <button
                           type="button"
                           onClick={() => void submitDrillGrade(2)}
                           class="style-7 slim rounded secondary-container on-secondary-container-text"
                         >
-                          Difícil
+                          {tr('Hard', 'Difícil')}
                         </button>
                         <button
                           type="button"
                           onClick={() => void submitDrillGrade(3)}
                           class="style-7 slim rounded primary-container on-primary-container-text"
                         >
-                          Bien
+                          {tr('Good', 'Bien')}
                         </button>
                         <button
                           type="button"
                           onClick={() => void submitDrillGrade(4)}
                           class="style-7 slim rounded tertiary-container on-tertiary-container-text"
                         >
-                          Fácil
+                          {tr('Easy', 'Fácil')}
                         </button>
                       </div>
                     </div>
@@ -586,7 +606,7 @@ export function OpeningsModule() {
         </div>
       </Show>
 
-      {/* TAB 3: EXPLORADOR ECO (DUCKDB 3,865) + LICHESS */}
+      {/* TAB 3: ECO & EXPLORER */}
       <Show when={tab() === 'explorer'}>
         <div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
           <div class="space-y-3 xl:col-span-5">
@@ -610,15 +630,15 @@ export function OpeningsModule() {
                 onClick={() => setExpFen(START_FEN)}
                 class="style-7 slim rounded surface-container anim-ripple"
               >
-                Posición inicial
+                {tr('Starting position', 'Posición inicial')}
               </button>
               <DuPrettyChoice
-                ariaLabel="Fuente de estadísticas de apertura"
+                ariaLabel={tr('Explorer source', 'Fuente del explorador')}
                 value={expSource()}
                 onChange={setExpSource}
                 options={[
-                  { id: 'lichess', label: 'Lichess (1000-1800)' },
-                  { id: 'masters', label: 'Maestros (2200+)' },
+                  { id: 'lichess', label: 'Lichess' },
+                  { id: 'masters', label: tr('Masters', 'Maestros') },
                 ]}
               />
             </div>
@@ -629,7 +649,7 @@ export function OpeningsModule() {
               <div class="simple-container justify-between align-center wrap gap-8">
                 <h3 class="title-small on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
                   <Compass class="h-4 w-4 primary-text" />
-                  Estadísticas reales de continuación
+                  <span>{tr('Opening statistics', 'Estadísticas de apertura')}</span>
                 </h3>
                 <Show when={expData()?.opening}>
                   {(op) => (
@@ -644,8 +664,10 @@ export function OpeningsModule() {
                 when={(expData()?.moves?.length ?? 0) > 0}
                 fallback={
                   <p class="body-small outline-text" style={{ margin: 0 }}>
-                    Sin estadísticas registradas para esta posición; el buscador ECO de DuckDB (3,865
-                    aperturas) sigue 100% disponible debajo.
+                    {tr(
+                      'No games found for this position. Offline ECO search remains available below.',
+                      'Sin estadísticas para esta posición; el buscador ECO offline sigue disponible abajo.'
+                    )}
                   </p>
                 }
               >
@@ -667,7 +689,7 @@ export function OpeningsModule() {
                             {formatSan(m.san, notation())}
                           </span>
                           <span class="w-20 text-right body-small outline-text tabular-nums">
-                            {tot.toLocaleString('es-MX')}
+                            {tot.toLocaleString(localeTag())}
                           </span>
                           <div class="flex-1">
                             <WdlBar white={m.white} draws={m.draws} black={m.black} />
@@ -682,7 +704,9 @@ export function OpeningsModule() {
                 </div>
 
                 <Show when={(expData()?.topGames?.length ?? 0) > 0}>
-                  <DuPrettyDetails summary={`Partidas notables (${expData()?.topGames.length})`}>
+                  <DuPrettyDetails
+                    summary={`${tr('Notable games', 'Partidas notables')} (${expData()?.topGames.length})`}
+                  >
                     <div class="space-y-1.5 pt-1">
                       <For each={(expData()?.topGames ?? []).slice(0, 5)}>
                         {(g) => (
@@ -704,7 +728,7 @@ export function OpeningsModule() {
                               class="style-7 slim rounded surface-container shrink-0"
                               style={{ padding: '4px 9px', 'font-size': '11.5px' }}
                             >
-                              Analizar en pestaña
+                              {tr('Analyze', 'Analizar')}
                             </button>
                           </div>
                         )}
@@ -721,7 +745,10 @@ export function OpeningsModule() {
                   type="search"
                   value={ecoSearch()}
                   onInput={(e) => setEcoSearch(e.currentTarget.value)}
-                  placeholder="Buscar en 3,865 aperturas ECO DuckDB (ej. Torre, Siciliana, Caro-Kann, C50)..."
+                  placeholder={tr(
+                    'Search 3,865 offline ECO openings (e.g. Sicilian, Caro-Kann, C50)...',
+                    'Buscar en 3,865 aperturas ECO offline (ej. Siciliana, Caro-Kann, C50)...'
+                  )}
                   class="d2-select-search-input"
                 />
                 <span class="d2-select-search-ico" aria-hidden="true">
@@ -749,7 +776,9 @@ export function OpeningsModule() {
                         <span class="status-chip shrink-0" data-tone="primary">
                           {op.eco}
                         </span>
-                        <span class="d2-select-opt-label on-surface-text">{op.nameEs}</span>
+                        <span class="d2-select-opt-label on-surface-text">
+                          {lang() === 'es' ? op.nameEs || op.name : op.name}
+                        </span>
                         <span class="d2-select-opt-hint max-w-[180px] truncate">{op.pgn}</span>
                       </div>
                     </button>

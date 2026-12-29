@@ -7,6 +7,7 @@ import type {
 import { Globe, Microscope, Radio, RefreshCw, Trophy } from 'lucide-solid';
 import { createEffect, createMemo, createSignal, For, onMount, Show } from 'solid-js';
 import { api } from '../../lib/api';
+import { tr } from '../../lib/i18n';
 import { openInAnalysis, showToast } from '../../store/appStore';
 import { ChessboardSolid } from '../board/ChessboardSolid';
 import { DuMatrixThinking, DuTiltCard } from '../devand/DevandPrimitives';
@@ -36,7 +37,12 @@ export function LiveBroadcastsSection() {
         }
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'No se pudieron cargar los torneos en vivo.', 'err');
+      showToast(
+        err instanceof Error
+          ? err.message
+          : tr('Could not load live tournaments.', 'No se pudieron cargar los torneos en vivo.'),
+        'err'
+      );
     } finally {
       setLoadingList(false);
     }
@@ -51,7 +57,9 @@ export function LiveBroadcastsSection() {
       setPreviewGame(res.games[0] ?? null);
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'No se pudieron cargar las partidas de la ronda.',
+        err instanceof Error
+          ? err.message
+          : tr('Could not load round games.', 'No se pudieron cargar las partidas de la ronda.'),
         'err'
       );
     } finally {
@@ -82,7 +90,13 @@ export function LiveBroadcastsSection() {
       title: `${g.white} - ${g.black}`,
       newTab: true,
     });
-    showToast(`Partida "${g.white} vs ${g.black}" abierta en una nueva pestaña.`, 'ok');
+    showToast(
+      tr(
+        `Opened "${g.white} vs ${g.black}" in a new analysis tab.`,
+        `Partida "${g.white} vs ${g.black}" abierta en una nueva pestaña.`
+      ),
+      'ok'
+    );
   };
 
   const games = createMemo(() => roundData()?.games ?? []);
@@ -94,11 +108,19 @@ export function LiveBroadcastsSection() {
           <div class="flex items-center gap-2.5">
             <Radio class="h-4 w-4 primary-text" />
             <div>
-              <div class="title-small on-surface-text">Torneos GM y FIDE en Vivo</div>
+              <div class="title-small on-surface-text">
+                {tr('Live GM & FIDE Tournaments', 'Torneos GM y FIDE en Vivo')}
+              </div>
               <div class="body-small outline-text">
                 {listData()?.source === 'lichess'
-                  ? 'Retransmisiones oficiales vía Lichess Broadcasts (caché 60s)'
-                  : 'Selección curada offline lista para estudiar y analizar sin conexión'}
+                  ? tr(
+                      'Official live relays via Lichess Broadcasts (60s cache)',
+                      'Retransmisiones oficiales vía Lichess Broadcasts (caché 60s)'
+                    )
+                  : tr(
+                      'Curated offline selection ready to inspect without internet',
+                      'Selección curada offline lista para estudiar sin conexión'
+                    )}
               </div>
             </div>
           </div>
@@ -108,7 +130,7 @@ export function LiveBroadcastsSection() {
               {(d) => (
                 <span class="status-chip" data-tone={d().live ? 'success' : 'primary'}>
                   <Globe class="h-3.5 w-3.5" />
-                  {d().live ? 'Conexión en vivo' : 'Caché local'}
+                  {d().live ? tr('Live feed', 'En vivo') : tr('Offline cache', 'Caché local')}
                 </span>
               )}
             </Show>
@@ -119,7 +141,7 @@ export function LiveBroadcastsSection() {
               class="style-7 slim rounded surface-container anim-ripple"
             >
               <RefreshCw class="h-3.5 w-3.5" />
-              <span>Actualizar</span>
+              <span>{tr('Refresh', 'Actualizar')}</span>
             </button>
           </div>
         </div>
@@ -129,12 +151,14 @@ export function LiveBroadcastsSection() {
         when={!loadingList() || (listData()?.broadcasts.length ?? 0) > 0}
         fallback={
           <div class="content-box surface-container-low border-radius-24 padding-32 align-center justify-center">
-            <DuMatrixThinking label="Cargando torneos internacionales en vivo..." />
+            <DuMatrixThinking
+              label={tr('Loading live international tournaments...', 'Cargando torneos internacionales...')}
+            />
           </div>
         }
       >
         <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
-          {/* Lista de torneos */}
+          {/* Tournament list */}
           <div class="content-box surface-container-low border-radius-24 padding-12 max-h-[640px] overflow-y-auto gap-4 xl:col-span-4">
             <For each={listData()?.broadcasts ?? []}>
               {(b) => {
@@ -150,12 +174,12 @@ export function LiveBroadcastsSection() {
                       <span class="d2-select-opt-label on-surface-text">{b.name}</span>
                       <Show when={b.ongoing}>
                         <span class="status-chip shrink-0" data-tone="success">
-                          En curso
+                          {tr('Ongoing', 'En curso')}
                         </span>
                       </Show>
                     </div>
                     <span class="d2-select-opt-desc">
-                      {b.location || b.group || 'Torneo internacional'}
+                      {b.location || b.group || tr('International tournament', 'Torneo internacional')}
                       {b.timeControl ? ` · ${b.timeControl}` : ''}
                     </span>
                   </button>
@@ -164,7 +188,7 @@ export function LiveBroadcastsSection() {
             </For>
           </div>
 
-          {/* Partidas de la ronda + Mini tablero interactivo */}
+          {/* Round games + Live preview board */}
           <div class="space-y-4 xl:col-span-8">
             <Show when={selectedBroadcast()}>
               {(b) => (
@@ -185,7 +209,7 @@ export function LiveBroadcastsSection() {
                     <Show when={b().rounds.length > 0}>
                       <select
                         value={selectedRoundId()}
-                        aria-label="Seleccionar ronda del torneo"
+                        aria-label={tr('Select tournament round', 'Seleccionar ronda del torneo')}
                         onChange={(e) => setSelectedRoundId(e.currentTarget.value)}
                         class="du-custom-select"
                         style={{ 'min-inline-size': '190px' }}
@@ -194,7 +218,7 @@ export function LiveBroadcastsSection() {
                           {(r) => (
                             <option value={r.id}>
                               {r.name}
-                              {r.ongoing ? ' (En vivo)' : ''}
+                              {r.ongoing ? tr(' (Live)', ' (En vivo)') : ''}
                             </option>
                           )}
                         </For>
@@ -204,23 +228,29 @@ export function LiveBroadcastsSection() {
 
                   <Show
                     when={!loadingRound()}
-                    fallback={<DuMatrixThinking label="Descargando mesas y tableros de la ronda..." />}
+                    fallback={
+                      <DuMatrixThinking
+                        label={tr('Loading round boards...', 'Descargando mesas de la ronda...')}
+                      />
+                    }
                   >
                     <Show
                       when={games().length > 0}
                       fallback={
                         <p class="body-small outline-text" style={{ margin: 0 }}>
-                          Esta ronda aún no tiene partidas disponibles. Prueba otra ronda del selector.
+                          {tr(
+                            'No games available for this round yet. Try another round from the selector.',
+                            'Esta ronda aún no tiene partidas disponibles. Prueba otra ronda.'
+                          )}
                         </p>
                       }
                     >
                       <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-                        {/* Mini vista previa en vivo */}
                         <div class="space-y-3 lg:col-span-6">
                           <Show when={previewGame()}>
                             {(pg) => (
                               <div
-                                class="content-box background border-radius-20 padding-14 gap-10"
+                                class="content-box background border-radius-20 gap-10"
                                 style={{ padding: '14px' }}
                               >
                                 <div class="simple-container justify-between align-center gap-8 body-small">
@@ -247,7 +277,7 @@ export function LiveBroadcastsSection() {
                                     </Show>
                                   </span>
                                   <span class="body-small outline-text tabular-nums">
-                                    {pg().moveCount} jug.
+                                    {pg().moveCount} {tr('moves', 'jug.')}
                                   </span>
                                 </div>
 
@@ -266,23 +296,19 @@ export function LiveBroadcastsSection() {
                                   class="style-7 slim rounded primary-container on-primary-container-text variant-bright full-width animation-spring-pop anim-ripple"
                                 >
                                   <Microscope class="h-3.5 w-3.5" />
-                                  <span>Analizar en pestaña</span>
+                                  <span>{tr('Analyze in new tab', 'Analizar en pestaña')}</span>
                                 </button>
                               </div>
                             )}
                           </Show>
                         </div>
 
-                        {/* Lista de mesas de la ronda */}
                         <div class="max-h-[460px] space-y-2 overflow-y-auto lg:col-span-6">
                           <For each={games()}>
                             {(g) => {
                               const active = () => previewGame()?.id === g.id;
                               return (
-                                <DuTiltCard
-                                  class="padding-12 cursor-pointer"
-                                  onClick={() => setPreviewGame(g)}
-                                >
+                                <DuTiltCard class="padding-12">
                                   <div
                                     class="space-y-1.5"
                                     style={
@@ -294,35 +320,40 @@ export function LiveBroadcastsSection() {
                                         : undefined
                                     }
                                   >
-                                    <div class="flex items-center justify-between gap-2">
-                                      <span class="truncate label-medium on-surface-text">
-                                        {g.white} {g.whiteElo ? `(${g.whiteElo})` : ''}
-                                      </span>
-                                      <span class="status-chip shrink-0 tabular-nums" data-tone="primary">
-                                        {g.result}
-                                      </span>
-                                    </div>
-                                    <div class="flex items-center justify-between gap-2">
-                                      <span class="truncate label-medium on-surface-variant-text">
-                                        {g.black} {g.blackElo ? `(${g.blackElo})` : ''}
-                                      </span>
-                                      <span class="body-small outline-text tabular-nums shrink-0">
-                                        {g.eco ? `${g.eco} · ` : ''}
-                                        {g.moveCount} jug.
-                                      </span>
-                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewGame(g)}
+                                      class="w-full space-y-1 text-left cursor-pointer"
+                                      style={{ border: 'none', background: 'transparent', padding: 0 }}
+                                      aria-pressed={active() ? 'true' : 'false'}
+                                    >
+                                      <div class="flex items-center justify-between gap-2">
+                                        <span class="truncate label-medium on-surface-text">
+                                          {g.white} {g.whiteElo ? `(${g.whiteElo})` : ''}
+                                        </span>
+                                        <span class="status-chip shrink-0 tabular-nums" data-tone="primary">
+                                          {g.result}
+                                        </span>
+                                      </div>
+                                      <div class="flex items-center justify-between gap-2">
+                                        <span class="truncate label-medium on-surface-variant-text">
+                                          {g.black} {g.blackElo ? `(${g.blackElo})` : ''}
+                                        </span>
+                                        <span class="body-small outline-text tabular-nums shrink-0">
+                                          {g.eco ? `${g.eco} · ` : ''}
+                                          {g.moveCount} {tr('moves', 'jug.')}
+                                        </span>
+                                      </div>
+                                    </button>
                                     <div class="pt-1">
                                       <button
                                         type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          openGameInAnalysisTab(g);
-                                        }}
+                                        onClick={() => openGameInAnalysisTab(g)}
                                         class="style-7 slim rounded surface-container anim-ripple"
                                         style={{ padding: '4px 10px', 'font-size': '12px' }}
                                       >
                                         <Microscope class="h-3 w-3" />
-                                        <span>Analizar en pestaña</span>
+                                        <span>{tr('Analyze in tab', 'Analizar en pestaña')}</span>
                                       </button>
                                     </div>
                                   </div>

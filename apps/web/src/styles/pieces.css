@@ -1,7 +1,7 @@
 /* ==========================================================================
-   DevandChess — 7 Sets de Piezas SVG 100% Offline (/public/pieces/<set>/)
-   Importado dentro de @layer base desde styles/index.css para respetar el
-   orden de capas sin pisar @layer components (tableros ni coordenadas).
+   DevandChess — 14 Offline SVG Piece Sets (/public/pieces/<set>/)
+   Imported inside @layer base from styles/index.css so @layer components
+   board themes and corner coordinates are never overridden.
    ========================================================================== */
 
 /* 1. Cburnett */
@@ -101,3 +101,101 @@
 .piece-set-neo .cg-wrap piece.bishop.black { background-image: url("/pieces/neo/bB.svg"); }
 .piece-set-neo .cg-wrap piece.knight.black { background-image: url("/pieces/neo/bN.svg"); }
 .piece-set-neo .cg-wrap piece.pawn.black { background-image: url("/pieces/neo/bP.svg"); }
+
+/* 8. Cardinal */
+.piece-set-cardinal .cg-wrap piece.king.white { background-image: url("/pieces/cardinal/wK.svg"); }
+.piece-set-cardinal .cg-wrap piece.queen.white { background-image: url("/pieces/cardinal/wQ.svg"); }
+.piece-set-cardinal .cg-wrap piece.rook.white { background-image: url("/pieces/cardinal/wR.svg"); }
+.piece-set-cardinal .cg-wrap piece.bishop.white { background-image: url("/pieces/cardinal/wB.svg"); }
+.piece-set-cardinal .cg-wrap piece.knight.white { background-image: url("/pieces/cardinal/wN.svg"); }
+.piece-set-cardinal .cg-wrap piece.pawn.white { background-image: url("/pieces/cardinal/wP.svg"); }
+.piece-set-cardinal .cg-wrap piece.king.black { background-image: url("/pieces/cardinal/bK.svg"); }
+.piece-set-cardinal .cg-wrap piece.queen.black { background-image: url("/pieces/cardinal/bQ.svg"); }
+.piece-set-cardinal .cg-wrap piece.rook.black { background-image: url("/pieces/cardinal/bR.svg"); }
+.piece-set-cardinal .cg-wrap piece.bishop.black { background-image: url("/pieces/cardinal/bB.svg"); }
+.piece-set-cardinal .cg-wrap piece.knight.black { background-image: url("/pieces/cardinal/bN.svg"); }
+.piece-set-cardinal .cg-wrap piece.pawn.black { background-image: url("/pieces/cardinal/bP.svg"); }
+
+/* 9. Fresca */
+.piece-set-fresca .cg-wrap piece.king.white { background-image: url("/pieces/fresca/wK.svg"); }
+.piece-set-fresca .cg-wrap piece.queen.white { background-image: url("/pieces/fresca/wQ.svg"); }
+.piece-set-fresca .cg-wrap piece.rook.white { background-image: url("/pieces/fresca/wR.svg"); }
+.piece-set-fresca .cg-wrap piece.bishop.white { background-image: url("/pieces/fresca/wB.svg"); }
+.piece-set-fresca .cg-wrap piece.knight.white { background-image: url("/pieces/fresca/wN.svg"); }
+.piece-set-fresca .cg-wrap piece.pawn.white { background-image: url("/pieces/fresca/wP.svg"); }
+.piece-set-fresca .cg-wrap piece.king.black { background-image: url("/pieces/fresca/bK.svg"); }
+.piece-set-fresca .cg-wrap piece.queen.black { background-image: url("/pieces/fresca/bQ.svg"); }
+.piece-set-fresca .cg-wrap piece.rook.black { background-image: url("/pieces/fresca/bR.svg"); }
+.piece-set-fresca .cg-wrap piece.bishop.black { background-image: url("/pieces/fresca/bB.svg"); }
+.piece-set-fresca .cg-wrap piece.knight.black { background-image: url("/pieces/fresca/bN.svg"); }
+.piece-set-fresca .cg-wrap piece.pawn.black { background-image: url("/pieces/fresca/bP.svg"); }
+
+/* 10. Tatiana */
+.piece-set-tatiana .cg-wrap piece.king.white { background-image: url("/pieces/tatiana/wK.svg"); }
+.piece-set-tatiana .cg-wrap piece.queen.white { background-image: url("/pieces/tatiana/wQ.svg"); }
+.piece-set-tatiana .cg-wrap piece.rook.white { background-image: url("/pieces/tatiana/wR.svg"); }
+.piece-set-tatiana .cg-wrap piece.bishop.white { background-image: url("/pieces/tatiana/wB.svg"); }
+.piece-set-tatiana .cg-wrap piece.knight.white { background-image: url("/pieces/tatiana/wN.svg"); }
+.piece-set-tatiana .cg-wrap piece.pawn.white { background-image: url("/pieces/tatiana/wP.svg"); }
+.piece-set-tatiana .cg-wrap piece.king.black { background-image: url("/pieces/tatiana/bK.svg"); }
+.piece-set-tatiana .cg-wrap piece.queen.black { background-image: url("/pieces/tatiana/bQ.svg"); }
+.piece-set-tatiana .cg-wrap piece.rook.black { background-image: url("/pieces/tatiana/bR.svg"); }
+.piece-set-tatiana .cg-wrap piece.bishop.black { background-image: url("/pieces/tatiana/bB.svg"); }
+.piece-set-tatiana .cg-wrap piece.knight.black { background-image: url("/pieces/tatiana/bN.svg"); }
+.piece-set-tatiana .cg-wrap piece.pawn.black { background-image: url("/pieces/tatiana/bP.svg"); }
+
+/* 11. Governor */
+.piece-set-governor .cg-wrap piece.king.white { background-image: url("/pieces/governor/wK.svg"); }
+.piece-set-governor .cg-wrap piece.queen.white { background-image: url("/pieces/governor/wQ.svg"); }
+.piece-set-governor .cg-wrap piece.rook.white { background-image: url("/pieces/governor/wR.svg"); }
+.piece-set-governor .cg-wrap piece.bishop.white { background-image: url("/pieces/governor/wB.svg"); }
+.piece-set-governor .cg-wrap piece.knight.white { background-image: url("/pieces/governor/wN.svg"); }
+.piece-set-governor .cg-wrap piece.pawn.white { background-image: url("/pieces/governor/wP.svg"); }
+.piece-set-governor .cg-wrap piece.king.black { background-image: url("/pieces/governor/bK.svg"); }
+.piece-set-governor .cg-wrap piece.queen.black { background-image: url("/pieces/governor/bQ.svg"); }
+.piece-set-governor .cg-wrap piece.rook.black { background-image: url("/pieces/governor/bR.svg"); }
+.piece-set-governor .cg-wrap piece.bishop.black { background-image: url("/pieces/governor/bB.svg"); }
+.piece-set-governor .cg-wrap piece.knight.black { background-image: url("/pieces/governor/bN.svg"); }
+.piece-set-governor .cg-wrap piece.pawn.black { background-image: url("/pieces/governor/bP.svg"); }
+
+/* 12. Dubrovny */
+.piece-set-dubrovny .cg-wrap piece.king.white { background-image: url("/pieces/dubrovny/wK.svg"); }
+.piece-set-dubrovny .cg-wrap piece.queen.white { background-image: url("/pieces/dubrovny/wQ.svg"); }
+.piece-set-dubrovny .cg-wrap piece.rook.white { background-image: url("/pieces/dubrovny/wR.svg"); }
+.piece-set-dubrovny .cg-wrap piece.bishop.white { background-image: url("/pieces/dubrovny/wB.svg"); }
+.piece-set-dubrovny .cg-wrap piece.knight.white { background-image: url("/pieces/dubrovny/wN.svg"); }
+.piece-set-dubrovny .cg-wrap piece.pawn.white { background-image: url("/pieces/dubrovny/wP.svg"); }
+.piece-set-dubrovny .cg-wrap piece.king.black { background-image: url("/pieces/dubrovny/bK.svg"); }
+.piece-set-dubrovny .cg-wrap piece.queen.black { background-image: url("/pieces/dubrovny/bQ.svg"); }
+.piece-set-dubrovny .cg-wrap piece.rook.black { background-image: url("/pieces/dubrovny/bR.svg"); }
+.piece-set-dubrovny .cg-wrap piece.bishop.black { background-image: url("/pieces/dubrovny/bB.svg"); }
+.piece-set-dubrovny .cg-wrap piece.knight.black { background-image: url("/pieces/dubrovny/bN.svg"); }
+.piece-set-dubrovny .cg-wrap piece.pawn.black { background-image: url("/pieces/dubrovny/bP.svg"); }
+
+/* 13. Kosal */
+.piece-set-kosal .cg-wrap piece.king.white { background-image: url("/pieces/kosal/wK.svg"); }
+.piece-set-kosal .cg-wrap piece.queen.white { background-image: url("/pieces/kosal/wQ.svg"); }
+.piece-set-kosal .cg-wrap piece.rook.white { background-image: url("/pieces/kosal/wR.svg"); }
+.piece-set-kosal .cg-wrap piece.bishop.white { background-image: url("/pieces/kosal/wB.svg"); }
+.piece-set-kosal .cg-wrap piece.knight.white { background-image: url("/pieces/kosal/wN.svg"); }
+.piece-set-kosal .cg-wrap piece.pawn.white { background-image: url("/pieces/kosal/wP.svg"); }
+.piece-set-kosal .cg-wrap piece.king.black { background-image: url("/pieces/kosal/bK.svg"); }
+.piece-set-kosal .cg-wrap piece.queen.black { background-image: url("/pieces/kosal/bQ.svg"); }
+.piece-set-kosal .cg-wrap piece.rook.black { background-image: url("/pieces/kosal/bR.svg"); }
+.piece-set-kosal .cg-wrap piece.bishop.black { background-image: url("/pieces/kosal/bB.svg"); }
+.piece-set-kosal .cg-wrap piece.knight.black { background-image: url("/pieces/kosal/bN.svg"); }
+.piece-set-kosal .cg-wrap piece.pawn.black { background-image: url("/pieces/kosal/bP.svg"); }
+
+/* 14. Companion */
+.piece-set-companion .cg-wrap piece.king.white { background-image: url("/pieces/companion/wK.svg"); }
+.piece-set-companion .cg-wrap piece.queen.white { background-image: url("/pieces/companion/wQ.svg"); }
+.piece-set-companion .cg-wrap piece.rook.white { background-image: url("/pieces/companion/wR.svg"); }
+.piece-set-companion .cg-wrap piece.bishop.white { background-image: url("/pieces/companion/wB.svg"); }
+.piece-set-companion .cg-wrap piece.knight.white { background-image: url("/pieces/companion/wN.svg"); }
+.piece-set-companion .cg-wrap piece.pawn.white { background-image: url("/pieces/companion/wP.svg"); }
+.piece-set-companion .cg-wrap piece.king.black { background-image: url("/pieces/companion/bK.svg"); }
+.piece-set-companion .cg-wrap piece.queen.black { background-image: url("/pieces/companion/bQ.svg"); }
+.piece-set-companion .cg-wrap piece.rook.black { background-image: url("/pieces/companion/bR.svg"); }
+.piece-set-companion .cg-wrap piece.bishop.black { background-image: url("/pieces/companion/bB.svg"); }
+.piece-set-companion .cg-wrap piece.knight.black { background-image: url("/pieces/companion/bN.svg"); }
+.piece-set-companion .cg-wrap piece.pawn.black { background-image: url("/pieces/companion/bP.svg"); }

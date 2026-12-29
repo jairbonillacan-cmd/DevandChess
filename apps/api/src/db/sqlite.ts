@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  BOARD_THEMES,
   createInitialFsrsState,
   DEFAULT_BOARD_PREFERENCES,
   normalizeBoardPreferences,
@@ -143,13 +144,15 @@ function migrateUserProfileSchema(db: SqliteAdapter): void {
 
   const columns = db.prepare('PRAGMA table_info(user_profile)').all() as Array<{ name: string }>;
   const hasBoardPrefsJson = columns.some((c) => String(c.name) === 'board_prefs_json');
-  const needsThemeCheckUpgrade =
-    tableSql.includes('board_theme') && (!tableSql.includes("'hielo'") || !tableSql.includes("'obsidiana'"));
+  const missingThemeInCheck = BOARD_THEMES.some((theme) => !tableSql.includes(`'${theme}'`));
+  const needsThemeCheckUpgrade = tableSql.includes('board_theme') && missingThemeInCheck;
 
   if (needsThemeCheckUpgrade) {
     const existingRows = db.prepare('SELECT * FROM user_profile').all();
+    const boardThemeSqlList = BOARD_THEMES.map((theme) => `'${theme}'`).join(', ');
     db.exec('BEGIN IMMEDIATE');
     try {
+      db.exec('DROP TABLE IF EXISTS user_profile_v2');
       db.exec(`
         CREATE TABLE user_profile_v2 (
           id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -161,7 +164,7 @@ function migrateUserProfileSchema(db: SqliteAdapter): void {
           stage INTEGER NOT NULL DEFAULT 1 CHECK (stage BETWEEN 1 AND 4),
           daily_goal_minutes INTEGER NOT NULL DEFAULT 45 CHECK (daily_goal_minutes IN (30, 45, 60)),
           notation TEXT NOT NULL DEFAULT 'es' CHECK (notation IN ('es', 'en')),
-          board_theme TEXT NOT NULL DEFAULT 'hielo' CHECK (board_theme IN ('hielo', 'piedra', 'nogal', 'esmeralda', 'pizarra', 'obsidiana', 'marmol', 'cobre', 'bosque', 'arena')),
+          board_theme TEXT NOT NULL DEFAULT 'hielo' CHECK (board_theme IN (${boardThemeSqlList})),
           board_prefs_json TEXT NOT NULL DEFAULT '{}',
           ui_theme TEXT NOT NULL DEFAULT 'dark' CHECK (ui_theme IN ('dark', 'light')),
           sound_enabled INTEGER NOT NULL DEFAULT 1,

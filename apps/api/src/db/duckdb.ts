@@ -1,0 +1,432 @@
+import fs from 'node:fs';
+import { type DuckDBConnection, DuckDBInstance } from '@duckdb/node-api';
+import { type EcoOpening, type PuzzleRecord, translateTheme } from '@escaque/shared';
+import { ECO_PARQUET_PATH, PUZZLES_PARQUET_PATH } from '../paths.js';
+
+function escapeSqlLiteralPath(filePath: string): string {
+  return filePath.replace(/\\/g, '/').replace(/'/g, "''");
+}
+
+function mapPuzzleRow(row: Record<string, unknown>): PuzzleRecord {
+  return {
+    id: String(row.id),
+    fen: String(row.fen),
+    movesUci: String(row.moves_uci || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean),
+    rating: Number(row.rating),
+    ratingDeviation: row.rating_deviation !== undefined ? Number(row.rating_deviation) : undefined,
+    popularity: Number(row.popularity ?? 0),
+    nbPlays: row.nb_plays !== undefined ? Number(row.nb_plays) : undefined,
+    themes: String(row.themes || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean),
+    openingTags: String(row.opening_tags || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean),
+    gameUrl: row.game_url ? String(row.game_url) : undefined,
+  };
+}
+
+function mapEcoRow(row: Record<string, unknown>): EcoOpening {
+  return {
+    eco: String(row.eco),
+    name: String(row.name),
+    nameEs: String(row.name_es),
+    pgn: String(row.pgn),
+    uci: String(row.uci),
+    epd: String(row.epd),
+  };
+}
+
+class DuckDbAnalytics {
+  private instance: DuckDBInstance | null = null;
+  private conn: DuckDBConnection | null = null;
+  private initPromise: Promise<void> | null = null;
+  private puzzlesReady = false;
+  private ecoReady = false;
+  private cachedThemes: Array<{ id: string; labelEs: string; count: number }> | null = null;
+  private cachedPuzzleMeta: {
+    totalInParquet: number;
+    minRating: number;
+    maxRating: number;
+    ratingBuckets: Array<{ band: string; min: number; max: number; count: number }>;
+  } | null = null;
+  private cachedEcoCount: number | null = null;
+
+  async ensureReady(): Promise<DuckDBConnection> {
+    if (this.conn) return this.conn;
+    if (!this.initPromise) {
+      this.initPromise = this.initialize();
+    }
+    await this.initPromise;
+    return this.conn!;
+  }
+
+  private async initialize(): Promise<void> {
+    this.instance = await DuckDBInstance.create(':memory:', {
+      memory_limit: '1GB',
+      threads: '4',
+    });
+    this.conn = await this.instance.connect();
+
+    if (fs.existsSync(PUZZLES_PARQUET_PATH)) {
+      const pPath = escapeSqlLiteralPath(PUZZLES_PARQUET_PATH);
+      await this.conn.run(`CREATE OR REPLACE VIEW puzzles_v AS SELECT * FROM read_parquet('${pPath}')`);
+      this.puzzlesReady = true;
+    }
+
+    if (fs.existsSync(ECO_PARQUET_PATH)) {
+      const ePath = escapeSqlLiteralPath(ECO_PARQUET_PATH);
+      await this.conn.run(`CREATE OR REPLACE VIEW eco_v AS SELECT * FROM read_parquet('${ePath}')`);
+      this.ecoReady = true;
+    }
+  }
+
+  isReady(): boolean {
+    return this.puzzlesReady && this.ecoReady;
+  }
+
+  getStatus() {
+    return {
+      ready: this.puzzlesReady && this.ecoReady,
+      puzzlesReady: this.puzzlesReady,
+      ecoReady: this.ecoReady,
+      puzzlesPath: PUZZLES_PARQUET_PATH,
+      ecoPath: ECO_PARQUET_PATH,
+    };
+  }
+
+  private async queryAll(
+    sql: string,
+    values?: Array<string | number>
+  ): Promise<Array<Record<string, unknown>>> {
+    const conn = await this.ensureReady();
+    const reader =
+      values && values.length > 0 ? await conn.runAndReadAll(sql, values) : await conn.runAndReadAll(sql);
+    return reader.getRowObjects() as Array<Record<string, unknown>>;
+  }
+
+  async getPuzzleMetadata() {
+    await this.ensureReady();
+    if (!this.puzzlesReady) {
+      return {
+        totalInParquet: 0,
+        minRating: 0,
+        maxRating: 0,
+        ratingBuckets: [],
+      };
+    }
+    if (this.cachedPuzzleMeta) return this.cachedPuzzleMeta;
+
+    const summaryRows = await this.queryAll(`
+      SELECT
+        COUNT(*)::INTEGER AS total,
+        COALESCE(MIN(rating), 0)::INTEGER AS min_rating,
+        COALESCE(MAX(rating), 0)::INTEGER AS max_rating
+      FROM puzzles_v
+    `);
+    const s = summaryRows[0] ?? { total: 0, min_rating: 0, max_rating: 0 };
+
+    const bucketRows = await this.queryAll(`
+      SELECT
+        CASE
+          WHEN rating <= 900 THEN '500-900'
+          WHEN rating <= 1300 THEN '901-1300'
+          WHEN rating <= 1700 THEN '1301-1700'
+          WHEN rating <= 2100 THEN '1701-2100'
+          ELSE '2101-2700'
+        END AS band,
+        COUNT(*)::INTEGER AS cnt
+      FROM puzzles_v
+      GROUP BY band
+    `);
+
+    const countMap = new Map(bucketRows.map((r) => [String(r.band), Number(r.cnt)]));
+    const defs = [
+      { band: '500-900', min: 500, max: 900 },
+      { band: '901-1300', min: 901, max: 1300 },
+      { band: '1301-1700', min: 1301, max: 1700 },
+      { band: '1701-2100', min: 1701, max: 2100 },
+      { band: '2101-2700', min: 2101, max: 2700 },
+    ];
+
+    this.cachedPuzzleMeta = {
+      totalInParquet: Number(s.total),
+      minRating: Number(s.min_rating),
+      maxRating: Number(s.max_rating),
+      ratingBuckets: defs.map((d) => ({ ...d, count: countMap.get(d.band) ?? 0 })),
+    };
+    return this.cachedPuzzleMeta;
+  }
+
+  async getPuzzleThemes(): Promise<Array<{ id: string; labelEs: string; count: number }>> {
+    await this.ensureReady();
+    if (!this.puzzlesReady) return [];
+    if (this.cachedThemes) return this.cachedThemes;
+
+    const rows = await this.queryAll(`
+      SELECT theme, COUNT(*)::INTEGER AS cnt
+      FROM (
+        SELECT unnest(string_split(themes, ' ')) AS theme
+        FROM puzzles_v
+        WHERE themes IS NOT NULL AND themes <> ''
+      )
+      WHERE theme <> ''
+      GROUP BY theme
+      ORDER BY cnt DESC
+      LIMIT 80
+    `);
+
+    this.cachedThemes = rows.map((r) => {
+      const id = String(r.theme);
+      return {
+        id,
+        labelEs: translateTheme(id),
+        count: Number(r.cnt),
+      };
+    });
+    return this.cachedThemes;
+  }
+
+  async queryNextPuzzles(params: {
+    mode?: string;
+    minRating: number;
+    maxRating: number;
+    theme?: string;
+    excludeIds?: string[];
+    limit?: number;
+  }): Promise<{ puzzles: PuzzleRecord[]; queryMs: number }> {
+    const t0 = performance.now();
+    await this.ensureReady();
+    if (!this.puzzlesReady) {
+      return { puzzles: [], queryMs: 0 };
+    }
+
+    const limit = Math.max(1, Math.min(50, params.limit ?? 1));
+    const where: string[] = ['rating >= $1', 'rating <= $2'];
+    const values: Array<string | number> = [params.minRating, params.maxRating];
+    let idx = 3;
+
+    if (params.theme && params.theme.trim().length > 0) {
+      where.push(`list_contains(string_split(themes, ' '), $${idx})`);
+      values.push(params.theme.trim());
+      idx++;
+    }
+
+    if (params.mode === 'blindfold') {
+      where.push(
+        "(list_contains(string_split(themes, ' '), 'short') OR list_contains(string_split(themes, ' '), 'oneMove') OR list_contains(string_split(themes, ' '), 'mateIn1') OR list_contains(string_split(themes, ' '), 'mateIn2'))"
+      );
+    }
+
+    const cleanExcludes = (params.excludeIds ?? []).filter(Boolean).slice(0, 100);
+    if (cleanExcludes.length > 0) {
+      const placeholders = cleanExcludes.map(() => `$${idx++}`).join(', ');
+      where.push(`id NOT IN (${placeholders})`);
+      values.push(...cleanExcludes);
+    }
+
+    const orderBy = params.mode === 'storm' ? 'rating ASC, random()' : 'random()';
+    values.push(limit);
+
+    const sql = `
+      SELECT id, fen, moves_uci, rating, rating_deviation, popularity, nb_plays, themes, game_url, opening_tags
+      FROM puzzles_v
+      WHERE ${where.join(' AND ')}
+      ORDER BY ${orderBy}
+      LIMIT $${idx}
+    `;
+
+    let rows = await this.queryAll(sql, values);
+
+    // Relax bounds gracefully if exact slice returned 0
+    if (rows.length === 0) {
+      rows = await this.queryAll(
+        `
+        SELECT id, fen, moves_uci, rating, rating_deviation, popularity, nb_plays, themes, game_url, opening_tags
+        FROM puzzles_v
+        WHERE rating >= $1 AND rating <= $2
+        ORDER BY random()
+        LIMIT $3
+      `,
+        [Math.max(400, params.minRating - 300), Math.min(2800, params.maxRating + 300), limit]
+      );
+    }
+
+    return {
+      puzzles: rows.map(mapPuzzleRow),
+      queryMs: Number((performance.now() - t0).toFixed(2)),
+    };
+  }
+
+  async sampleWoodpeckerPuzzles(params: {
+    count: number;
+    minRating: number;
+    maxRating: number;
+    themes?: string[];
+  }): Promise<PuzzleRecord[]> {
+    await this.ensureReady();
+    if (!this.puzzlesReady) return [];
+
+    const count = Math.max(5, Math.min(300, params.count));
+    const where: string[] = ['rating >= $1', 'rating <= $2'];
+    const values: Array<string | number> = [params.minRating, params.maxRating];
+    let idx = 3;
+
+    const cleanThemes = (params.themes ?? [])
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+    if (cleanThemes.length > 0) {
+      const checks = cleanThemes.map(() => `list_contains(string_split(themes, ' '), $${idx++})`);
+      where.push(`(${checks.join(' OR ')})`);
+      values.push(...cleanThemes);
+    }
+
+    values.push(count);
+    const rows = await this.queryAll(
+      `
+      SELECT id, fen, moves_uci, rating, rating_deviation, popularity, nb_plays, themes, game_url, opening_tags
+      FROM puzzles_v
+      WHERE ${where.join(' AND ')}
+      ORDER BY random()
+      LIMIT $${idx}
+    `,
+      values
+    );
+
+    return rows.map(mapPuzzleRow);
+  }
+
+  async getPuzzlesByIds(ids: string[]): Promise<PuzzleRecord[]> {
+    await this.ensureReady();
+    if (!this.puzzlesReady || ids.length === 0) return [];
+
+    const cleanIds = ids.slice(0, 400);
+    const placeholders = cleanIds.map((_, i) => `$${i + 1}`).join(', ');
+    const rows = await this.queryAll(
+      `
+      SELECT id, fen, moves_uci, rating, rating_deviation, popularity, nb_plays, themes, game_url, opening_tags
+      FROM puzzles_v
+      WHERE id IN (${placeholders})
+    `,
+      cleanIds
+    );
+
+    const byId = new Map(rows.map((r) => [String(r.id), mapPuzzleRow(r)]));
+    return cleanIds.map((id) => byId.get(id)).filter((p): p is PuzzleRecord => Boolean(p));
+  }
+
+  async getEcoCount(): Promise<number> {
+    await this.ensureReady();
+    if (!this.ecoReady) return 0;
+    if (this.cachedEcoCount !== null) return this.cachedEcoCount;
+    const rows = await this.queryAll('SELECT COUNT(*)::INTEGER AS cnt FROM eco_v');
+    this.cachedEcoCount = Number(rows[0]?.cnt ?? 0);
+    return this.cachedEcoCount;
+  }
+
+  async lookupEcoByEpd(epd: string): Promise<{ opening: EcoOpening | null; queryMs: number }> {
+    const t0 = performance.now();
+    await this.ensureReady();
+    if (!this.ecoReady || !epd) {
+      return { opening: null, queryMs: 0 };
+    }
+    const rows = await this.queryAll(
+      'SELECT eco, name, name_es, pgn, uci, epd FROM eco_v WHERE epd = $1 LIMIT 1',
+      [epd]
+    );
+    return {
+      opening: rows[0] ? mapEcoRow(rows[0]) : null,
+      queryMs: Number((performance.now() - t0).toFixed(2)),
+    };
+  }
+
+  async lookupEcoBatchByEpds(epds: string[]): Promise<Map<string, EcoOpening>> {
+    await this.ensureReady();
+    const map = new Map<string, EcoOpening>();
+    if (!this.ecoReady || epds.length === 0) return map;
+
+    const unique = [...new Set(epds)].slice(0, 60);
+    const placeholders = unique.map((_, i) => `$${i + 1}`).join(', ');
+    const rows = await this.queryAll(
+      `SELECT eco, name, name_es, pgn, uci, epd FROM eco_v WHERE epd IN (${placeholders})`,
+      unique
+    );
+    for (const r of rows) {
+      const opening = mapEcoRow(r);
+      if (!map.has(opening.epd)) {
+        map.set(opening.epd, opening);
+      }
+    }
+    return map;
+  }
+
+  async searchEco(params: {
+    q?: string;
+    eco?: string;
+    limit?: number;
+  }): Promise<{ openings: EcoOpening[]; totalCount: number; queryMs: number }> {
+    const t0 = performance.now();
+    await this.ensureReady();
+    if (!this.ecoReady) {
+      return { openings: [], totalCount: 0, queryMs: 0 };
+    }
+
+    const limit = Math.max(1, Math.min(100, params.limit ?? 30));
+    const where: string[] = [];
+    const values: Array<string | number> = [];
+    let idx = 1;
+
+    if (params.q && params.q.trim().length > 0) {
+      const term = `%${params.q.trim().toLowerCase()}%`;
+      where.push(
+        `(LOWER(name_es) LIKE $${idx} OR LOWER(name) LIKE $${idx + 1} OR LOWER(eco) LIKE $${idx + 2})`
+      );
+      values.push(term, term, term);
+      idx += 3;
+    }
+
+    if (params.eco && params.eco.trim().length > 0) {
+      where.push(`UPPER(eco) LIKE $${idx}`);
+      values.push(`${params.eco.trim().toUpperCase()}%`);
+      idx++;
+    }
+
+    const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    const countRows = await this.queryAll(
+      `SELECT COUNT(*)::INTEGER AS cnt FROM eco_v ${whereClause}`,
+      values
+    );
+    const totalCount = Number(countRows[0]?.cnt ?? 0);
+
+    const rows = await this.queryAll(
+      `SELECT eco, name, name_es, pgn, uci, epd FROM eco_v ${whereClause} ORDER BY eco ASC, LENGTH(uci) ASC LIMIT $${idx}`,
+      [...values, limit]
+    );
+
+    return {
+      openings: rows.map(mapEcoRow),
+      totalCount,
+      queryMs: Number((performance.now() - t0).toFixed(2)),
+    };
+  }
+
+  async close(): Promise<void> {
+    if (this.conn) {
+      this.conn.closeSync();
+      this.conn = null;
+    }
+    if (this.instance) {
+      this.instance.closeSync();
+      this.instance = null;
+    }
+    this.initPromise = null;
+  }
+}
+
+export const duckdb = new DuckDbAnalytics();

@@ -1,0 +1,23 @@
+{
+  "name": "@escaque/desktop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "DevandChess native Windows WebView2 desktop shell powered by Electrobun 2.0.8",
+  "homepage": "https://chess.devand.net",
+  "scripts": {
+    "prepare:devkit": "electrobun prepare",
+    "dev": "electrobun dev",
+    "run:desktop": "electrobun run",
+    "build": "electrobun build",
+    "build:stable": "electrobun build --env=stable",
+    "typecheck": "electrobun prepare && tsc --noEmit"
+  },
+  "dependencies": {
+    "electrobun": "2.0.8"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.2"
+  }
+}

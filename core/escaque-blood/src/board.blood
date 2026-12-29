@@ -1,0 +1,725 @@
+namespace escaque_blood.board
+
+// Piece codes (0 = empty; 1..12 match Zobrist index order + 1: P,N,B,R,Q,K,p,n,b,r,q,k).
+pub const EMPTY: u8 = 0
+pub const WP: u8 = 1
+pub const WN: u8 = 2
+pub const WB: u8 = 3
+pub const WR: u8 = 4
+pub const WQ: u8 = 5
+pub const WK: u8 = 6
+pub const BP: u8 = 7
+pub const BN: u8 = 8
+pub const BB: u8 = 9
+pub const BR: u8 = 10
+pub const BQ: u8 = 11
+pub const BK: u8 = 12
+
+pub struct InvalidFen {
+    pub message: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct CastlingRights {
+    pub wk: bool
+    pub wq: bool
+    pub bk: bool
+    pub bq: bool
+}
+
+pub struct Board {
+    pub squares: [u8; 64]
+    pub side_to_move: u8
+    pub castling: CastlingRights
+    pub en_passant: str
+    pub ep_file: Option<u64>
+    pub halfmove_clock: u64
+    pub fullmove_number: u64
+    pub white_king_sq: u64
+    pub black_king_sq: u64
+    pub placement: str
+    pub castling_str: str
+}
+
+@derive(Copy, Eq, Show)
+pub struct MaterialInfo {
+    pub white: u64
+    pub black: u64
+    pub diff: i64
+}
+
+@derive(Copy, Eq, Show)
+pub struct CheckInfo {
+    pub white: bool
+    pub black: bool
+}
+
+pub struct KingSafetySide {
+    pub square: str
+    pub castled: bool
+    pub pawn_shield: u64
+    pub exposed: bool
+}
+
+pub struct KingSafetyInfo {
+    pub white: KingSafetySide
+    pub black: KingSafetySide
+}
+
+pub struct HangingPiece {
+    pub square: str
+    pub color: str
+    pub piece: str
+    pub value: u64
+    pub status: str
+    pub attackers: Vec<str>
+    pub defenders: Vec<str>
+}
+
+@derive(Copy, Eq, Show)
+pub struct AttackedSquares {
+    pub white_count: u64
+    pub black_count: u64
+}
+
+pub struct BoardInspection {
+    pub valid: bool
+    pub side_to_move: str
+    pub castling: CastlingRights
+    pub en_passant: str
+    pub halfmove_clock: u64
+    pub fullmove_number: u64
+    pub phase: str
+    pub piece_count: u64
+    pub material: MaterialInfo
+    pub in_check: CheckInfo
+    pub king_safety: KingSafetyInfo
+    pub hanging_pieces: Vec<HangingPiece>
+    pub attacked_squares: AttackedSquares
+}
+
+priv fn split_ascii_ws(s: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let len = s.len()
+    let start: u64 = 0
+    let in_tok = false
+    for i in 0..len {
+        let b = s.byte(i)
+        let ws = b == ' ' || b == '\t' || b == '\r' || b == '\n'
+        if ws {
+            if in_tok {
+                let sl: view str = s[start..i]
+                parts.push(sl.to_owned())
+                in_tok = false
+            }
+        } else if !in_tok {
+            start = i
+            in_tok = true
+        }
+    }
+    if in_tok {
+        let sl: view str = s[start..len]
+        parts.push(sl.to_owned())
+    }
+    parts
+}
+
+priv fn char_to_piece(ch: u8) -> u8 {
+    match ch {
+        'P' => WP
+        'N' => WN
+        'B' => WB
+        'R' => WR
+        'Q' => WQ
+        'K' => WK
+        'p' => BP
+        'n' => BN
+        'b' => BB
+        'r' => BR
+        'q' => BQ
+        'k' => BK
+        _ => 255
+    }
+}
+
+priv fn is_white_piece(p: u8) -> bool {
+    p >= WP && p <= WK
+}
+
+priv fn is_black_piece(p: u8) -> bool {
+    p >= BP && p <= BK
+}
+
+priv fn piece_value(p: u8) -> u64 {
+    match p {
+        WP | BP => 1
+        WN | BN | WB | BB => 3
+        WR | BR => 5
+        WQ | BQ => 9
+        _ => 0
+    }
+}
+
+// Trade value when evaluating whether a defended piece is attacked by a lesser piece.
+// A king cannot capture a defended piece, so its attacker trade value exceeds a queen.
+priv fn attacker_trade_value(p: u8) -> u64 {
+    match p {
+        WP | BP => 1
+        WN | BN | WB | BB => 3
+        WR | BR => 5
+        WQ | BQ => 9
+        WK | BK => 100
+        _ => 100
+    }
+}
+
+priv fn piece_letter_lower(p: u8) -> str {
+    match p {
+        WP | BP => "p"
+        WN | BN => "n"
+        WB | BB => "b"
+        WR | BR => "r"
+        WQ | BQ => "q"
+        WK | BK => "k"
+        _ => ""
+    }
+}
+
+pub fn square_name(sq: u64) -> str {
+    let rank = sq / 8
+    let file = sq % 8
+    let b = std.bytes.Bytes.with_capacity(2)
+    b.push_byte('a' + file.to_u8())
+    b.push_byte('1' + rank.to_u8())
+    b.into_str_lossy()
+}
+
+pub fn parse_fen(raw_fen: str) -> Board fails { InvalidFen } {
+    let fen = raw_fen.trim()
+    if fen.is_empty() {
+        fail InvalidFen { message: "FEN vacío" }
+    }
+    let fields = split_ascii_ws(fen)
+    if fields.len() < 4 || fields.len() > 6 {
+        fail InvalidFen { message: "El FEN debe tener entre 4 y 6 campos" }
+    }
+
+    let placement = fields[0].clone()
+    let ranks = placement.split("/")
+    if ranks.len() != 8 {
+        fail InvalidFen { message: "La distribución del tablero debe tener exactamente 8 filas" }
+    }
+
+    let squares: [u8; 64] = [0; 64]
+    let white_kings: u64 = 0
+    let black_kings: u64 = 0
+    let white_king_sq: u64 = 0
+    let black_king_sq: u64 = 0
+
+    for r_idx in 0..8 {
+        let rank: u64 = 7 - r_idx
+        let row = ranks[r_idx].clone()
+        if row.is_empty() {
+            fail InvalidFen { message: "Fila vacía en el FEN" }
+        }
+        let file: u64 = 0
+        for i in 0..row.len() {
+            let ch = row.byte(i)
+            if ch >= '1' && ch <= '8' {
+                let skip = (ch - '0').to_u64()
+                if file + skip > 8 {
+                    fail InvalidFen { message: "Una fila del FEN excede 8 columnas" }
+                }
+                file += skip
+            } else {
+                let p = char_to_piece(ch)
+                if p == 255 {
+                    fail InvalidFen { message: "Carácter de pieza inválido en el FEN" }
+                }
+                if file >= 8 {
+                    fail InvalidFen { message: "Una fila del FEN excede 8 columnas" }
+                }
+                let sq = rank * 8 + file
+                squares[sq] = p
+                if p == WK {
+                    white_kings += 1
+                    white_king_sq = sq
+                } else if p == BK {
+                    black_kings += 1
+                    black_king_sq = sq
+                }
+                file += 1
+            }
+        }
+        if file != 8 {
+            fail InvalidFen { message: "Cada fila del FEN debe sumar exactamente 8 columnas" }
+        }
+    }
+
+    if white_kings != 1 {
+        fail InvalidFen { message: "El FEN debe contener exactamente un rey blanco (K)" }
+    }
+    if black_kings != 1 {
+        fail InvalidFen { message: "El FEN debe contener exactamente un rey negro (k)" }
+    }
+
+    let side_field = fields[1].clone()
+    let side_to_move: u8 = if side_field == "w" {
+        0
+    } else if side_field == "b" {
+        1
+    } else {
+        fail InvalidFen { message: "El turno del FEN debe ser 'w' o 'b'" }
+    }
+
+    let castling_field = fields[2].clone()
+    let wk = false
+    let wq = false
+    let bk = false
+    let bq = false
+    if castling_field != "-" {
+        if castling_field.is_empty() || castling_field.len() > 4 {
+            fail InvalidFen { message: "Campo de enroque inválido en el FEN" }
+        }
+        for i in 0..castling_field.len() {
+            let ch = castling_field.byte(i)
+            match ch {
+                'K' => {
+                    if wk { fail InvalidFen { message: "Derecho de enroque duplicado en el FEN" } }
+                    wk = true
+                }
+                'Q' => {
+                    if wq { fail InvalidFen { message: "Derecho de enroque duplicado en el FEN" } }
+                    wq = true
+                }
+                'k' => {
+                    if bk { fail InvalidFen { message: "Derecho de enroque duplicado en el FEN" } }
+                    bk = true
+                }
+                'q' => {
+                    if bq { fail InvalidFen { message: "Derecho de enroque duplicado en el FEN" } }
+                    bq = true
+                }
+                _ => fail InvalidFen { message: "Carácter inválido en el campo de enroque del FEN" }
+            }
+        }
+    }
+    let castling_canon = ""
+    if wk { castling_canon.push("K") }
+    if wq { castling_canon.push("Q") }
+    if bk { castling_canon.push("k") }
+    if bq { castling_canon.push("q") }
+    if castling_canon.is_empty() {
+        castling_canon.push("-")
+    }
+
+    let ep_field = fields[3].clone()
+    let ep_file: Option<u64> = if ep_field == "-" {
+        .None
+    } else {
+        if ep_field.len() != 2 {
+            fail InvalidFen { message: "Casilla de captura al paso inválida en el FEN" }
+        }
+        let fc = ep_field.byte(0)
+        let rc = ep_field.byte(1)
+        if fc < 'a' || fc > 'h' || (rc != '3' && rc != '6') {
+            fail InvalidFen { message: "Casilla de captura al paso inválida en el FEN" }
+        }
+        .Some((fc - 'a').to_u64())
+    }
+
+    let halfmove_clock: u64 = if fields.len() >= 5 {
+        try {
+            std.num.parse_u64(fields[4])?
+        } catch {
+            std.Malformed { .. } => fail InvalidFen { message: "Contador de medias jugadas inválido en el FEN" }
+            std.Overflow { .. } => fail InvalidFen { message: "Contador de medias jugadas fuera de rango" }
+        }
+    } else {
+        0
+    }
+
+    let fullmove_number: u64 = if fields.len() >= 6 {
+        let fm = try {
+            std.num.parse_u64(fields[5])?
+        } catch {
+            std.Malformed { .. } => fail InvalidFen { message: "Número de jugada inválido en el FEN" }
+            std.Overflow { .. } => fail InvalidFen { message: "Número de jugada fuera de rango" }
+        }
+        if fm == 0 {
+            fail InvalidFen { message: "El número de jugada del FEN debe ser >= 1" }
+        }
+        fm
+    } else {
+        1
+    }
+
+    Board {
+        squares
+        side_to_move
+        castling: CastlingRights { wk, wq, bk, bq }
+        en_passant: ep_field
+        ep_file
+        halfmove_clock
+        fullmove_number
+        white_king_sq
+        black_king_sq
+        placement
+        castling_str: castling_canon
+    }
+}
+
+priv fn scan_ray(
+    squares: [u8; 64],
+    tr: i64,
+    tf: i64,
+    dr: i64,
+    df: i64,
+    p1: u8,
+    p2: u8,
+    mut out: Vec<u64>,
+) {
+    let r = tr + dr
+    let f = tf + df
+    while r >= 0 && r < 8 && f >= 0 && f < 8 {
+        let sq = (r * 8 + f).to_u64()
+        let occ = squares[sq]
+        if occ != EMPTY {
+            if occ == p1 || occ == p2 {
+                out.push(sq)
+            }
+            break
+        }
+        r += dr
+        f += df
+    }
+}
+
+/// Returns all squares containing pieces of `by_white` that directly attack or defend `target_sq`.
+pub fn attackers_on_square(squares: [u8; 64], target_sq: u64, by_white: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let tr: i64 = (target_sq / 8).to_i64()
+    let tf: i64 = (target_sq % 8).to_i64()
+
+    // 1. Pawns
+    let pawn_code = if by_white { WP } else { BP }
+    let pawn_rank = if by_white { tr - 1 } else { tr + 1 }
+    if pawn_rank >= 0 && pawn_rank < 8 {
+        if tf - 1 >= 0 {
+            let sq = (pawn_rank * 8 + (tf - 1)).to_u64()
+            if squares[sq] == pawn_code {
+                out.push(sq)
+            }
+        }
+        if tf + 1 < 8 {
+            let sq = (pawn_rank * 8 + (tf + 1)).to_u64()
+            if squares[sq] == pawn_code {
+                out.push(sq)
+            }
+        }
+    }
+
+    // 2. Knights
+    let knight_code = if by_white { WN } else { BN }
+    let kdr: [i64; 8] = [-2, -2, -1, -1, 1, 1, 2, 2]
+    let kdf: [i64; 8] = [-1, 1, -2, 2, -2, 2, -1, 1]
+    for i in 0..8 {
+        let r = tr + kdr[i]
+        let f = tf + kdf[i]
+        if r >= 0 && r < 8 && f >= 0 && f < 8 {
+            let sq = (r * 8 + f).to_u64()
+            if squares[sq] == knight_code {
+                out.push(sq)
+            }
+        }
+    }
+
+    // 3. Kings
+    let king_code = if by_white { WK } else { BK }
+    let gdr: [i64; 8] = [-1, -1, -1, 0, 0, 1, 1, 1]
+    let gdf: [i64; 8] = [-1, 0, 1, -1, 1, -1, 0, 1]
+    for i in 0..8 {
+        let r = tr + gdr[i]
+        let f = tf + gdf[i]
+        if r >= 0 && r < 8 && f >= 0 && f < 8 {
+            let sq = (r * 8 + f).to_u64()
+            if squares[sq] == king_code {
+                out.push(sq)
+            }
+        }
+    }
+
+    // 4. Bishops / Queens (diagonals)
+    let bishop_code = if by_white { WB } else { BB }
+    let queen_code = if by_white { WQ } else { BQ }
+    scan_ray(squares, tr, tf, -1, -1, bishop_code, queen_code, mut out)
+    scan_ray(squares, tr, tf, -1, 1, bishop_code, queen_code, mut out)
+    scan_ray(squares, tr, tf, 1, -1, bishop_code, queen_code, mut out)
+    scan_ray(squares, tr, tf, 1, 1, bishop_code, queen_code, mut out)
+
+    // 5. Rooks / Queens (orthogonals)
+    let rook_code = if by_white { WR } else { BR }
+    scan_ray(squares, tr, tf, -1, 0, rook_code, queen_code, mut out)
+    scan_ray(squares, tr, tf, 1, 0, rook_code, queen_code, mut out)
+    scan_ray(squares, tr, tf, 0, -1, rook_code, queen_code, mut out)
+    scan_ray(squares, tr, tf, 0, 1, rook_code, queen_code, mut out)
+
+    out.sort()
+    out
+}
+
+priv fn eval_king_safety(
+    squares: [u8; 64],
+    king_sq: u64,
+    is_white: bool,
+    fullmove_number: u64,
+    phase: str,
+) -> KingSafetySide {
+    let kr = (king_sq / 8).to_i64()
+    let kf = (king_sq % 8).to_i64()
+    let home_rank: i64 = if is_white { 0 } else { 7 }
+    let castled = kr == home_rank && (kf == 1 || kf == 2 || kf == 6 || kf == 7)
+
+    let shield_rank = if is_white { kr + 1 } else { kr - 1 }
+    let own_pawn = if is_white { WP } else { BP }
+    let pawn_shield: u64 = 0
+    if shield_rank >= 0 && shield_rank < 8 {
+        let f_start = if kf > 0 { kf - 1 } else { 0 }
+        let f_end = if kf < 7 { kf + 1 } else { 7 }
+        let f = f_start
+        while f <= f_end {
+            let sq = (shield_rank * 8 + f).to_u64()
+            if squares[sq] == own_pawn {
+                pawn_shield += 1
+            }
+            f += 1
+        }
+    }
+
+    let exposed = (!castled && fullmove_number >= 10 && phase != "endgame") || (castled && pawn_shield <= 1)
+
+    KingSafetySide {
+        square: square_name(king_sq)
+        castled
+        pawn_shield
+        exposed
+    }
+}
+
+priv fn check_hanging_square(
+    squares: [u8; 64],
+    sq: u64,
+    p: u8,
+    white_piece: bool,
+    atk_sqs: Vec<u64>,
+    def_sqs: Vec<u64>,
+    mut hanging: Vec<HangingPiece>,
+) {
+    if atk_sqs.is_empty() {
+        return
+    }
+    let p_val = piece_value(p)
+    let min_atk_val: u64 = 100
+    for asq in atk_sqs {
+        let av = attacker_trade_value(squares[asq])
+        if av < min_atk_val {
+            min_atk_val = av
+        }
+    }
+    let status = if def_sqs.is_empty() {
+        "undefended"
+    } else if min_atk_val < p_val {
+        "underdefended"
+    } else {
+        ""
+    }
+    if status.is_empty() {
+        return
+    }
+    let atk_names = Vec.with_capacity<str>(atk_sqs.len())
+    for asq in atk_sqs {
+        atk_names.push(square_name(asq))
+    }
+    let def_names = Vec.with_capacity<str>(def_sqs.len())
+    for dsq in def_sqs {
+        def_names.push(square_name(dsq))
+    }
+    hanging.push(HangingPiece {
+        square: square_name(sq)
+        color: if white_piece { "w" } else { "b" }
+        piece: piece_letter_lower(p)
+        value: p_val
+        status
+        attackers: atk_names
+        defenders: def_names
+    })
+}
+
+pub fn inspect_board(b: Board) -> BoardInspection {
+    let white_mat: u64 = 0
+    let black_mat: u64 = 0
+    let white_non_pawn: u64 = 0
+    let black_non_pawn: u64 = 0
+    let white_queens: u64 = 0
+    let black_queens: u64 = 0
+    let piece_count: u64 = 0
+
+    for sq in 0..64 {
+        let p = b.squares[sq]
+        if p != EMPTY {
+            piece_count += 1
+            let val = piece_value(p)
+            if is_white_piece(p) {
+                white_mat += val
+                if p != WP && p != WK {
+                    white_non_pawn += val
+                }
+                if p == WQ {
+                    white_queens += 1
+                }
+            } else if is_black_piece(p) {
+                black_mat += val
+                if p != BP && p != BK {
+                    black_non_pawn += val
+                }
+                if p == BQ {
+                    black_queens += 1
+                }
+            }
+        }
+    }
+
+    let non_pawn_total = white_non_pawn + black_non_pawn
+    let phase = if non_pawn_total <= 24 || (white_queens == 0 && black_queens == 0 && non_pawn_total <= 28) {
+        "endgame"
+    } else if b.fullmove_number <= 10 && piece_count >= 28 {
+        "opening"
+    } else {
+        "middlegame"
+    }
+
+    let white_in_check = !attackers_on_square(b.squares, b.white_king_sq, false).is_empty()
+    let black_in_check = !attackers_on_square(b.squares, b.black_king_sq, true).is_empty()
+
+    let white_king_safety = eval_king_safety(b.squares, b.white_king_sq, true, b.fullmove_number, phase)
+    let black_king_safety = eval_king_safety(b.squares, b.black_king_sq, false, b.fullmove_number, phase)
+
+    let white_attacked_count: u64 = 0
+    let black_attacked_count: u64 = 0
+    let hanging: Vec<HangingPiece> = []
+
+    for sq in 0..64 {
+        let w_atks = attackers_on_square(b.squares, sq, true)
+        let b_atks = attackers_on_square(b.squares, sq, false)
+        if !w_atks.is_empty() {
+            white_attacked_count += 1
+        }
+        if !b_atks.is_empty() {
+            black_attacked_count += 1
+        }
+
+        let p = b.squares[sq]
+        if p != EMPTY && p != WK && p != BK {
+            let white_piece = is_white_piece(p)
+            if white_piece {
+                check_hanging_square(b.squares, sq, p, true, b_atks, w_atks, mut hanging)
+            } else {
+                check_hanging_square(b.squares, sq, p, false, w_atks, b_atks, mut hanging)
+            }
+        }
+    }
+
+    let side_str = if b.side_to_move == 0 { "w" } else { "b" }
+    let mat_diff: i64 = white_mat.to_i64() - black_mat.to_i64()
+
+    BoardInspection {
+        valid: true
+        side_to_move: side_str
+        castling: b.castling
+        en_passant: b.en_passant.clone()
+        halfmove_clock: b.halfmove_clock
+        fullmove_number: b.fullmove_number
+        phase
+        piece_count
+        material: MaterialInfo { white: white_mat, black: black_mat, diff: mat_diff }
+        in_check: CheckInfo { white: white_in_check, black: black_in_check }
+        king_safety: KingSafetyInfo { white: white_king_safety, black: black_king_safety }
+        hanging_pieces: hanging
+        attacked_squares: AttackedSquares {
+            white_count: white_attacked_count
+            black_count: black_attacked_count
+        }
+    }
+}
+
+pub fn inspect_fen(fen: str) -> BoardInspection fails { InvalidFen } {
+    let b = parse_fen(fen)?
+    inspect_board(b)
+}
+
+priv fn write_king_safety_side(mut w: std.json.Writer, ks: KingSafetySide) {
+    w.object { w =>
+        w.field_str("square", ks.square)
+        w.field_bool("castled", ks.castled)
+        w.field_u64("pawnShield", ks.pawn_shield)
+        w.field_bool("exposed", ks.exposed)
+    }
+}
+
+pub fn write_inspection(mut w: std.json.Writer, info: BoardInspection) {
+    w.object { w =>
+        w.field_bool("valid", info.valid)
+        w.field_str("sideToMove", info.side_to_move)
+        w.field_object("castling") { w =>
+            w.field_bool("wK", info.castling.wk)
+            w.field_bool("wQ", info.castling.wq)
+            w.field_bool("bK", info.castling.bk)
+            w.field_bool("bQ", info.castling.bq)
+        }
+        w.field_str("enPassant", info.en_passant)
+        w.field_u64("halfmoveClock", info.halfmove_clock)
+        w.field_u64("fullmoveNumber", info.fullmove_number)
+        w.field_str("phase", info.phase)
+        w.field_u64("pieceCount", info.piece_count)
+        w.field_object("material") { w =>
+            w.field_u64("white", info.material.white)
+            w.field_u64("black", info.material.black)
+            w.field_i64("diff", info.material.diff)
+        }
+        w.field_object("inCheck") { w =>
+            w.field_bool("white", info.in_check.white)
+            w.field_bool("black", info.in_check.black)
+        }
+        w.field_object("kingSafety") { w =>
+            w.key("white")
+            write_king_safety_side(mut w, info.king_safety.white)
+            w.key("black")
+            write_king_safety_side(mut w, info.king_safety.black)
+        }
+        w.field_array("hangingPieces") { w =>
+            for hp in info.hanging_pieces {
+                w.object { w =>
+                    w.field_str("square", hp.square)
+                    w.field_str("color", hp.color)
+                    w.field_str("piece", hp.piece)
+                    w.field_u64("value", hp.value)
+                    w.field_str("status", hp.status)
+                    w.field_array("attackers") { w =>
+                        for sq in hp.attackers {
+                            w.str(sq)
+                        }
+                    }
+                    w.field_array("defenders") { w =>
+                        for sq in hp.defenders {
+                            w.str(sq)
+                        }
+                    }
+                }
+            }
+        }
+        w.field_object("attackedSquares") { w =>
+            w.field_u64("whiteCount", info.attacked_squares.white_count)
+            w.field_u64("blackCount", info.attacked_squares.black_count)
+        }
+    }
+}

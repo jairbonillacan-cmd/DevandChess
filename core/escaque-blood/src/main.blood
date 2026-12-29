@@ -1,0 +1,686 @@
+namespace escaque_blood
+
+pub const ENGINE_NAME: str = "escaque-blood"
+pub const ENGINE_VERSION: str = "1.0.0"
+pub const BLOOD_VERSION: str = "0.0.26"
+pub const TARGET_TRIPLE: str = "x86_64-windows"
+
+struct DispatchOutcome {
+    ok: bool
+    quit: bool
+    json: str
+}
+
+priv fn make_error_json(id: Option<str>, cmd: str, code: str, message: str) -> str {
+    let w = std.json.Writer.new()
+    w.object { w =>
+        w.field_bool("ok", false)
+        if id is .Some(rid) {
+            w.field_str("id", rid)
+        }
+        w.field_str("cmd", cmd)
+        w.field_object("error") { w =>
+            w.field_str("code", code)
+            w.field_str("message", message)
+        }
+    }
+    std.json.Writer.finish(move w)
+}
+
+priv fn opt_non_null_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    let found = c.opt_field(key)?
+    if found is .Some(val) {
+        if val.kind()? is .Null {
+            .None
+        } else {
+            .Some(val)
+        }
+    } else {
+        .None
+    }
+}
+
+priv fn cursor_to_i64(c: std.json.Cursor) -> i64 fails { std.json.Bad } {
+    try {
+        c.as_i64()?
+    } catch {
+        std.json.Bad { .. } => c.as_f64()?.to_i64()
+    }
+}
+
+priv fn parse_id(root: std.json.Cursor) -> Option<str> {
+    try {
+        let f = opt_non_null_field(root, "id")?
+        if f is .Some(v) {
+            match v.kind()? {
+                .Str => .Some(v.as_str()?)
+                .Number => {
+                    let n = cursor_to_i64(v)?
+                    .Some("$n")
+                }
+                _ => .None
+            }
+        } else {
+            .None
+        }
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}
+
+priv fn handle_health(id: Option<str>) -> DispatchOutcome {
+    let w = std.json.Writer.new()
+    w.object { w =>
+        w.field_bool("ok", true)
+        if id is .Some(rid) {
+            w.field_str("id", rid)
+        }
+        w.field_str("cmd", "health")
+        w.field_object("data") { w =>
+            w.field_str("engine", ENGINE_NAME)
+            w.field_str("version", ENGINE_VERSION)
+            w.field_str("bloodVersion", BLOOD_VERSION)
+            w.field_str("target", TARGET_TRIPLE)
+            w.field_array("commands") { w =>
+                w.str("health")
+                w.str("notation")
+                w.str("inspect-fen")
+                w.str("metrics")
+                w.str("zobrist")
+                w.str("coach")
+            }
+        }
+    }
+    DispatchOutcome { ok: true, quit: false, json: std.json.Writer.finish(move w) }
+}
+
+priv fn handle_notation(id: Option<str>, payload: std.json.Cursor) -> DispatchOutcome {
+    let direction = try {
+        let df = opt_non_null_field(payload, "direction")?
+        if df is .Some(v) {
+            v.as_str()?
+        } else {
+            return DispatchOutcome {
+                ok: false
+                quit: false
+                json: make_error_json(id, "notation", "INVALID_ARGS", "Falta el campo requerido 'direction' ('en_to_es' o 'es_to_en')")
+            }
+        }
+    } catch {
+        std.json.Bad { .. } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "notation", "INVALID_ARGS", "El campo 'direction' debe ser una cadena")
+        }
+    }
+
+    let moves: Vec<str> = []
+    let has_moves_source = false
+    let parse_ok = try {
+        let mf = opt_non_null_field(payload, "moves")?
+        if mf is .Some(arr) {
+            if !(arr.kind()? is .Array) {
+                return DispatchOutcome {
+                    ok: false
+                    quit: false
+                    json: make_error_json(id, "notation", "INVALID_ARGS", "El campo 'moves' debe ser un arreglo de cadenas")
+                }
+            }
+            let iter = arr
+            while iter.next_elem()? is .Some(elem) {
+                moves.push(elem.as_str()?)
+            }
+            has_moves_source = true
+        } else {
+            let sf = opt_non_null_field(payload, "san")?
+            if sf is .Some(s) {
+                let text = s.as_str()?
+                moves = escaque_blood.notation.split_san_tokens(text)
+                has_moves_source = true
+            }
+        }
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+
+    if !parse_ok {
+        return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "notation", "INVALID_ARGS", "Los campos 'moves' o 'san' tienen formato inválido")
+        }
+    }
+    if !has_moves_source {
+        return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "notation", "INVALID_ARGS", "Debes proporcionar 'moves' (arreglo) o 'san' (texto)")
+        }
+    }
+
+    let res = try {
+        escaque_blood.notation.convert_moves(direction, moves)?
+    } catch {
+        escaque_blood.notation.BadDirection { value } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "notation", "INVALID_ARGS", "Dirección inválida '$value': usa 'en_to_es' o 'es_to_en'")
+        }
+    }
+
+    let w = std.json.Writer.new()
+    w.object { w =>
+        w.field_bool("ok", true)
+        if id is .Some(rid) {
+            w.field_str("id", rid)
+        }
+        w.field_str("cmd", "notation")
+        w.key("data")
+        escaque_blood.notation.write_result(mut w, res)
+    }
+    DispatchOutcome { ok: true, quit: false, json: std.json.Writer.finish(move w) }
+}
+
+priv fn handle_inspect_fen(id: Option<str>, payload: std.json.Cursor) -> DispatchOutcome {
+    let fen = try {
+        let ff = opt_non_null_field(payload, "fen")?
+        if ff is .Some(v) {
+            v.as_str()?
+        } else {
+            return DispatchOutcome {
+                ok: false
+                quit: false
+                json: make_error_json(id, "inspect-fen", "INVALID_ARGS", "Falta el campo requerido 'fen'")
+            }
+        }
+    } catch {
+        std.json.Bad { .. } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "inspect-fen", "INVALID_ARGS", "El campo 'fen' debe ser una cadena")
+        }
+    }
+
+    let insp = try {
+        escaque_blood.board.inspect_fen(fen)?
+    } catch {
+        escaque_blood.board.InvalidFen { message } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "inspect-fen", "INVALID_FEN", message)
+        }
+    }
+
+    let w = std.json.Writer.new()
+    w.object { w =>
+        w.field_bool("ok", true)
+        if id is .Some(rid) {
+            w.field_str("id", rid)
+        }
+        w.field_str("cmd", "inspect-fen")
+        w.key("data")
+        escaque_blood.board.write_inspection(mut w, insp)
+    }
+    DispatchOutcome { ok: true, quit: false, json: std.json.Writer.finish(move w) }
+}
+
+priv fn handle_zobrist(id: Option<str>, payload: std.json.Cursor) -> DispatchOutcome {
+    let fen = try {
+        let ff = opt_non_null_field(payload, "fen")?
+        if ff is .Some(v) {
+            v.as_str()?
+        } else {
+            return DispatchOutcome {
+                ok: false
+                quit: false
+                json: make_error_json(id, "zobrist", "INVALID_ARGS", "Falta el campo requerido 'fen'")
+            }
+        }
+    } catch {
+        std.json.Bad { .. } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "zobrist", "INVALID_ARGS", "El campo 'fen' debe ser una cadena")
+        }
+    }
+
+    let res = try {
+        escaque_blood.zobrist.hash_fen(fen)?
+    } catch {
+        escaque_blood.board.InvalidFen { message } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "zobrist", "INVALID_FEN", message)
+        }
+    }
+
+    let w = std.json.Writer.new()
+    w.object { w =>
+        w.field_bool("ok", true)
+        if id is .Some(rid) {
+            w.field_str("id", rid)
+        }
+        w.field_str("cmd", "zobrist")
+        w.key("data")
+        escaque_blood.zobrist.write_result(mut w, res)
+    }
+    DispatchOutcome { ok: true, quit: false, json: std.json.Writer.finish(move w) }
+}
+
+priv fn handle_metrics(id: Option<str>, payload: std.json.Cursor) -> DispatchOutcome {
+    let eval_before_cp: i64 = 0
+    let eval_after_cp: i64 = 0
+    let mate_before: Option<i64> = .None
+    let mate_after: Option<i64> = .None
+    let color = ""
+    let is_best_move = false
+    let is_book = false
+    let is_sacrifice = false
+
+    let parsed = try {
+        if opt_non_null_field(payload, "evalBeforeCp")? is .Some(v) {
+            eval_before_cp = cursor_to_i64(v)?
+        }
+        if opt_non_null_field(payload, "evalAfterCp")? is .Some(v) {
+            eval_after_cp = cursor_to_i64(v)?
+        }
+        if opt_non_null_field(payload, "mateBefore")? is .Some(v) {
+            mate_before = .Some(cursor_to_i64(v)?)
+        }
+        if opt_non_null_field(payload, "mateAfter")? is .Some(v) {
+            mate_after = .Some(cursor_to_i64(v)?)
+        }
+        if opt_non_null_field(payload, "color")? is .Some(v) {
+            color = v.as_str()?
+        }
+        if opt_non_null_field(payload, "isBestMove")? is .Some(v) {
+            is_best_move = v.as_bool()?
+        }
+        if opt_non_null_field(payload, "isBook")? is .Some(v) {
+            is_book = v.as_bool()?
+        }
+        if opt_non_null_field(payload, "isSacrifice")? is .Some(v) {
+            is_sacrifice = v.as_bool()?
+        }
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+
+    if !parsed {
+        return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "metrics", "INVALID_ARGS", "Argumentos numéricos o booleanos inválidos para 'metrics'")
+        }
+    }
+
+    let res = try {
+        escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+            eval_before_cp
+            eval_after_cp
+            mate_before
+            mate_after
+            color
+            is_best_move
+            is_book
+            is_sacrifice
+        })?
+    } catch {
+        escaque_blood.metrics.InvalidMetricsArgs { message } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "metrics", "INVALID_ARGS", message)
+        }
+    }
+
+    let w = std.json.Writer.new()
+    w.object { w =>
+        w.field_bool("ok", true)
+        if id is .Some(rid) {
+            w.field_str("id", rid)
+        }
+        w.field_str("cmd", "metrics")
+        w.key("data")
+        escaque_blood.metrics.write_result(mut w, res)
+    }
+    DispatchOutcome { ok: true, quit: false, json: std.json.Writer.finish(move w) }
+}
+
+priv fn handle_coach(id: Option<str>, payload: std.json.Cursor) -> DispatchOutcome {
+    let fen_before = ""
+    let has_fen_before = false
+    let fen_after: Option<str> = .None
+    let move_san = ""
+    let best_move_san = ""
+    let eval_before_cp: i64 = 0
+    let eval_after_cp: i64 = 0
+    let mate_before: Option<i64> = .None
+    let mate_after: Option<i64> = .None
+    let color: Option<str> = .None
+    let classification: Option<str> = .None
+    let ply: Option<u64> = .None
+    let notation = "es"
+
+    let parsed = try {
+        if opt_non_null_field(payload, "fenBefore")? is .Some(v) {
+            fen_before = v.as_str()?
+            has_fen_before = true
+        }
+        if opt_non_null_field(payload, "fenAfter")? is .Some(v) {
+            fen_after = .Some(v.as_str()?)
+        }
+        if opt_non_null_field(payload, "moveSan")? is .Some(v) {
+            move_san = v.as_str()?
+        }
+        if opt_non_null_field(payload, "bestMoveSan")? is .Some(v) {
+            best_move_san = v.as_str()?
+        }
+        if opt_non_null_field(payload, "evalBeforeCp")? is .Some(v) {
+            eval_before_cp = cursor_to_i64(v)?
+        }
+        if opt_non_null_field(payload, "evalAfterCp")? is .Some(v) {
+            eval_after_cp = cursor_to_i64(v)?
+        }
+        if opt_non_null_field(payload, "mateBefore")? is .Some(v) {
+            mate_before = .Some(cursor_to_i64(v)?)
+        }
+        if opt_non_null_field(payload, "mateAfter")? is .Some(v) {
+            mate_after = .Some(cursor_to_i64(v)?)
+        }
+        if opt_non_null_field(payload, "color")? is .Some(v) {
+            color = .Some(v.as_str()?)
+        }
+        if opt_non_null_field(payload, "classification")? is .Some(v) {
+            classification = .Some(v.as_str()?)
+        }
+        if opt_non_null_field(payload, "ply")? is .Some(v) {
+            ply = .Some(v.as_u64()?)
+        }
+        if opt_non_null_field(payload, "notation")? is .Some(v) {
+            notation = v.as_str()?
+        }
+        true
+    } catch {
+        std.json.Bad { .. } => false
+    }
+
+    if !parsed {
+        return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "coach", "INVALID_ARGS", "Argumentos con tipo inválido para 'coach'")
+        }
+    }
+    if !has_fen_before {
+        return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "coach", "INVALID_ARGS", "Falta el campo requerido 'fenBefore'")
+        }
+    }
+
+    let res = try {
+        escaque_blood.coach.explain(escaque_blood.coach.CoachInput {
+            fen_before
+            fen_after
+            move_san
+            best_move_san
+            eval_before_cp
+            eval_after_cp
+            mate_before
+            mate_after
+            color
+            classification
+            ply
+            notation
+        })?
+    } catch {
+        escaque_blood.board.InvalidFen { message } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "coach", "INVALID_FEN", message)
+        }
+    }
+
+    let w = std.json.Writer.new()
+    w.object { w =>
+        w.field_bool("ok", true)
+        if id is .Some(rid) {
+            w.field_str("id", rid)
+        }
+        w.field_str("cmd", "coach")
+        w.key("data")
+        escaque_blood.coach.write_result(mut w, res)
+    }
+    DispatchOutcome { ok: true, quit: false, json: std.json.Writer.finish(move w) }
+}
+
+priv fn dispatch_with_cursor(id: Option<str>, cmd: str, payload: std.json.Cursor) -> DispatchOutcome {
+    if cmd == "health" {
+        handle_health(id)
+    } else if cmd == "notation" {
+        handle_notation(id, payload)
+    } else if cmd == "inspect-fen" {
+        handle_inspect_fen(id, payload)
+    } else if cmd == "metrics" {
+        handle_metrics(id, payload)
+    } else if cmd == "zobrist" {
+        handle_zobrist(id, payload)
+    } else if cmd == "coach" {
+        handle_coach(id, payload)
+    } else if cmd == "quit" {
+        let w = std.json.Writer.new()
+        w.object { w =>
+            w.field_bool("ok", true)
+            if id is .Some(rid) {
+                w.field_str("id", rid)
+            }
+            w.field_str("cmd", "quit")
+            w.field_object("data") { w =>
+                w.field_bool("bye", true)
+            }
+        }
+        DispatchOutcome { ok: true, quit: true, json: std.json.Writer.finish(move w) }
+    } else {
+        DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, cmd, "UNKNOWN_CMD", "Comando desconocido: '$cmd'")
+        }
+    }
+}
+
+priv fn dispatch_payload_text(id: Option<str>, cmd: str, payload_text: str) -> DispatchOutcome {
+    let trimmed = payload_text.trim()
+    let json_src = if trimmed.is_empty() { "{}" } else { trimmed }
+    let root = std.json.Cursor.new(json_src)
+    let is_obj = try {
+        root.kind()? is .Object
+    } catch {
+        std.json.Bad { .. } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, cmd, "INVALID_JSON", "El payload no es un objeto JSON válido")
+        }
+    }
+    if !is_obj {
+        return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, cmd, "INVALID_JSON", "El payload debe ser un objeto JSON")
+        }
+    }
+    dispatch_with_cursor(id, cmd, root)
+}
+
+priv fn process_ndjson_line(raw_line: str) -> DispatchOutcome {
+    let line = raw_line.trim()
+    let root = std.json.Cursor.new(line)
+    let is_obj = try {
+        root.kind()? is .Object
+    } catch {
+        std.json.Bad { .. } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(.None, "", "INVALID_JSON", "Línea JSON malformada")
+        }
+    }
+    if !is_obj {
+        return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(.None, "", "INVALID_JSON", "Cada solicitud debe ser un objeto JSON")
+        }
+    }
+
+    let id = parse_id(root)
+    let cmd = try {
+        let cf = opt_non_null_field(root, "cmd")?
+        if cf is .Some(v) {
+            v.as_str()?
+        } else {
+            return DispatchOutcome {
+                ok: false
+                quit: false
+                json: make_error_json(id, "", "INVALID_ARGS", "Falta el campo requerido 'cmd'")
+            }
+        }
+    } catch {
+        std.json.Bad { .. } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, "", "INVALID_JSON", "Error al leer el campo 'cmd'")
+        }
+    }
+
+    if cmd == "quit" {
+        return dispatch_with_cursor(id, "quit", root)
+    }
+
+    let payload_opt = try {
+        opt_non_null_field(root, "payload")?
+    } catch {
+        std.json.Bad { .. } => return DispatchOutcome {
+            ok: false
+            quit: false
+            json: make_error_json(id, cmd, "INVALID_JSON", "Error al leer el campo 'payload'")
+        }
+    }
+
+    if payload_opt is .Some(payload_cursor) {
+        let p_obj = try {
+            payload_cursor.kind()? is .Object
+        } catch {
+            std.json.Bad { .. } => false
+        }
+        if !p_obj {
+            return DispatchOutcome {
+                ok: false
+                quit: false
+                json: make_error_json(id, cmd, "INVALID_ARGS", "El campo 'payload' debe ser un objeto JSON")
+            }
+        }
+        dispatch_with_cursor(id, cmd, payload_cursor)
+    } else {
+        // Allows {"id":"1","cmd":"health"} without payload or flat JSON requests.
+        dispatch_with_cursor(id, cmd, root)
+    }
+}
+
+priv fn serve_stdio() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    let quit = false
+    while !quit && std.sys.Stdio.read_in(mut buf)? > 0 {
+        loop () {
+            let nl = std.bytes.find_byte(buf.view_of(), 0, buf.len(), '\n')
+            if nl >= buf.len() {
+                break
+            }
+            let line = std.text.from_utf8_slice(buf.view_of()[0..nl])?
+            buf.consume(nl + 1)
+            let trimmed = line.trim()
+            if !trimmed.is_empty() {
+                let outcome = process_ndjson_line(trimmed)
+                std.sys.Stdio.write_out("${outcome.json}\n")?
+                if outcome.quit {
+                    quit = true
+                    break
+                }
+            }
+            continue()
+        }
+    }
+    if !quit && !buf.is_empty() {
+        let tail = buf.to_str()?.trim()
+        if !tail.is_empty() {
+            let outcome = process_ndjson_line(tail)
+            std.sys.Stdio.write_out("${outcome.json}\n")?
+        }
+    }
+}
+
+priv fn wrap_fen_json(fen: str) -> str {
+    let w = std.json.Writer.new()
+    w.object { w =>
+        w.field_str("fen", fen)
+    }
+    std.json.Writer.finish(move w)
+}
+
+priv fn wrap_notation_json(direction: str, san: str) -> str {
+    let w = std.json.Writer.new()
+    w.object { w =>
+        w.field_str("direction", direction)
+        w.field_str("san", san)
+    }
+    std.json.Writer.finish(move w)
+}
+
+priv fn read_stdin_line_or_empty() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.with_capacity(1024)
+    while std.sys.Stdio.read_in(mut buf)? > 0 {}
+    buf.to_str()?.trim()
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    try {
+        let args = std.os.args()
+        if args.is_empty() {
+            let err = make_error_json(.None, "", "INVALID_ARGS", "Uso: escaque-blood <serve|health|notation|inspect-fen|metrics|zobrist|coach> [json]")
+            std.sys.Stdio.write_out("$err\n")?
+            return 1
+        }
+        let cmd = args[0].trim()
+        if cmd == "serve" {
+            serve_stdio()?
+            return 0
+        }
+
+        let payload_text = if args.len() >= 2 {
+            let arg1 = args[1].trim()
+            if arg1.starts_with("{") {
+                arg1
+            } else if cmd == "inspect-fen" || cmd == "zobrist" {
+                wrap_fen_json(arg1)
+            } else if cmd == "notation" && args.len() >= 3 {
+                wrap_notation_json(arg1, args[2])
+            } else {
+                arg1
+            }
+        } else if cmd == "health" {
+            "{}"
+        } else {
+            let from_in = read_stdin_line_or_empty()?
+            if from_in.is_empty() { "{}" } else { from_in }
+        }
+
+        let outcome = dispatch_payload_text(.None, cmd, payload_text)
+        std.sys.Stdio.write_out("${outcome.json}\n")?
+        if outcome.ok { 0 } else { 1 }
+    } catch {
+        std.sys.IoError { .. } => 1
+        std.Malformed { .. } => 2
+    }
+}

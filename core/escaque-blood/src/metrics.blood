@@ -1,0 +1,134 @@
+namespace escaque_blood.metrics
+
+pub struct InvalidMetricsArgs {
+    pub message: str
+}
+
+pub struct MetricsInput {
+    pub eval_before_cp: i64
+    pub eval_after_cp: i64
+    pub mate_before: Option<i64>
+    pub mate_after: Option<i64>
+    pub color: str
+    pub is_best_move: bool
+    pub is_book: bool
+    pub is_sacrifice: bool
+}
+
+pub struct MetricsResult {
+    pub win_prob_white_before: f64
+    pub win_prob_white_after: f64
+    pub win_prob_loss: f64
+    pub cpl: u64
+    pub accuracy: f64
+    pub classification: str
+    pub is_critical: bool
+}
+
+priv fn effective_cp(cp: i64, mate: Option<i64>) -> i64 {
+    if mate is .Some(m) {
+        if m > 0 {
+            10000
+        } else if m < 0 {
+            -10000
+        } else {
+            cp
+        }
+    } else {
+        cp
+    }
+}
+
+priv fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+priv fn round2(x: f64) -> f64 {
+    let r = std.f64.round(x * 100.0) / 100.0
+    if r == 0.0 { 0.0 } else { r }
+}
+
+/// Calibrated Lichess logistic win probability (0..100) from White's perspective.
+pub fn win_prob_white(cp: i64) -> f64 {
+    let clamped = clamp_f64(cp.to_f64(), -2000.0, 2000.0)
+    50.0 + 50.0 * (2.0 / (1.0 + std.f64.exp(-0.00368208 * clamped)) - 1.0)
+}
+
+pub fn compute(input: MetricsInput) -> MetricsResult fails { InvalidMetricsArgs } {
+    let is_white = if input.color == "w" {
+        true
+    } else if input.color == "b" {
+        false
+    } else {
+        fail InvalidMetricsArgs { message: "El campo 'color' debe ser 'w' o 'b'" }
+    }
+
+    let before = effective_cp(input.eval_before_cp, input.mate_before)
+    let after = effective_cp(input.eval_after_cp, input.mate_after)
+
+    let wp_before = win_prob_white(before)
+    let wp_after = win_prob_white(after)
+
+    let mover_before = if is_white { wp_before } else { 100.0 - wp_before }
+    let mover_after = if is_white { wp_after } else { 100.0 - wp_after }
+
+    let raw_loss = mover_before - mover_after
+    let win_prob_loss = if raw_loss > 0.0 { raw_loss } else { 0.0 }
+
+    let raw_cpl = if is_white { before - after } else { after - before }
+    let cpl: u64 = if raw_cpl > 0 { raw_cpl.to_u64() } else { 0 }
+
+    let raw_acc = 103.1668 * std.f64.exp(-0.04354 * win_prob_loss) - 3.1669
+    let accuracy = clamp_f64(raw_acc, 0.0, 100.0)
+
+    let classification = if input.is_book {
+        "book"
+    } else if input.is_best_move && input.is_sacrifice && mover_after >= 45.0 {
+        "brilliant"
+    } else if input.is_best_move || (win_prob_loss <= 0.5 && cpl <= 10) {
+        "best"
+    } else if win_prob_loss <= 2.0 {
+        "excellent"
+    } else if win_prob_loss <= 5.0 {
+        "good"
+    } else if win_prob_loss <= 10.0 {
+        "inaccuracy"
+    } else if win_prob_loss <= 20.0 {
+        "mistake"
+    } else {
+        "blunder"
+    }
+
+    let is_critical = classification == "mistake"
+        || classification == "blunder"
+        || classification == "brilliant"
+        || win_prob_loss >= 10.0
+
+    MetricsResult {
+        win_prob_white_before: round2(wp_before)
+        win_prob_white_after: round2(wp_after)
+        win_prob_loss: round2(win_prob_loss)
+        cpl
+        accuracy: round2(accuracy)
+        classification
+        is_critical
+    }
+}
+
+pub fn write_result(mut w: std.json.Writer, r: MetricsResult) {
+    w.object { w =>
+        w.field_f64("winProbWhiteBefore", r.win_prob_white_before)
+        w.field_f64("winProbWhiteAfter", r.win_prob_white_after)
+        w.field_f64("winProbLoss", r.win_prob_loss)
+        w.field_u64("cpl", r.cpl)
+        w.field_f64("accuracy", r.accuracy)
+        w.field_str("classification", r.classification)
+        w.field_bool("isCritical", r.is_critical)
+    }
+}

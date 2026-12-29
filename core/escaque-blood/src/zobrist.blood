@@ -1,0 +1,85 @@
+namespace escaque_blood.zobrist
+
+pub const ZOBRIST_SEED: u64 = 0xE5CA00E202600001
+
+pub struct ZobristResult {
+    pub hash_u64: u64
+    pub hash_hex: str
+    pub epd: str
+}
+
+/// Deterministic SplitMix64 step (bit-identical to ARCHITECTURE.md §4.3.5).
+@overflow(wrap)
+priv fn splitmix64_next(mut state: u64) -> u64 {
+    state = state + 0x9E3779B97F4A7C15
+    let z = state
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    z ^ (z >> 31)
+}
+
+priv fn generate_keys() -> Vec<u64> {
+    let keys = Vec.with_capacity<u64>(781)
+    let state: u64 = ZOBRIST_SEED
+    for _ in 0..781 {
+        keys.push(splitmix64_next(mut state))
+    }
+    keys
+}
+
+priv fn format_u64_hex16(v: u64) -> str {
+    let b = std.bytes.Bytes.with_capacity(16)
+    b.push_hex(v, 16, std.enc.Case.Lower)
+    b.into_str_lossy()
+}
+
+pub fn hash_board(b: escaque_blood.board.Board) -> ZobristResult {
+    let keys = generate_keys()
+    let h: u64 = 0
+
+    // 0..767: 12 pieces [P, N, B, R, Q, K, p, n, b, r, q, k] x 64 squares (a1=0..h8=63)
+    for sq in 0..64 {
+        let p = b.squares[sq]
+        if p != escaque_blood.board.EMPTY {
+            let piece_idx = (p - 1).to_u64()
+            h ^= keys[piece_idx * 64 + sq]
+        }
+    }
+
+    // 768: side to move (XOR when black to move)
+    if b.side_to_move == 1 {
+        h ^= keys[768]
+    }
+
+    // 769..772: castling rights [K, Q, k, q]
+    if b.castling.wk { h ^= keys[769] }
+    if b.castling.wq { h ^= keys[770] }
+    if b.castling.bk { h ^= keys[771] }
+    if b.castling.bq { h ^= keys[772] }
+
+    // 773..780: en-passant file [a..h]
+    if b.ep_file is .Some(file) {
+        h ^= keys[773 + file]
+    }
+
+    let side_str = if b.side_to_move == 0 { "w" } else { "b" }
+    let epd = "${b.placement} $side_str ${b.castling_str} ${b.en_passant}"
+
+    ZobristResult {
+        hash_u64: h
+        hash_hex: format_u64_hex16(h)
+        epd
+    }
+}
+
+pub fn hash_fen(fen: str) -> ZobristResult fails { escaque_blood.board.InvalidFen } {
+    let b = escaque_blood.board.parse_fen(fen)?
+    hash_board(b)
+}
+
+pub fn write_result(mut w: std.json.Writer, r: ZobristResult) {
+    w.object { w =>
+        w.field_str("hashHex", r.hash_hex)
+        w.field_str("epd", r.epd)
+    }
+}

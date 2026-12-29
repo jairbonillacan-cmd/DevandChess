@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es-MX" data-theme="obsidian" data-scheme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/png" href="/brand/favicon-64.png" />
+    <link rel="apple-touch-icon" href="/brand/devandchess-logo.png" />
+    <script>
+      (function () {
+        try {
+          var raw =
+            localStorage.getItem('escaque-devand-theme') ||
+            localStorage.getItem('devandchess-theme');
+          var parsed = raw && raw[0] === '{' ? JSON.parse(raw) : { theme: raw };
+          var legacy = localStorage.getItem('escaque-ui-theme');
+          var theme = (parsed && parsed.theme) || 'obsidian';
+          var scheme =
+            (parsed && parsed.scheme) ||
+            (legacy === 'light' || legacy === 'dark' ? legacy : 'dark');
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.dataset.scheme = scheme;
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.setAttribute('content', scheme === 'system' ? 'light dark' : scheme);
+        } catch (_) {
+          document.documentElement.dataset.theme = 'obsidian';
+          document.documentElement.dataset.scheme = 'dark';
+        }
+      })();
+    </script>
+    <title>DevandChess · Entorno de Maestría en Ajedrez</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=Geist+Mono:wght@400;500;600&family=Inter+Tight:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/index.tsx"></script>
+  </body>
+</html>

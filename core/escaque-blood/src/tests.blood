@@ -1,0 +1,480 @@
+namespace escaque_blood.tests
+
+const START_FEN: str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+const E4_E5_NF3_FEN: str = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+
+test "notation converts EN to ES across pieces, castling, promotions, disambiguations and pawns" {
+    let input: Vec<str> = ["Nf3", "exd5", "O-O", "O-O-O", "Qxd5+", "e8=Q#", "Nbd2", "R1e2", "Kf1", "Bb5+"]
+    let res = escaque_blood.notation.convert_moves("en_to_es", input)?
+    assert res.direction == "en_to_es"
+    assert res.moves.len() == 10
+    assert res.moves[0] == "Cf3"
+    assert res.moves[1] == "exd5"
+    assert res.moves[2] == "O-O"
+    assert res.moves[3] == "O-O-O"
+    assert res.moves[4] == "Dxd5+"
+    assert res.moves[5] == "e8=D#"
+    assert res.moves[6] == "Cbd2"
+    assert res.moves[7] == "T1e2"
+    assert res.moves[8] == "Rf1"
+    assert res.moves[9] == "Ab5+"
+    assert res.text == "Cf3 exd5 O-O O-O-O Dxd5+ e8=D# Cbd2 T1e2 Rf1 Ab5+"
+}
+
+test "notation converts ES to EN round-trip accurately" {
+    let es_moves: Vec<str> = ["Cf3", "exd5", "O-O", "Dxd5+", "e8=D+", "Cbd2", "T1e8+", "Rf1", "Ab5!?", "axb8=C#"]
+    let en = escaque_blood.notation.convert_moves("es_to_en", es_moves)?
+    assert en.moves[0] == "Nf3"
+    assert en.moves[1] == "exd5"
+    assert en.moves[2] == "O-O"
+    assert en.moves[3] == "Qxd5+"
+    assert en.moves[4] == "e8=Q+"
+    assert en.moves[5] == "Nbd2"
+    assert en.moves[6] == "R1e8+"
+    assert en.moves[7] == "Kf1"
+    assert en.moves[8] == "Bb5!?"
+    assert en.moves[9] == "axb8=N#"
+
+    let back = escaque_blood.notation.convert_moves("en_to_es", en.moves)?
+    assert back.text == "Cf3 exd5 O-O Dxd5+ e8=D+ Cbd2 T1e8+ Rf1 Ab5!? axb8=C#"
+}
+
+test "notation rejects invalid direction" {
+    let rejected = try {
+        let _ = escaque_blood.notation.convert_moves("fr_to_es", ["Nf3"])?
+        false
+    } catch {
+        escaque_blood.notation.BadDirection { .. } => true
+    }
+    assert rejected
+}
+
+test "inspect-fen analyzes starting position accurately" {
+    let insp = escaque_blood.board.inspect_fen(START_FEN)?
+    assert insp.valid
+    assert insp.side_to_move == "w"
+    assert insp.castling.wk && insp.castling.wq && insp.castling.bk && insp.castling.bq
+    assert insp.en_passant == "-"
+    assert insp.halfmove_clock == 0
+    assert insp.fullmove_number == 1
+    assert insp.phase == "opening"
+    assert insp.piece_count == 32
+    assert insp.material.white == 39 && insp.material.black == 39 && insp.material.diff == 0
+    assert !insp.in_check.white && !insp.in_check.black
+    assert insp.king_safety.white.square == "e1" && !insp.king_safety.white.castled
+    assert insp.king_safety.white.pawn_shield == 3 && !insp.king_safety.white.exposed
+    assert insp.king_safety.black.square == "e8" && !insp.king_safety.black.castled
+    assert insp.king_safety.black.pawn_shield == 3 && !insp.king_safety.black.exposed
+    assert insp.hanging_pieces.is_empty()
+    assert insp.attacked_squares.white_count > 15 && insp.attacked_squares.black_count > 15
+}
+
+test "inspect-fen detects undefended hanging pawn on e5 after 1.e4 e5 2.Nf3" {
+    let insp = escaque_blood.board.inspect_fen(E4_E5_NF3_FEN)?
+    assert insp.side_to_move == "b"
+    assert insp.halfmove_clock == 1 && insp.fullmove_number == 2
+    assert insp.hanging_pieces.len() == 1
+    let hp = insp.hanging_pieces[0]
+    assert hp.square == "e5"
+    assert hp.color == "b"
+    assert hp.piece == "p"
+    assert hp.value == 1
+    assert hp.status == "undefended"
+    assert hp.attackers.len() == 1 && hp.attackers[0] == "f3"
+    assert hp.defenders.is_empty()
+}
+
+test "inspect-fen detects underdefended pieces and does not false-flag king attacking defended pawn" {
+    // White knight on d4 defended by pawn c3, attacked by black pawn e5 -> underdefended!
+    // White pawn on g6 defended by pawn f5, touched by black king g7 -> NOT hanging!
+    let fen = "8/6k1/6P1/4pP2/3N4/2P5/8/6K1 w - - 0 40"
+    let insp = escaque_blood.board.inspect_fen(fen)?
+    assert insp.phase == "endgame"
+    assert insp.hanging_pieces.len() == 1
+    let hp = insp.hanging_pieces[0]
+    assert hp.square == "d4"
+    assert hp.color == "w"
+    assert hp.piece == "n"
+    assert hp.status == "underdefended"
+    assert hp.attackers.len() == 1 && hp.attackers[0] == "e5"
+    assert hp.defenders.len() == 1 && hp.defenders[0] == "c3"
+}
+
+test "inspect-fen detects check, sliding ray blockers, castled king safety and exposure" {
+    // White castled on g1 with broken pawn shield (only h2 -> pawnShield=1 -> exposed=true)
+    // Black king on e8 in check by white rook on e4 (no blocker); white bishop on b2 blocked by pawn d4.
+    let fen = "4k2r/ppp2ppp/8/8/3PR3/8/PB5P/6K1 b k - 0 18"
+    let insp = escaque_blood.board.inspect_fen(fen)?
+    assert insp.in_check.black && !insp.in_check.white
+    assert insp.king_safety.white.castled && insp.king_safety.white.pawn_shield == 1
+    assert insp.king_safety.white.exposed
+    assert !insp.king_safety.black.castled
+}
+
+test "inspect-fen rejects invalid FENs cleanly" {
+    let bad_fens: Vec<str> = [
+        ""
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP w KQkq - 0 1"
+        "rnbqkbnr/pppppppp/9/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        "rnbq1bnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR x KQkq - 0 1"
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQZZ - 0 1"
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq e4 0 1"
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 0"
+    ]
+    for bad in bad_fens {
+        let failed = try {
+            let _ = escaque_blood.board.inspect_fen(bad)?
+            false
+        } catch {
+            escaque_blood.board.InvalidFen { .. } => true
+        }
+        assert failed
+    }
+}
+
+test "metrics matches calibrated Lichess logistic formula and classifications" {
+    // ARCHITECTURE.md §4.3.4 worked example: +35 -> -190 for White
+    let res = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+        eval_before_cp: 35
+        eval_after_cp: -190
+        mate_before: .None
+        mate_after: .None
+        color: "w"
+        is_best_move: false
+        is_book: false
+        is_sacrifice: false
+    })?
+    assert res.win_prob_white_before >= 53.20 && res.win_prob_white_before <= 53.24
+    assert res.win_prob_white_after >= 33.17 && res.win_prob_white_after <= 33.21
+    assert res.win_prob_loss >= 20.00 && res.win_prob_loss <= 20.05
+    assert res.cpl == 225
+    assert res.accuracy >= 39.9 && res.accuracy <= 40.2
+    assert res.classification == "blunder"
+    assert res.is_critical
+
+    // Book move
+    let book = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+        eval_before_cp: 20
+        eval_after_cp: 15
+        mate_before: .None
+        mate_after: .None
+        color: "w"
+        is_best_move: false
+        is_book: true
+        is_sacrifice: false
+    })?
+    assert book.classification == "book" && !book.is_critical
+
+    // Brilliant sacrifice
+    let bril = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+        eval_before_cp: 80
+        eval_after_cp: 220
+        mate_before: .None
+        mate_after: .None
+        color: "w"
+        is_best_move: true
+        is_book: false
+        is_sacrifice: true
+    })?
+    assert bril.classification == "brilliant" && bril.is_critical
+
+    // Black perspective blunder when eval swings from -100 (good for black) to +250 (bad for black)
+    let black_blunder = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+        eval_before_cp: -100
+        eval_after_cp: 250
+        mate_before: .None
+        mate_after: .None
+        color: "b"
+        is_best_move: false
+        is_book: false
+        is_sacrifice: false
+    })?
+    assert black_blunder.cpl == 350
+    assert black_blunder.classification == "blunder"
+    assert black_blunder.is_critical
+
+    // Mate score handling
+    let mate_drop = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+        eval_before_cp: 0
+        eval_after_cp: 0
+        mate_before: .Some(3)
+        mate_after: .Some(-2)
+        color: "w"
+        is_best_move: false
+        is_book: false
+        is_sacrifice: false
+    })?
+    assert mate_drop.classification == "blunder"
+    assert mate_drop.win_prob_white_before > 99.0
+    assert mate_drop.win_prob_white_after < 1.0
+}
+
+test "zobrist matches bit-identical SplitMix64 golden hashes and respects all state fields" {
+    let z1 = escaque_blood.zobrist.hash_fen(START_FEN)?
+    let z2 = escaque_blood.zobrist.hash_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 12 45")?
+    assert z1.hash_hex == "7de59ff7ed2ed980"
+    assert z1.hash_hex.len() == 16
+    assert std.enc.is_lower_hex(z1.hash_hex)
+    assert z1.hash_hex == z2.hash_hex
+    assert z1.epd == "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -"
+
+    let z_nf3 = escaque_blood.zobrist.hash_fen(E4_E5_NF3_FEN)?
+    assert z_nf3.hash_hex == "3ebb987c6149b458"
+
+    // Side-to-move changes hash
+    let z_side = escaque_blood.zobrist.hash_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1")?
+    assert z_side.hash_hex != z1.hash_hex
+
+    // Castling rights change hash
+    let z_castle = escaque_blood.zobrist.hash_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w Kq - 0 1")?
+    assert z_castle.hash_hex != z1.hash_hex
+
+    // En-passant changes hash and matches golden SplitMix64 hash
+    let z_ep = escaque_blood.zobrist.hash_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1")?
+    assert z_ep.hash_hex == "7ad2b7cc3328674e"
+    let z_no_ep = escaque_blood.zobrist.hash_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1")?
+    assert z_ep.hash_hex != z_no_ep.hash_hex
+}
+
+test "inspect-fen attack map covers pawns, knights, bishops, rooks, queens, kings and blockers" {
+    // Target e4 (sq = 3*8 + 4 = 28):
+    // White attackers on e4: e1 rook(4), h1 bishop(7), f2 knight(13), d3 pawn(19), d4 king(27), h4 queen(31)
+    // Blocked white bishop on b1(1) is blocked by own pawn on d3(19).
+    // Black attackers on e4: c5 knight(34), f5 pawn(37), b7 bishop(49); black rook on e8(60) is blocked by pawn e6.
+    let fen = "4r2k/1b6/4p3/2n2p2/3K3Q/3P4/5N2/1B2R2B w - - 0 30"
+    let b = escaque_blood.board.parse_fen(fen)?
+    let e4_sq: u64 = 3 * 8 + 4
+
+    let w_atks = escaque_blood.board.attackers_on_square(b.squares, e4_sq, true)
+    assert w_atks.len() == 6
+    assert w_atks.contains(4) && w_atks.contains(7) && w_atks.contains(13)
+    assert w_atks.contains(19) && w_atks.contains(27) && w_atks.contains(31)
+    assert !w_atks.contains(1)
+
+    let b_atks = escaque_blood.board.attackers_on_square(b.squares, e4_sq, false)
+    assert b_atks.len() == 3
+    assert b_atks.contains(34) && b_atks.contains(37) && b_atks.contains(49)
+    assert !b_atks.contains(60)
+}
+
+test "inspect-fen detects middlegame and queenless endgame phases" {
+    // Middlegame: move 15, plenty of non-pawn material (> 24)
+    let mid_fen = "r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 15"
+    let mid = escaque_blood.board.inspect_fen(mid_fen)?
+    assert mid.phase == "middlegame"
+    assert mid.king_safety.white.castled && mid.king_safety.white.pawn_shield == 3 && !mid.king_safety.white.exposed
+    assert mid.king_safety.black.castled && mid.king_safety.black.pawn_shield == 3 && !mid.king_safety.black.exposed
+
+    // Queenless endgame: 2R + 1B = 13 white, 2R + 1N = 13 black -> total non-pawn = 26 <= 28, no queens -> endgame!
+    let ql_fen = "r4rk1/ppp2ppp/2n5/8/8/2B5/PPP2PPP/R4RK1 w - - 0 25"
+    let ql = escaque_blood.board.inspect_fen(ql_fen)?
+    assert ql.phase == "endgame"
+}
+
+test "metrics covers every classification threshold accurately" {
+    let best = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+        eval_before_cp: 40, eval_after_cp: 35, mate_before: .None, mate_after: .None,
+        color: "w", is_best_move: false, is_book: false, is_sacrifice: false
+    })?
+    assert best.classification == "best" && !best.is_critical
+
+    let exc = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+        eval_before_cp: 50, eval_after_cp: 32, mate_before: .None, mate_after: .None,
+        color: "w", is_best_move: false, is_book: false, is_sacrifice: false
+    })?
+    assert exc.classification == "excellent" && !exc.is_critical
+
+    let good = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+        eval_before_cp: 50, eval_after_cp: 10, mate_before: .None, mate_after: .None,
+        color: "w", is_best_move: false, is_book: false, is_sacrifice: false
+    })?
+    assert good.classification == "good" && !good.is_critical
+
+    let inacc = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+        eval_before_cp: 50, eval_after_cp: -30, mate_before: .None, mate_after: .None,
+        color: "w", is_best_move: false, is_book: false, is_sacrifice: false
+    })?
+    assert inacc.classification == "inaccuracy"
+
+    let mist = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+        eval_before_cp: 50, eval_after_cp: -110, mate_before: .None, mate_after: .None,
+        color: "w", is_best_move: false, is_book: false, is_sacrifice: false
+    })?
+    assert mist.classification == "mistake" && mist.is_critical
+}
+
+test "coach covers mate_missed, king_exposed, endgame_precision and auto-classification" {
+    let missed = escaque_blood.coach.explain(escaque_blood.coach.CoachInput {
+        fen_before: "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 30"
+        fen_after: .Some("6k1/5ppp/8/8/8/8/5PPP/3R2K1 b - - 1 30")
+        move_san: "Rd1"
+        best_move_san: "Re8#"
+        eval_before_cp: 900
+        eval_after_cp: 100
+        mate_before: .Some(1)
+        mate_after: .None
+        color: .None
+        classification: .None
+        ply: .None
+        notation: "es"
+    })?
+    assert missed.severity == "critical"
+    assert missed.motifs.contains("mate_missed")
+    assert missed.motifs.contains("endgame_precision")
+    assert missed.explanation.contains("Te8#")
+
+    let exposed = escaque_blood.coach.explain(escaque_blood.coach.CoachInput {
+        fen_before: "r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK2R w KQ - 0 12"
+        fen_after: .Some("r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQK1R1 b Q - 1 12")
+        move_san: "Rg1"
+        best_move_san: "O-O"
+        eval_before_cp: 40
+        eval_after_cp: -140
+        mate_before: .None
+        mate_after: .None
+        color: .Some("w")
+        classification: .Some("mistake")
+        ply: .Some(23)
+        notation: "es"
+    })?
+    assert exposed.severity == "warning"
+    assert exposed.motifs.contains("king_exposed")
+}
+
+test "serve mode handles CRLF endings, blank lines, integer ids, san text payload and EOF without newline" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("serve")
+        let reqs = "\r\n{\"id\":42,\"cmd\":\"notation\",\"payload\":{\"direction\":\"es_to_en\",\"san\":\"Cf3 exd5 O-O e8=D+\"}}\r\n   \r\n{\"id\":\"last\",\"cmd\":\"health\"}"
+        std.sys.Stdio.Capture.feed_text(reqs)
+        assert escaque_blood.main() == 0
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        let lines = out.trim().lines()
+        assert lines.len() == 2
+        assert lines[0].contains("\"id\":\"42\"") && lines[0].contains("\"text\":\"Nf3 exd5 O-O e8=Q+\"")
+        assert lines[1].contains("\"id\":\"last\"") && lines[1].contains("\"engine\":\"escaque-blood\"")
+    }
+}
+
+test "coach explains blunder with hanging piece in Spanish (ES-MX) notation" {
+    // 1. e4 e5 2. Qh5? (leaves e4 or e5 dynamics; construct a blunder leaving knight on e5 hanging)
+    let before = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
+    let after = "r1bqkbnr/pppp1ppp/2n5/4N3/4P3/8/PPPP1PPP/RNBQKB1R b KQkq - 0 3"
+    let res = escaque_blood.coach.explain(escaque_blood.coach.CoachInput {
+        fen_before: before
+        fen_after: .Some(after)
+        move_san: "Nxe5"
+        best_move_san: "Bb5"
+        eval_before_cp: 30
+        eval_after_cp: -280
+        mate_before: .None
+        mate_after: .None
+        color: .Some("w")
+        classification: .Some("blunder")
+        ply: .Some(5)
+        notation: "es"
+    })?
+    assert res.severity == "critical"
+    assert res.explanation.contains("Cxe5")
+    assert res.explanation.contains("Ab5")
+    assert res.explanation.contains("3.10 peones")
+    assert res.hanging_after.len() == 1 && res.hanging_after[0] == "e5"
+    assert res.motifs.contains("hanging_piece")
+    assert res.motifs.contains("material_loss")
+    assert res.motifs.contains("opening_development")
+    assert !res.action_tip.is_empty()
+}
+
+test "coach explains mate allowed and solid play cleanly" {
+    let mate_res = escaque_blood.coach.explain(escaque_blood.coach.CoachInput {
+        fen_before: START_FEN
+        fen_after: .None
+        move_san: "g4"
+        best_move_san: "Nf3"
+        eval_before_cp: 20
+        eval_after_cp: -900
+        mate_before: .None
+        mate_after: .Some(-2)
+        color: .Some("w")
+        classification: .Some("blunder")
+        ply: .Some(3)
+        notation: "en"
+    })?
+    assert mate_res.severity == "critical"
+    assert mate_res.motifs.contains("mate_allowed")
+    assert mate_res.explanation.contains("Nf3")
+
+    let solid_res = escaque_blood.coach.explain(escaque_blood.coach.CoachInput {
+        fen_before: START_FEN
+        fen_after: .Some(E4_E5_NF3_FEN)
+        move_san: "Nf3"
+        best_move_san: "Nf3"
+        eval_before_cp: 25
+        eval_after_cp: 30
+        mate_before: .None
+        mate_after: .None
+        color: .Some("w")
+        classification: .Some("best")
+        ply: .Some(3)
+        notation: "es"
+    })?
+    assert solid_res.severity == "info"
+    assert solid_res.motifs.contains("solid_play")
+}
+
+test "NDJSON serve mode handles all 6 commands, errors and quit over Stdio.Capture" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("serve")
+        let reqs = ""
+        reqs.push("{\"id\":\"1\",\"cmd\":\"health\",\"payload\":{}}\n")
+        reqs.push("{\"id\":\"2\",\"cmd\":\"notation\",\"payload\":{\"direction\":\"en_to_es\",\"moves\":[\"Nf3\",\"e8=Q+\",\"O-O\"]}}\n")
+        reqs.push("{\"id\":\"3\",\"cmd\":\"inspect-fen\",\"payload\":{\"fen\":\"rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2\"}}\n")
+        reqs.push("{\"id\":\"4\",\"cmd\":\"metrics\",\"payload\":{\"evalBeforeCp\":35,\"evalAfterCp\":-190,\"mateBefore\":null,\"mateAfter\":null,\"color\":\"w\",\"isBestMove\":false,\"isBook\":false,\"isSacrifice\":false}}\n")
+        reqs.push("{\"id\":\"5\",\"cmd\":\"zobrist\",\"payload\":{\"fen\":\"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1\"}}\n")
+        reqs.push("{\"id\":\"6\",\"cmd\":\"coach\",\"payload\":{\"fenBefore\":\"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1\",\"moveSan\":\"Qh5\",\"bestMoveSan\":\"Nf3\",\"evalBeforeCp\":30,\"evalAfterCp\":-280,\"mateAfter\":null,\"color\":\"w\",\"classification\":\"blunder\",\"ply\":5,\"notation\":\"es\"}}\n")
+        reqs.push("{\"id\":\"7\",\"cmd\":\"unknown-cmd\",\"payload\":{}}\n")
+        reqs.push("not-valid-json\n")
+        reqs.push("{\"id\":\"8\",\"cmd\":\"quit\",\"payload\":{}}\n")
+
+        std.sys.Stdio.Capture.feed_text(reqs)
+        assert escaque_blood.main() == 0
+
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        let lines = out.trim().lines()
+        assert lines.len() == 9
+        assert lines[0].contains("\"ok\":true") && lines[0].contains("\"id\":\"1\"") && lines[0].contains("\"engine\":\"escaque-blood\"")
+        assert lines[1].contains("\"ok\":true") && lines[1].contains("\"id\":\"2\"") && lines[1].contains("Cf3") && lines[1].contains("e8=D+")
+        assert lines[2].contains("\"ok\":true") && lines[2].contains("\"id\":\"3\"") && lines[2].contains("\"square\":\"e5\"") && lines[2].contains("\"undefended\"")
+        assert lines[3].contains("\"ok\":true") && lines[3].contains("\"id\":\"4\"") && lines[3].contains("\"classification\":\"blunder\"") && lines[3].contains("\"cpl\":225")
+        assert lines[4].contains("\"ok\":true") && lines[4].contains("\"id\":\"5\"") && lines[4].contains("\"hashHex\":\"") && lines[4].contains("\"epd\":\"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\"")
+        assert lines[5].contains("\"ok\":true") && lines[5].contains("\"id\":\"6\"") && lines[5].contains("\"severity\":\"critical\"") && lines[5].contains("Dh5")
+        assert lines[6].contains("\"ok\":false") && lines[6].contains("\"id\":\"7\"") && lines[6].contains("\"UNKNOWN_CMD\"")
+        assert lines[7].contains("\"ok\":false") && lines[7].contains("\"INVALID_JSON\"")
+        assert lines[8].contains("\"ok\":true") && lines[8].contains("\"id\":\"8\"") && lines[8].contains("\"cmd\":\"quit\"")
+    }
+}
+
+test "one-shot CLI mode runs health, inspect-fen raw FEN, zobrist JSON and returns exit 1 on invalid FEN" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("health")
+        assert escaque_blood.main() == 0
+        let out1 = std.sys.Stdio.Capture.stdout_text()?
+        assert out1.contains("\"ok\":true") && out1.contains("\"cmd\":\"health\"") && !out1.contains("\"id\":")
+    }
+
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("inspect-fen")
+        std.sys.Env.Test.push_arg(E4_E5_NF3_FEN)
+        assert escaque_blood.main() == 0
+        let out2 = std.sys.Stdio.Capture.stdout_text()?
+        assert out2.contains("\"ok\":true") && out2.contains("\"square\":\"e5\"")
+    }
+
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.push_arg("zobrist")
+        std.sys.Env.Test.push_arg("{\"fen\":\"invalid-fen\"}")
+        assert escaque_blood.main() == 1
+        let out3 = std.sys.Stdio.Capture.stdout_text()?
+        assert out3.contains("\"ok\":false") && out3.contains("\"INVALID_FEN\"")
+    }
+}

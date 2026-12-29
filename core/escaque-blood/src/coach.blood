@@ -1,0 +1,407 @@
+namespace escaque_blood.coach
+
+pub struct CoachInput {
+    pub fen_before: str
+    pub fen_after: Option<str>
+    pub move_san: str
+    pub best_move_san: str
+    pub eval_before_cp: i64
+    pub eval_after_cp: i64
+    pub mate_before: Option<i64>
+    pub mate_after: Option<i64>
+    pub color: Option<str>
+    pub classification: Option<str>
+    pub ply: Option<u64>
+    pub notation: str
+}
+
+pub struct CoachResult {
+    pub severity: str
+    pub headline: str
+    pub explanation: str
+    pub motifs: Vec<str>
+    pub action_tip: str
+    pub hanging_after: Vec<str>
+}
+
+priv fn push_unique(mut xs: Vec<str>, item: str) {
+    for existing in xs {
+        if existing == item {
+            return
+        }
+    }
+    xs.push(item.clone())
+}
+
+priv fn format_pawns(cp_abs: u64) -> str {
+    let whole = cp_abs / 100
+    let frac = cp_abs % 100
+    if frac < 10 {
+        "${whole}.0${frac}"
+    } else {
+        "${whole}.${frac}"
+    }
+}
+
+priv fn format_san(san: str, notation: str) -> str {
+    let trimmed = san.trim()
+    if trimmed.is_empty() {
+        return ""
+    }
+    if notation == "en" {
+        trimmed
+    } else {
+        escaque_blood.notation.convert_move(trimmed, true)
+    }
+}
+
+priv fn join_squares(sqs: Vec<str>) -> str {
+    if sqs.is_empty() {
+        return ""
+    }
+    std.text.join(sqs, ", ")
+}
+
+priv fn mover_hanging_squares(insp: escaque_blood.board.BoardInspection, mover_color: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for hp in insp.hanging_pieces {
+        if hp.color == mover_color {
+            out.push(hp.square.clone())
+        }
+    }
+    out
+}
+
+priv fn mover_undefended_count(insp: escaque_blood.board.BoardInspection, mover_color: str) -> u64 {
+    let count: u64 = 0
+    for hp in insp.hanging_pieces {
+        if hp.color == mover_color && hp.status == "undefended" {
+            count += 1
+        }
+    }
+    count
+}
+
+priv fn mover_king_exposed(insp: escaque_blood.board.BoardInspection, mover_color: str) -> bool {
+    if mover_color == "w" {
+        insp.king_safety.white.exposed
+    } else {
+        insp.king_safety.black.exposed
+    }
+}
+
+priv fn mover_king_castled(insp: escaque_blood.board.BoardInspection, mover_color: str) -> bool {
+    if mover_color == "w" {
+        insp.king_safety.white.castled
+    } else {
+        insp.king_safety.black.castled
+    }
+}
+
+priv fn mover_material_diff(insp: escaque_blood.board.BoardInspection, mover_color: str) -> i64 {
+    if mover_color == "w" {
+        insp.material.diff
+    } else {
+        -insp.material.diff
+    }
+}
+
+pub fn explain(input: CoachInput) -> CoachResult fails { escaque_blood.board.InvalidFen } {
+    let before_insp = escaque_blood.board.inspect_fen(input.fen_before)?
+    let after_insp = if input.fen_after is .Some(fa) && !fa.trim().is_empty() {
+        escaque_blood.board.inspect_fen(fa)?
+    } else {
+        escaque_blood.board.inspect_fen(input.fen_before)?
+    }
+
+    let mover_color = if input.color is .Some(c) && (c == "w" || c == "b") {
+        c
+    } else {
+        before_insp.side_to_move.clone()
+    }
+    let is_white = mover_color == "w"
+
+    let ply = if input.ply is .Some(p) {
+        p
+    } else {
+        let fm = before_insp.fullmove_number
+        if is_white {
+            if fm > 0 { (fm - 1) * 2 + 1 } else { 1 }
+        } else {
+            fm * 2
+        }
+    }
+
+    let raw_cp_loss: i64 = if is_white {
+        input.eval_before_cp - input.eval_after_cp
+    } else {
+        input.eval_after_cp - input.eval_before_cp
+    }
+    let cp_loss: u64 = if raw_cp_loss > 0 { raw_cp_loss.to_u64() } else { 0 }
+
+    let classification = if input.classification is .Some(cls) && !cls.trim().is_empty() {
+        cls.trim()
+    } else {
+        let m = escaque_blood.metrics.compute(escaque_blood.metrics.MetricsInput {
+            eval_before_cp: input.eval_before_cp
+            eval_after_cp: input.eval_after_cp
+            mate_before: input.mate_before
+            mate_after: input.mate_after
+            color: mover_color.clone()
+            is_best_move: !input.move_san.is_empty() && input.move_san == input.best_move_san
+            is_book: false
+            is_sacrifice: false
+        }) catch {
+            escaque_blood.metrics.InvalidMetricsArgs { .. } => escaque_blood.metrics.MetricsResult {
+                win_prob_white_before: 50.0
+                win_prob_white_after: 50.0
+                win_prob_loss: 0.0
+                cpl: 0
+                accuracy: 100.0
+                classification: "good"
+                is_critical: false
+            }
+        }
+        m.classification
+    }
+
+    let move_disp = format_san(input.move_san, input.notation)
+    let best_disp = format_san(input.best_move_san, input.notation)
+    let has_move = !move_disp.is_empty()
+    let has_best = !best_disp.is_empty() && best_disp != move_disp
+
+    let hanging_after = mover_hanging_squares(after_insp, mover_color)
+    let undefended_after = mover_undefended_count(after_insp, mover_color)
+    let mat_before = mover_material_diff(before_insp, mover_color)
+    let mat_after = mover_material_diff(after_insp, mover_color)
+    let mat_dropped = mat_after < mat_before
+
+    let mate_allowed = if input.mate_after is .Some(m) {
+        (is_white && m < 0) || (!is_white && m > 0)
+    } else {
+        false
+    }
+    let mate_missed = if input.mate_before is .Some(mb) {
+        let had_mate = (is_white && mb > 0) || (!is_white && mb < 0)
+        let kept_mate = if input.mate_after is .Some(ma) {
+            (is_white && ma > 0) || (!is_white && ma < 0)
+        } else {
+            false
+        }
+        had_mate && !kept_mate
+    } else {
+        false
+    }
+
+    let king_exposed = mover_king_exposed(after_insp, mover_color)
+    let king_castled = mover_king_castled(after_insp, mover_color)
+    let is_error = classification == "inaccuracy" || classification == "mistake" || classification == "blunder"
+    let phase = after_insp.phase.clone()
+
+    let motifs: Vec<str> = []
+    if mate_allowed {
+        push_unique(mut motifs, "mate_allowed")
+    }
+    if mate_missed {
+        push_unique(mut motifs, "mate_missed")
+    }
+    if !hanging_after.is_empty() {
+        push_unique(mut motifs, "hanging_piece")
+    }
+    if mat_dropped || (is_error && cp_loss >= 150) {
+        push_unique(mut motifs, "material_loss")
+    }
+    if king_exposed {
+        push_unique(mut motifs, "king_exposed")
+    }
+    if is_error && (phase == "opening" || ply <= 16) {
+        push_unique(mut motifs, "opening_development")
+    }
+    if phase == "endgame" && is_error {
+        push_unique(mut motifs, "endgame_precision")
+    }
+    if is_error && !mat_dropped && cp_loss >= 120 && !mate_allowed && !mate_missed {
+        push_unique(mut motifs, "tactical_missed")
+    }
+    if !is_error && !mate_allowed && !mate_missed {
+        push_unique(mut motifs, "solid_play")
+    }
+    if motifs.is_empty() {
+        push_unique(mut motifs, "solid_play")
+    }
+
+    let severity = if mate_allowed || mate_missed || classification == "blunder" {
+        "critical"
+    } else if classification == "mistake" {
+        "warning"
+    } else if classification == "inaccuracy" {
+        "caution"
+    } else {
+        "info"
+    }
+
+    let headline = if mate_allowed {
+        "Peligro crítico: permites mate forzado"
+    } else if mate_missed {
+        "Oportunidad crítica: se escapa un mate forzado"
+    } else if classification == "blunder" {
+        if !hanging_after.is_empty() {
+            "Error grave: dejas material vulnerable"
+        } else if king_exposed {
+            "Error grave: tu rey queda expuesto"
+        } else {
+            "Error grave: caída decisiva de evaluación"
+        }
+    } else if classification == "mistake" {
+        if !hanging_after.is_empty() {
+            "Error táctico: piezas con defensa insuficiente"
+        } else if phase == "endgame" {
+            "Error en el final: se pierde precisión crítica"
+        } else if king_exposed {
+            "Error estratégico: debilitas la seguridad del rey"
+        } else {
+            "Error: cedes ventaja clara al rival"
+        }
+    } else if classification == "inaccuracy" {
+        if phase == "opening" || ply <= 16 {
+            "Imprecisión de apertura: desarrollo subóptimo"
+        } else if phase == "endgame" {
+            "Imprecisión en el final: había una ruta más exacta"
+        } else {
+            "Imprecisión: dejas pasar una continuación más fuerte"
+        }
+    } else if classification == "brilliant" {
+        "Jugada brillante: iniciativa y cálculo preciso"
+    } else if classification == "book" {
+        "Jugada de teoría: desarrollo sólido"
+    } else if classification == "best" {
+        "Mejor jugada: máxima precisión en la posición"
+    } else if classification == "excellent" {
+        "Jugada excelente: mantienes el control posicional"
+    } else {
+        "Jugada sólida: posición equilibrada"
+    }
+
+    let explanation = ""
+    let pawn_swing = format_pawns(cp_loss)
+    let hang_list = join_squares(hanging_after)
+
+    if mate_allowed {
+        if has_move {
+            explanation.push("Después de $move_disp el rival dispone de una red de mate forzado contra tu rey.")
+        } else {
+            explanation.push("La posición actual permite una red de mate forzado del rival.")
+        }
+        if has_best {
+            explanation.push(" Con $best_disp neutralizabas el ataque inmediato.")
+        }
+    } else if mate_missed {
+        if has_move {
+            explanation.push("Tras $move_disp dejas escapar una secuencia ganadora de mate.")
+        } else {
+            explanation.push("Existía una secuencia ganadora de mate en esta posición.")
+        }
+        if has_best {
+            explanation.push(" La jugada $best_disp remataba la partida de manera forzada.")
+        }
+    } else if is_error {
+        if has_move {
+            explanation.push("Después de $move_disp la evaluación cae $pawn_swing peones")
+        } else {
+            explanation.push("La evaluación cae $pawn_swing peones")
+        }
+        if !hanging_after.is_empty() {
+            if undefended_after > 0 {
+                explanation.push(" y dejas piezas sin defensa adecuada en $hang_list.")
+            } else {
+                explanation.push(" y dejas piezas vulnerables al cambio en $hang_list.")
+            }
+        } else if king_exposed {
+            if !king_castled {
+                explanation.push(" mientras tu rey permanece vulnerable en el centro.")
+            } else {
+                explanation.push(" con el escudo de peones de tu rey debilitado.")
+            }
+        } else if phase == "endgame" {
+            explanation.push(" en un final donde cada tiempo y casilla clave cuentan.")
+        } else {
+            explanation.push(" y el rival toma la iniciativa.")
+        }
+        if has_best {
+            if phase == "opening" || ply <= 16 {
+                explanation.push(" Con $best_disp mantenías mejor desarrollo y control central.")
+            } else if phase == "endgame" {
+                explanation.push(" Con $best_disp conservabas la técnica exacta del final.")
+            } else {
+                explanation.push(" Con $best_disp mantenías una posición mucho más firme.")
+            }
+        }
+    } else {
+        if has_move {
+            explanation.push("$move_disp es una jugada consistente en fase de ")
+        } else {
+            explanation.push("Posición estable en fase de ")
+        }
+        let phase_es = if phase == "opening" {
+            "apertura"
+        } else if phase == "endgame" {
+            "final"
+        } else {
+            "medio juego"
+        }
+        explanation.push("$phase_es")
+        if !hanging_after.is_empty() {
+            explanation.push(", aunque conviene vigilar la protección de $hang_list.")
+        } else if king_exposed && phase != "endgame" {
+            explanation.push("; prioriza resguardar tu rey en las próximas jugadas.")
+        } else {
+            explanation.push(", sin dejar piezas indefensas ni debilidades tácticas inmediatas.")
+        }
+    }
+
+    let action_tip = if mate_allowed {
+        "Antes de mover, verifica siempre los jaques forzados del rival y las casillas de escape de tu rey."
+    } else if mate_missed {
+        "Cuando el rey rival esté apretado, calcula primero jaques forzados y sacrificios de atracción."
+    } else if !hanging_after.is_empty() {
+        "Antes de comprometer la jugada, revisa en orden: jaques, capturas y amenazas directas sobre tus piezas."
+    } else if king_exposed {
+        "Asegura tu rey con el enroque o refuerza su escudo de peones antes de abrir líneas en el centro."
+    } else if phase == "opening" || ply <= 16 {
+        "Desarrolla piezas menores hacia el centro, conecta torres y evita mover la misma pieza dos veces sin necesidad."
+    } else if phase == "endgame" {
+        "En finales, activa el rey hacia el centro y calcula con exactitud la carrera de peones pasados."
+    } else if is_error {
+        "Compara al menos dos jugadas candidatas y pregunta cuál es la mejor respuesta inmediata del rival."
+    } else {
+        "Buen criterio: sigue coordinando tus piezas y busca mejorar tu pieza menos activa."
+    }
+
+    CoachResult {
+        severity
+        headline
+        explanation
+        motifs
+        action_tip
+        hanging_after
+    }
+}
+
+pub fn write_result(mut w: std.json.Writer, r: CoachResult) {
+    w.object { w =>
+        w.field_str("severity", r.severity)
+        w.field_str("headline", r.headline)
+        w.field_str("explanation", r.explanation)
+        w.field_array("motifs") { w =>
+            for m in r.motifs {
+                w.str(m)
+            }
+        }
+        w.field_str("actionTip", r.action_tip)
+        w.field_array("hangingAfter") { w =>
+            for sq in r.hanging_after {
+                w.str(sq)
+            }
+        }
+    }
+}

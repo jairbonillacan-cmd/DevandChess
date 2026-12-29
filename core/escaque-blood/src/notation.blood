@@ -1,0 +1,123 @@
+namespace escaque_blood.notation
+
+pub struct BadDirection {
+    pub value: str
+}
+
+pub struct NotationResult {
+    pub direction: str
+    pub moves: Vec<str>
+    pub text: str
+}
+
+priv fn map_piece_byte(b: u8, en_to_es: bool) -> u8 {
+    if en_to_es {
+        match b {
+            'K' => 'R'
+            'Q' => 'D'
+            'R' => 'T'
+            'B' => 'A'
+            'N' => 'C'
+            _ => b
+        }
+    } else {
+        match b {
+            'R' => 'K'
+            'D' => 'Q'
+            'T' => 'R'
+            'A' => 'B'
+            'C' => 'N'
+            _ => b
+        }
+    }
+}
+
+priv fn is_castling(s: str) -> bool {
+    s.starts_with("O-O") || s.starts_with("0-0") || s.starts_with("o-o")
+}
+
+/// Converts a single SAN token between EN (`K,Q,R,B,N`) and ES (`R,D,T,A,C`).
+/// Preserves castling (`O-O`, `O-O-O`), disambiguations (`Nbd2`, `R1e2`), captures, checks and glyphs.
+pub fn convert_move(raw_san: str, en_to_es: bool) -> str {
+    let san = raw_san.trim()
+    if san.is_empty() || is_castling(san) {
+        return san
+    }
+    let len = san.len()
+    let out = std.bytes.Bytes.with_capacity(len)
+    let after_eq = false
+    for i in 0..len {
+        let ch = san.byte(i)
+        if i == 0 {
+            out.push_byte(map_piece_byte(ch, en_to_es))
+        } else if after_eq {
+            out.push_byte(map_piece_byte(ch, en_to_es))
+            after_eq = false
+        } else {
+            if ch == '=' {
+                after_eq = true
+            }
+            out.push_byte(ch)
+        }
+    }
+    out.into_str_lossy()
+}
+
+pub fn split_san_tokens(san_text: str) -> Vec<str> {
+    let tokens: Vec<str> = []
+    let len = san_text.len()
+    let start: u64 = 0
+    let in_tok = false
+    for i in 0..len {
+        let b = san_text.byte(i)
+        let ws = b == ' ' || b == '\t' || b == '\r' || b == '\n'
+        if ws {
+            if in_tok {
+                let slice: view str = san_text[start..i]
+                tokens.push(slice.to_owned())
+                in_tok = false
+            }
+        } else if !in_tok {
+            start = i
+            in_tok = true
+        }
+    }
+    if in_tok {
+        let slice: view str = san_text[start..len]
+        tokens.push(slice.to_owned())
+    }
+    tokens
+}
+
+pub fn convert_moves(direction: str, moves: Vec<str>) -> NotationResult fails { BadDirection } {
+    let en_to_es = if direction == "en_to_es" {
+        true
+    } else if direction == "es_to_en" {
+        false
+    } else {
+        fail BadDirection { value: direction.clone() }
+    }
+
+    let out_moves = Vec.with_capacity<str>(moves.len())
+    for mv in moves {
+        out_moves.push(convert_move(mv, en_to_es))
+    }
+    let text = std.text.join(out_moves, " ")
+    NotationResult {
+        direction: direction.clone()
+        moves: out_moves
+        text
+    }
+}
+
+pub fn write_result(mut w: std.json.Writer, r: NotationResult) {
+    w.object { w =>
+        w.field_str("direction", r.direction)
+        w.field_array("moves") { w =>
+            for mv in r.moves {
+                w.str(mv)
+            }
+        }
+        w.field_str("text", r.text)
+    }
+}

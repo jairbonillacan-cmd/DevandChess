@@ -1,0 +1,765 @@
+import {
+  describeIntervalEs,
+  type EcoOpening,
+  type FsrsCardRecord,
+  type FsrsGrade,
+  formatSan,
+  type OpeningExplorerResult,
+  type RepertoireNode,
+  type RepertoireRecord,
+  uciToSan,
+} from '@escaque/shared';
+import { Chess } from 'chess.js';
+import { BookMarked, CheckCircle2, Compass, Play, Plus, Search, Trash2, XCircle } from 'lucide-solid';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
+import { WdlBar } from '../../components/board/WdlBar';
+import { DuPrettyChoice, DuPrettyDetails, DuPrettyTabs } from '../../components/devand/DevandPrimitives';
+import { api } from '../../lib/api';
+import { playChessSound } from '../../lib/sound';
+import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
+
+interface ExplorerCompat extends OpeningExplorerResult {
+  offline?: boolean;
+  opening?: { eco: string; name: string };
+}
+
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+export function OpeningsModule() {
+  const notation = () => profile()?.notation ?? 'es';
+  const soundOn = () => boardPrefs().soundEnabled;
+
+  const [tab, setTab] = createSignal<'repertoires' | 'drill' | 'explorer'>('repertoires');
+  const [repertoires, setRepertoires] = createSignal<RepertoireRecord[]>([]);
+  const [selectedRepId, setSelectedRepId] = createSignal('');
+  const [activeRep, setActiveRep] = createSignal<RepertoireRecord | null>(null);
+  const [nodes, setNodes] = createSignal<RepertoireNode[]>([]);
+  const [currentNodeId, setCurrentNodeId] = createSignal('');
+  const [nodeComment, setNodeComment] = createSignal('');
+
+  const [newRepName, setNewRepName] = createSignal('');
+  const [newRepColor, setNewRepColor] = createSignal<'white' | 'black'>('white');
+
+  // Drill FSRS
+  const [drillCards, setDrillCards] = createSignal<FsrsCardRecord[]>([]);
+  const [drillIdx, setDrillIdx] = createSignal(0);
+  const [drillFen, setDrillFen] = createSignal(START_FEN);
+  const [drillStatus, setDrillStatus] = createSignal<'solving' | 'wrong' | 'solved'>('solving');
+  const [drillHint, setDrillHint] = createSignal<BoardArrow[]>([]);
+
+  // Explorador ECO (DuckDB 3,865) + Lichess Explorer
+  const [expFen, setExpFen] = createSignal(START_FEN);
+  const [expSource, setExpSource] = createSignal<'lichess' | 'masters'>('lichess');
+  const [expData, setExpData] = createSignal<ExplorerCompat | null>(null);
+  const [ecoSearch, setEcoSearch] = createSignal('');
+  const [ecoResults, setEcoResults] = createSignal<EcoOpening[]>([]);
+
+  const loadRepertoires = async () => {
+    const res = await api.get<{ repertoires: RepertoireRecord[] }>('/api/repertoires');
+    setRepertoires(res.repertoires);
+    if (!selectedRepId() && res.repertoires[0]) {
+      setSelectedRepId(res.repertoires[0].id);
+    }
+  };
+
+  const loadRepertoireTree = async (id: string) => {
+    if (!id) return;
+    const res = await api.get<{ repertoire: RepertoireRecord; nodes: RepertoireNode[] }>(
+      `/api/repertoires/${id}`
+    );
+    setActiveRep(res.repertoire);
+    setNodes(res.nodes);
+    const root = res.nodes.find((n) => n.parentId === null) ?? res.nodes[0];
+    if (root) {
+      setCurrentNodeId(root.id);
+      setNodeComment(root.comment);
+    }
+  };
+
+  onMount(() => {
+    void loadRepertoires();
+  });
+
+  createEffect(() => {
+    const id = selectedRepId();
+    if (id) void loadRepertoireTree(id);
+  });
+
+  createEffect(() => {
+    if (tab() !== 'explorer') return;
+    const fen = expFen();
+    const src = expSource();
+    let active = true;
+    void api
+      .get<ExplorerCompat>(`/api/explorer?fen=${encodeURIComponent(fen)}&source=${src}`)
+      .then((d) => {
+        if (active) setExpData(d);
+      })
+      .catch(() => {});
+    onCleanup(() => {
+      active = false;
+    });
+  });
+
+  createEffect(() => {
+    if (tab() !== 'explorer') return;
+    const q = ecoSearch();
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.get<{ openings: EcoOpening[] }>(
+          `/api/openings/eco/search?q=${encodeURIComponent(q)}&limit=20`
+        );
+        setEcoResults(res.openings);
+      } catch {
+        // ignore search error
+      }
+    }, 180);
+    onCleanup(() => window.clearTimeout(timer));
+  });
+
+  const currentNode = createMemo(() => nodes().find((n) => n.id === currentNodeId()) ?? nodes()[0]);
+  const childrenOfCurrent = createMemo(() => {
+    const cur = currentNode();
+    if (!cur) return [];
+    return nodes().filter((n) => n.parentId === cur.id);
+  });
+
+  const pathToCurrent = createMemo(() => {
+    const map = new Map(nodes().map((n) => [n.id, n]));
+    const chain: RepertoireNode[] = [];
+    let cur: RepertoireNode | undefined = currentNode();
+    while (cur) {
+      chain.unshift(cur);
+      cur = cur.parentId ? map.get(cur.parentId) : undefined;
+    }
+    return chain;
+  });
+
+  const handleTreeBoardMove = async (from: string, to: string, promotion?: string) => {
+    const rep = activeRep();
+    const cur = currentNode();
+    if (!rep || !cur) return;
+
+    const uci = `${from}${to}${promotion ?? ''}`;
+    const existing = childrenOfCurrent().find((c) => c.moveUci === uci);
+    if (existing) {
+      setCurrentNodeId(existing.id);
+      setNodeComment(existing.comment);
+      playChessSound('move', soundOn());
+      return;
+    }
+
+    const chess = new Chess(cur.fen);
+    const mv = chess.move({ from, to, promotion: promotion ?? 'q' });
+    if (!mv) return;
+
+    const res = await api.post<{ id: string }>(`/api/repertoires/${rep.id}/nodes`, {
+      parentId: cur.id,
+      fen: chess.fen(),
+      moveUci: uci,
+      moveSan: mv.san,
+      ply: cur.ply + 1,
+      comment: nodeComment(),
+      createFsrsCard: true,
+    });
+    playChessSound('move', soundOn());
+    await loadRepertoireTree(rep.id);
+    setCurrentNodeId(res.id);
+    showToast('Jugada añadida al repertorio y programada en FSRS v6.', 'ok');
+  };
+
+  const startDrill = async (repId: string, all = false) => {
+    const res = await api.get<{ cards: FsrsCardRecord[] }>(
+      `/api/repertoires/${repId}/drill${all ? '?all=1' : ''}`
+    );
+    let cards = res.cards;
+    if (cards.length === 0 && !all) {
+      const fallback = await api.get<{ cards: FsrsCardRecord[] }>(`/api/repertoires/${repId}/drill?all=1`);
+      cards = fallback.cards;
+      if (cards.length > 0) {
+        showToast('Ya estabas al día en FSRS; cargando repaso completo del repertorio.', 'info');
+      }
+    }
+    setDrillCards(cards);
+    setDrillIdx(0);
+    setDrillStatus('solving');
+    setDrillHint([]);
+    if (cards[0]) setDrillFen(cards[0].fen);
+    setTab('drill');
+  };
+
+  const handleDrillMove = (from: string, to: string, promotion?: string) => {
+    const card = drillCards()[drillIdx()];
+    if (!card || drillStatus() === 'solved') return;
+    const uci = `${from}${to}${promotion ?? ''}`;
+    const expected = card.solutionUci[0] ?? '';
+    const chess = new Chess(drillFen());
+    const mv = chess.move({ from, to, promotion: promotion ?? 'q' });
+    if (!mv) return;
+
+    if (uci === expected || uci.slice(0, 4) === expected.slice(0, 4)) {
+      setDrillFen(chess.fen());
+      setDrillStatus('solved');
+      setDrillHint([]);
+      playChessSound('correct', soundOn());
+    } else {
+      setDrillStatus('wrong');
+      playChessSound('wrong', soundOn());
+      setDrillHint([{ from: expected.slice(0, 2), to: expected.slice(2, 4), brush: 'yellow' }]);
+    }
+  };
+
+  const submitDrillGrade = async (grade: FsrsGrade) => {
+    const card = drillCards()[drillIdx()];
+    if (!card) return;
+    const res = await api.post<{ card: FsrsCardRecord }>(`/api/fsrs/${card.id}/review`, { grade });
+    showToast(`Programado para: ${describeIntervalEs(res.card.scheduledDays)}`, 'ok');
+    const next = drillIdx() + 1;
+    if (next < drillCards().length) {
+      setDrillIdx(next);
+      setDrillFen(drillCards()[next].fen);
+      setDrillStatus('solving');
+      setDrillHint([]);
+    } else {
+      showToast('Sesión FSRS de repertorio completada.', 'ok');
+      await loadRepertoires();
+      setTab('repertoires');
+    }
+  };
+
+  const createRepertoire = async () => {
+    if (!newRepName().trim()) return;
+    const res = await api.post<{ id: string }>('/api/repertoires', {
+      name: newRepName().trim(),
+      color: newRepColor(),
+      description: 'Repertorio personalizado',
+    });
+    setNewRepName('');
+    await loadRepertoires();
+    setSelectedRepId(res.id);
+    showToast('Repertorio creado.', 'ok');
+  };
+
+  const activeDrillCard = () => drillCards()[drillIdx()];
+
+  return (
+    <div class="space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <DuPrettyTabs
+          size="sm"
+          ariaLabel="Secciones de repertorios y aperturas"
+          value={tab()}
+          onChange={(next) =>
+            next === 'drill' && drillCards().length === 0 && selectedRepId()
+              ? void startDrill(selectedRepId())
+              : setTab(next)
+          }
+          options={[
+            { id: 'repertoires', label: 'Mis repertorios' },
+            { id: 'drill', label: 'Entrenar FSRS v6' },
+            { id: 'explorer', label: 'Explorador ECO (3,865) y Lichess' },
+          ]}
+        />
+      </div>
+
+      {/* TAB 1: REPERTORIOS */}
+      <Show when={tab() === 'repertoires'}>
+        <div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+          <div class="space-y-3 xl:col-span-3">
+            <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
+              <div class="title-small on-surface-text">Repertorios (Blancas / Negras)</div>
+              <div class="simple-container direction-column gap-6">
+                <For each={repertoires()}>
+                  {(r) => {
+                    const active = () => r.id === selectedRepId();
+                    return (
+                      <div
+                        class={`content-box border-radius-16 padding-12 gap-4 ${
+                          active() ? 'surface-container-highest' : 'background'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRepId(r.id)}
+                          class="simple-container justify-between align-center gap-8 full-width clear"
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            padding: 0,
+                            cursor: 'pointer',
+                            'text-align': 'start',
+                          }}
+                        >
+                          <span class="label-large on-surface-text truncate">
+                            {r.color === 'white' ? '♔' : '♚'} {r.name}
+                          </span>
+                          <span class="du-badge tabular-nums">{r.dueCount ?? 0}</span>
+                        </button>
+                        <div class="simple-container justify-between align-center body-small outline-text">
+                          <span>{r.nodeCount ?? 0} posiciones</span>
+                          <button
+                            type="button"
+                            onClick={() => void startDrill(r.id)}
+                            class="style-7 slim rounded clear primary-text"
+                            style={{ padding: '4px 8px' }}
+                          >
+                            <Play class="h-3 w-3" />
+                            <span>Practicar</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </div>
+
+            <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
+              <div class="title-small on-surface-text">Crear repertorio propio</div>
+              <input
+                type="text"
+                value={newRepName()}
+                onInput={(e) => setNewRepName(e.currentTarget.value)}
+                placeholder="Ej. Siciliana Dragón Acelerado"
+                class="style-2 full-width"
+              />
+              <div class="simple-container gap-8">
+                <select
+                  value={newRepColor()}
+                  onChange={(e) => setNewRepColor(e.currentTarget.value as 'white' | 'black')}
+                  class="du-custom-select"
+                  style={{ 'min-inline-size': '104px' }}
+                >
+                  <option value="white">Blancas</option>
+                  <option value="black">Negras</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void createRepertoire()}
+                  class="style-7 slim rounded primary-container on-primary-container-text variant-bright flex-1 anim-ripple"
+                >
+                  <Plus class="h-3.5 w-3.5" />
+                  <span>Crear</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex justify-center xl:col-span-5">
+            <ChessboardSolid
+              fen={currentNode()?.fen ?? START_FEN}
+              orientation={activeRep()?.color ?? 'white'}
+              arrows={childrenOfCurrent()
+                .slice(0, 3)
+                .map((c) => ({
+                  from: (c.moveUci ?? 'e2e4').slice(0, 2),
+                  to: (c.moveUci ?? 'e2e4').slice(2, 4),
+                  brush: c.isMainline ? ('green' as const) : ('blue' as const),
+                }))}
+              onMove={(f, t, p) => void handleTreeBoardMove(f, t, p)}
+              maxWidth={510}
+            />
+          </div>
+
+          <div class="content-box surface-container-low border-radius-24 padding-20 gap-16 xl:col-span-4">
+            <Show when={activeRep()}>
+              {(rep) => (
+                <>
+                  <div class="simple-container justify-between align-start gap-8">
+                    <div>
+                      <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                        {rep().name}
+                      </h3>
+                      <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
+                        {rep().description}
+                      </p>
+                    </div>
+                    <Show
+                      when={
+                        !rep().id.startsWith('rep-italiana') &&
+                        !rep().id.startsWith('rep-londres') &&
+                        !rep().id.startsWith('rep-carokann') &&
+                        !rep().id.startsWith('rep-gdd')
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.delete(`/api/repertoires/${rep().id}`);
+                          setSelectedRepId('');
+                          await loadRepertoires();
+                        }}
+                        class="style-7 for-icon small rounded clear error-text"
+                        aria-label="Eliminar repertorio"
+                      >
+                        <Trash2 class="h-4 w-4" />
+                      </button>
+                    </Show>
+                  </div>
+
+                  <div class="content-box background border-radius-16 padding-12 gap-8">
+                    <div class="label-small outline-text">Línea actual (clic para navegar):</div>
+                    <div class="simple-container wrap gap-4">
+                      <For each={pathToCurrent()}>
+                        {(n, i) => (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCurrentNodeId(n.id);
+                              setNodeComment(n.comment);
+                            }}
+                            class="style-2 playful"
+                            {...(n.id === currentNode()?.id ? { active: '' } : {})}
+                            style={{ padding: '4px 10px', 'font-size': '12.5px' }}
+                          >
+                            {i() === 0
+                              ? 'Inicio'
+                              : `${n.ply % 2 === 1 ? `${Math.ceil(n.ply / 2)}. ` : ''}${formatSan(n.moveSan ?? '', notation())}`}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+
+                  <div class="simple-container direction-column gap-8">
+                    <div class="label-medium on-surface-variant-text">
+                      Continuaciones (mueve en el tablero para extender):
+                    </div>
+                    <Show
+                      when={childrenOfCurrent().length > 0}
+                      fallback={
+                        <p class="body-small outline-text" style={{ margin: 0 }}>
+                          Fin de rama. Ejecuta cualquier jugada legal en el tablero para agregarla.
+                        </p>
+                      }
+                    >
+                      <div class="simple-container wrap gap-6">
+                        <For each={childrenOfCurrent()}>
+                          {(c) => (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCurrentNodeId(c.id);
+                                setNodeComment(c.comment);
+                              }}
+                              class="style-2 rounded anim-ripple"
+                            >
+                              {formatSan(c.moveSan ?? '', notation())}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
+
+                  <Show when={currentNode()?.comment}>
+                    <div class="settings-agent-card">
+                      <div class="simple-container align-center gap-6 label-medium primary-text">
+                        <BookMarked class="h-3.5 w-3.5" />
+                        <span>Idea estratégica</span>
+                      </div>
+                      <p class="body-small on-surface-text" style={{ margin: 0 }}>
+                        {currentNode()?.comment}
+                      </p>
+                    </div>
+                  </Show>
+
+                  <button
+                    type="button"
+                    onClick={() => void startDrill(rep().id)}
+                    class="style-7 rounded primary-container on-primary-container-text variant-bright full-width animation-spring-pop anim-ripple"
+                  >
+                    <Play class="h-4 w-4" />
+                    <span>Entrenar repertorio con FSRS</span>
+                  </button>
+                </>
+              )}
+            </Show>
+          </div>
+        </div>
+      </Show>
+
+      {/* TAB 2: DRILL FSRS */}
+      <Show when={tab() === 'drill'}>
+        <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+          <div class="flex justify-center lg:col-span-6">
+            <ChessboardSolid
+              fen={drillFen()}
+              orientation={activeRep()?.color ?? (drillFen().split(' ')[1] === 'b' ? 'black' : 'white')}
+              movableColor={drillFen().split(' ')[1] === 'b' ? 'black' : 'white'}
+              arrows={drillHint()}
+              onMove={handleDrillMove}
+              maxWidth={530}
+            />
+          </div>
+          <div class="content-box surface-container-low border-radius-24 padding-20 gap-16 lg:col-span-6">
+            <Show
+              when={activeDrillCard()}
+              fallback={
+                <p class="body-medium on-surface-variant-text">
+                  Selecciona un repertorio en la primera pestaña para iniciar tu sesión de repetición
+                  espaciada FSRS v6.
+                </p>
+              }
+            >
+              {(card) => (
+                <>
+                  <div class="simple-container justify-between body-small outline-text tabular-nums">
+                    <span>
+                      Tarjeta {drillIdx() + 1} de {drillCards().length}
+                    </span>
+                    <span>Repasos previos: {card().reps}</span>
+                  </div>
+                  <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                    {card().title}
+                  </h3>
+                  <p class="body-medium on-surface-variant-text" style={{ margin: 0 }}>
+                    Ejecuta en el tablero tu jugada preparada de repertorio.
+                  </p>
+
+                  <Show when={drillStatus() === 'wrong'}>
+                    <div class="du-banner anim-error-shake" data-tone="error">
+                      <XCircle class="h-4 w-4 shrink-0" />
+                      <span class="body-small">
+                        Jugada distinta a tu repertorio. La flecha amarilla marca la preparada (
+                        {formatSan(uciToSan(drillFen(), card().solutionUci[0] ?? '') ?? '', notation())}).
+                      </span>
+                    </div>
+                  </Show>
+
+                  <Show when={drillStatus() === 'solved'}>
+                    <div class="space-y-3">
+                      <div class="du-banner animation-spring-pop">
+                        <CheckCircle2
+                          class="h-4 w-4 shrink-0"
+                          style={{ color: 'var(--md-sys-color-success)' }}
+                        />
+                        <div>
+                          <div class="label-large" style={{ color: 'var(--md-sys-color-success)' }}>
+                            Exacto
+                          </div>
+                          <Show when={card().promptNote}>
+                            <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
+                              {card().promptNote}
+                            </p>
+                          </Show>
+                        </div>
+                      </div>
+
+                      <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <button
+                          type="button"
+                          onClick={() => void submitDrillGrade(1)}
+                          class="style-7 slim rounded error-container on-error-container-text"
+                        >
+                          Otra vez
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void submitDrillGrade(2)}
+                          class="style-7 slim rounded secondary-container on-secondary-container-text"
+                        >
+                          Difícil
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void submitDrillGrade(3)}
+                          class="style-7 slim rounded primary-container on-primary-container-text"
+                        >
+                          Bien
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void submitDrillGrade(4)}
+                          class="style-7 slim rounded tertiary-container on-tertiary-container-text"
+                        >
+                          Fácil
+                        </button>
+                      </div>
+                    </div>
+                  </Show>
+                </>
+              )}
+            </Show>
+          </div>
+        </div>
+      </Show>
+
+      {/* TAB 3: EXPLORADOR ECO (DUCKDB 3,865) + LICHESS */}
+      <Show when={tab() === 'explorer'}>
+        <div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+          <div class="space-y-3 xl:col-span-5">
+            <div class="flex justify-center">
+              <ChessboardSolid
+                fen={expFen()}
+                onMove={(from, to, promo) => {
+                  const c = new Chess(expFen());
+                  const m = c.move({ from, to, promotion: promo ?? 'q' });
+                  if (m) {
+                    setExpFen(c.fen());
+                    playChessSound('move', soundOn());
+                  }
+                }}
+                maxWidth={480}
+              />
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setExpFen(START_FEN)}
+                class="style-7 slim rounded surface-container anim-ripple"
+              >
+                Posición inicial
+              </button>
+              <DuPrettyChoice
+                ariaLabel="Fuente de estadísticas de apertura"
+                value={expSource()}
+                onChange={setExpSource}
+                options={[
+                  { id: 'lichess', label: 'Lichess (1000-1800)' },
+                  { id: 'masters', label: 'Maestros (2200+)' },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div class="space-y-4 xl:col-span-7">
+            <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
+              <div class="simple-container justify-between align-center wrap gap-8">
+                <h3 class="title-small on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
+                  <Compass class="h-4 w-4 primary-text" />
+                  Estadísticas reales de continuación
+                </h3>
+                <Show when={expData()?.opening}>
+                  {(op) => (
+                    <span class="status-chip" data-tone="primary">
+                      {op().eco} · {op().name}
+                    </span>
+                  )}
+                </Show>
+              </div>
+
+              <Show
+                when={(expData()?.moves?.length ?? 0) > 0}
+                fallback={
+                  <p class="body-small outline-text" style={{ margin: 0 }}>
+                    Sin estadísticas registradas para esta posición; el buscador ECO de DuckDB (3,865
+                    aperturas) sigue 100% disponible debajo.
+                  </p>
+                }
+              >
+                <div class="simple-container direction-column gap-6">
+                  <For each={(expData()?.moves ?? []).slice(0, 8)}>
+                    {(m) => {
+                      const tot = Math.max(1, m.white + m.draws + m.black);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const c = new Chess(expFen());
+                            if (c.move(m.san)) setExpFen(c.fen());
+                          }}
+                          class="style-7 slim clear full-width justify-start anim-ripple"
+                          style={{ padding: '6px 10px' }}
+                        >
+                          <span class="w-12 text-left label-large on-surface-text">
+                            {formatSan(m.san, notation())}
+                          </span>
+                          <span class="w-20 text-right body-small outline-text tabular-nums">
+                            {tot.toLocaleString('es-MX')}
+                          </span>
+                          <div class="flex-1">
+                            <WdlBar white={m.white} draws={m.draws} black={m.black} />
+                          </div>
+                          <span class="w-12 text-right body-small outline-text tabular-nums">
+                            {m.averageRating ?? '—'}
+                          </span>
+                        </button>
+                      );
+                    }}
+                  </For>
+                </div>
+
+                <Show when={(expData()?.topGames?.length ?? 0) > 0}>
+                  <DuPrettyDetails summary={`Partidas notables (${expData()?.topGames.length})`}>
+                    <div class="space-y-1.5 pt-1">
+                      <For each={(expData()?.topGames ?? []).slice(0, 5)}>
+                        {(g) => (
+                          <div class="flex items-center justify-between gap-2 rounded-xl background px-3 py-1.5">
+                            <span class="truncate body-small on-surface-text">
+                              <strong>{g.white.name}</strong> vs <strong>{g.black.name}</strong>
+                              {g.year ? ` (${g.year})` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openInAnalysis({
+                                  pgn: g.pgn || undefined,
+                                  fen: g.pgn ? undefined : expFen(),
+                                  title: `${g.white.name} - ${g.black.name}`,
+                                  newTab: true,
+                                })
+                              }
+                              class="style-7 slim rounded surface-container shrink-0"
+                              style={{ padding: '4px 9px', 'font-size': '11.5px' }}
+                            >
+                              Analizar en pestaña
+                            </button>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </DuPrettyDetails>
+                </Show>
+              </Show>
+            </div>
+
+            <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
+              <div class="d2-select-search">
+                <input
+                  type="search"
+                  value={ecoSearch()}
+                  onInput={(e) => setEcoSearch(e.currentTarget.value)}
+                  placeholder="Buscar en 3,865 aperturas ECO DuckDB (ej. Torre, Siciliana, Caro-Kann, C50)..."
+                  class="d2-select-search-input"
+                />
+                <span class="d2-select-search-ico" aria-hidden="true">
+                  <Search class="h-4 w-4" />
+                </span>
+              </div>
+              <div class="max-h-56 overflow-y-auto simple-container direction-column gap-4">
+                <For each={ecoResults()}>
+                  {(op) => (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const c = new Chess();
+                        try {
+                          c.loadPgn(op.pgn);
+                          setExpFen(c.fen());
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      class="d2-select-opt"
+                      style={{ 'min-block-size': '40px', padding: '8px 14px' }}
+                    >
+                      <div class="d2-select-opt-row">
+                        <span class="status-chip shrink-0" data-tone="primary">
+                          {op.eco}
+                        </span>
+                        <span class="d2-select-opt-label on-surface-text">{op.nameEs}</span>
+                        <span class="d2-select-opt-hint max-w-[180px] truncate">{op.pgn}</span>
+                      </div>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Show>
+    </div>
+  );
+}

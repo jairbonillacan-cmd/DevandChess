@@ -1,0 +1,461 @@
+import { countPiecesOnBoard, type EndgameLesson, formatSan, type SyzygyResult } from '@escaque/shared';
+import { Chess } from 'chess.js';
+import { CheckCircle2, Crown, HelpCircle, Microscope, RotateCcw, Sparkles, Table2 } from 'lucide-solid';
+import { createMemo, createSignal, For, onMount, Show } from 'solid-js';
+import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
+import { DuMatrixThinking, DuPrettyTabs, DuRollingNumber } from '../../components/devand/DevandPrimitives';
+import { api } from '../../lib/api';
+import { playChessSound } from '../../lib/sound';
+import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
+
+const CATEGORIES = [
+  { id: 'all', label: 'Todos (32)' },
+  { id: 'mates', label: 'Mates' },
+  { id: 'peones', label: 'Peones' },
+  { id: 'torres', label: 'Torres' },
+  { id: 'menores', label: 'Piezas menores' },
+  { id: 'dama', label: 'Dama y prácticos' },
+] as const;
+
+export function EndgamesModule() {
+  const notation = () => profile()?.notation ?? 'es';
+  const soundOn = () => boardPrefs().soundEnabled;
+
+  const [lessons, setLessons] = createSignal<EndgameLesson[]>([]);
+  const [category, setCategory] = createSignal<string>('all');
+  const [selected, setSelected] = createSignal<EndgameLesson | null>(null);
+
+  const [fen, setFen] = createSignal('');
+  const [movesCount, setMovesCount] = createSignal(0);
+  const [lastMove, setLastMove] = createSignal<[string, string] | null>(null);
+  const [thinking, setThinking] = createSignal(false);
+  const [statusMsg, setStatusMsg] = createSignal('');
+  const [hintIdx, setHintIdx] = createSignal(-1);
+  const [arrows, setArrows] = createSignal<BoardArrow[]>([]);
+  const [botElo, setBotElo] = createSignal(2200);
+
+  const [syzygy, setSyzygy] = createSignal<{
+    available?: boolean;
+    cached?: boolean;
+    offline?: boolean;
+    reason?: string;
+    data?: SyzygyResult | null;
+  } | null>(null);
+  const [loadingSyzygy, setLoadingSyzygy] = createSignal(false);
+
+  const selectLesson = (lesson: EndgameLesson) => {
+    setSelected(lesson);
+    setFen(lesson.fen);
+    setMovesCount(0);
+    setLastMove(null);
+    setStatusMsg('');
+    setHintIdx(-1);
+    setArrows([]);
+    setSyzygy(null);
+  };
+
+  const loadLessons = async () => {
+    const res = await api.get<{ lessons: EndgameLesson[] }>('/api/endgames');
+    setLessons(res.lessons);
+    if (!selected() && res.lessons[0]) {
+      selectLesson(res.lessons[0]);
+    }
+  };
+
+  onMount(() => {
+    void loadLessons();
+  });
+
+  const checkLessonOutcome = async (chess: Chess, totalPlayerMoves: number) => {
+    const cur = selected();
+    if (!cur) return false;
+    const playerTurnChar = cur.playerColor === 'white' ? 'w' : 'b';
+
+    if (chess.isCheckmate()) {
+      const playerWon = chess.turn() !== playerTurnChar;
+      if (playerWon && cur.goal === 'win') {
+        setStatusMsg(`Jaque mate conseguido en ${totalPlayerMoves} jugadas. Final dominado.`);
+        playChessSound('finish', soundOn());
+        await api.post(`/api/endgames/${cur.id}/progress`, {
+          completed: true,
+          movesCount: totalPlayerMoves,
+          movesUsed: totalPlayerMoves,
+        });
+        await loadLessons();
+        return true;
+      }
+      setStatusMsg('Recibiste jaque mate. Reinicia la posición y aplica la idea clave.');
+      playChessSound('wrong', soundOn());
+      await api.post(`/api/endgames/${cur.id}/progress`, {
+        completed: false,
+        movesCount: totalPlayerMoves,
+      });
+      return true;
+    }
+
+    if (chess.isDraw() || chess.isStalemate() || chess.isInsufficientMaterial()) {
+      if (cur.goal === 'draw') {
+        setStatusMsg('Tablas conseguidas con técnica exacta. Final defensivo dominado.');
+        playChessSound('finish', soundOn());
+        await api.post(`/api/endgames/${cur.id}/progress`, {
+          completed: true,
+          movesCount: totalPlayerMoves,
+          movesUsed: totalPlayerMoves,
+        });
+        await loadLessons();
+        return true;
+      }
+      setStatusMsg('La posición terminó en tablas, pero el objetivo era ganar. Reintenta con precisión.');
+      playChessSound('wrong', soundOn());
+      await api.post(`/api/endgames/${cur.id}/progress`, {
+        completed: false,
+        movesCount: totalPlayerMoves,
+      });
+      return true;
+    }
+
+    if (cur.goal === 'draw' && totalPlayerMoves >= 18) {
+      setStatusMsg('18 jugadas sosteniendo la fortaleza sin caer. Objetivo defensivo cumplido.');
+      playChessSound('finish', soundOn());
+      await api.post(`/api/endgames/${cur.id}/progress`, {
+        completed: true,
+        movesCount: totalPlayerMoves,
+        movesUsed: totalPlayerMoves,
+      });
+      await loadLessons();
+      return true;
+    }
+    return false;
+  };
+
+  const handleMove = async (from: string, to: string, promotion?: string) => {
+    const cur = selected();
+    if (!cur || thinking()) return;
+    const chess = new Chess(fen());
+    const mv = chess.move({ from, to, promotion: promotion ?? 'q' });
+    if (!mv) return;
+
+    const nextMoves = movesCount() + 1;
+    setFen(chess.fen());
+    setLastMove([from, to]);
+    setMovesCount(nextMoves);
+    setArrows([]);
+    setSyzygy(null);
+    playChessSound(chess.inCheck() ? 'check' : mv.captured ? 'capture' : 'move', soundOn());
+
+    if (await checkLessonOutcome(chess, nextMoves)) return;
+
+    setThinking(true);
+    try {
+      const botRes = await api.post<{ moveUci: string | null }>('/api/sparring/move', {
+        fen: chess.fen(),
+        opponentKind: 'stockfish',
+        engine: 'stockfish',
+        elo: botElo(),
+      });
+      if (botRes.moveUci && botRes.moveUci.length >= 4) {
+        const reply = chess.move({
+          from: botRes.moveUci.slice(0, 2),
+          to: botRes.moveUci.slice(2, 4),
+          promotion: botRes.moveUci[4] ?? 'q',
+        });
+        if (reply) {
+          setFen(chess.fen());
+          setLastMove([reply.from, reply.to]);
+          playChessSound(chess.inCheck() ? 'check' : reply.captured ? 'capture' : 'move', soundOn());
+          await checkLessonOutcome(chess, nextMoves);
+        }
+      }
+    } finally {
+      setThinking(false);
+    }
+  };
+
+  const querySyzygy = async () => {
+    if (!fen()) return;
+    setLoadingSyzygy(true);
+    try {
+      const res = await api.get<{
+        available?: boolean;
+        cached?: boolean;
+        offline?: boolean;
+        reason?: string;
+        data?: SyzygyResult | null;
+      }>(`/api/endgames/syzygy?fen=${encodeURIComponent(fen())}`);
+      setSyzygy(res);
+      if (res.data?.moves?.[0]) {
+        const best = res.data.moves[0].uci;
+        setArrows([{ from: best.slice(0, 2), to: best.slice(2, 4), brush: 'green' }]);
+      }
+    } catch {
+      showToast('Error consultando Tablebase Syzygy.', 'err');
+    } finally {
+      setLoadingSyzygy(false);
+    }
+  };
+
+  const filtered = createMemo(() =>
+    category() === 'all' ? lessons() : lessons().filter((l) => l.category === category())
+  );
+  const completedCount = createMemo(() => lessons().filter((l) => l.completed).length);
+  const piecesNow = createMemo(() => (fen() ? countPiecesOnBoard(fen()) : 0));
+
+  return (
+    <div class="space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <DuPrettyTabs
+          size="sm"
+          ariaLabel="Categorías de finales"
+          value={category()}
+          onChange={setCategory}
+          options={CATEGORIES}
+        />
+
+        <span class="status-chip tabular-nums" data-tone="primary">
+          Dominados: <DuRollingNumber value={completedCount()} /> / {lessons().length}
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+        <div class="content-box surface-container-low border-radius-24 padding-12 max-h-[640px] overflow-y-auto gap-4 xl:col-span-3">
+          <For each={filtered()}>
+            {(lesson) => {
+              const isActive = () => selected()?.id === lesson.id;
+              return (
+                <button
+                  type="button"
+                  onClick={() => selectLesson(lesson)}
+                  class={`d2-select-opt ${isActive() ? 'selected' : ''}`}
+                  style={{ padding: '10px 14px' }}
+                >
+                  <div class="d2-select-opt-row">
+                    <span class="d2-select-opt-label">{lesson.title}</span>
+                    <Show when={lesson.completed}>
+                      <CheckCircle2
+                        class="h-4 w-4 shrink-0"
+                        style={{ color: 'var(--md-sys-color-success)' }}
+                      />
+                    </Show>
+                  </div>
+                  <div class="d2-select-opt-desc">
+                    {lesson.goal === 'win' ? 'Ganar' : 'Entablar'} · Nivel {lesson.difficulty}/4
+                  </div>
+                </button>
+              );
+            }}
+          </For>
+        </div>
+
+        <div class="flex flex-col items-center gap-3 xl:col-span-5">
+          <Show when={selected()}>
+            {(lesson) => (
+              <ChessboardSolid
+                fen={fen()}
+                orientation={lesson().playerColor}
+                movableColor={thinking() ? null : lesson().playerColor}
+                lastMove={lastMove()}
+                arrows={arrows()}
+                onMove={(f, t, p) => void handleMove(f, t, p)}
+                maxWidth={530}
+              />
+            )}
+          </Show>
+
+          <div class="content-box surface-container-low border-radius-20 padding-12 w-full max-w-[530px]">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="simple-container align-center gap-8">
+                <span class="body-small on-surface-variant-text">Stockfish:</span>
+                <select
+                  value={botElo()}
+                  aria-label="Fuerza de Stockfish en finales"
+                  onChange={(e) => setBotElo(Number(e.currentTarget.value))}
+                  class="du-custom-select"
+                  style={{ 'min-inline-size': '155px', padding: '7px 12px' }}
+                >
+                  <option value={1500}>1500 ELO (Accesible)</option>
+                  <option value={1900}>1900 ELO (Club)</option>
+                  <option value={2400}>2400 ELO (Maestro)</option>
+                  <option value={3190}>Stockfish Máximo</option>
+                </select>
+              </div>
+              <div class="simple-container gap-6">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const s = selected();
+                    if (s) selectLesson(s);
+                  }}
+                  class="style-7 slim rounded surface-container anim-ripple"
+                >
+                  <RotateCcw class="h-3.5 w-3.5" />
+                  <span>Reiniciar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const s = selected();
+                    if (s) openInAnalysis({ fen: fen(), title: s.title });
+                  }}
+                  class="style-7 slim rounded surface-container anim-ripple"
+                >
+                  <Microscope class="h-3.5 w-3.5" />
+                  <span>Analizar</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-4 xl:col-span-4">
+          <Show when={selected()}>
+            {(lesson) => (
+              <>
+                <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
+                  <div class="simple-container justify-between align-center gap-8">
+                    <span class="status-chip" data-tone="primary">
+                      <Crown class="h-3.5 w-3.5" />
+                      {lesson().goal === 'win' ? 'Objetivo: Ganar' : 'Objetivo: Sostener tablas'}
+                    </span>
+                    <span class="body-small outline-text tabular-nums">
+                      Jugadas: <DuRollingNumber value={movesCount()} />
+                    </span>
+                  </div>
+
+                  <h3 class="headline-small on-surface-text" style={{ margin: 0 }}>
+                    {lesson().title}
+                  </h3>
+                  <p class="body-medium on-surface-variant-text" style={{ margin: 0 }}>
+                    {lesson().summary}
+                  </p>
+
+                  <div class="settings-agent-card">
+                    <div class="simple-container align-center gap-6 label-medium primary-text">
+                      <Sparkles class="h-3.5 w-3.5" />
+                      <span>Idea técnica clave</span>
+                    </div>
+                    <p class="body-small on-surface-text" style={{ margin: 0 }}>
+                      {lesson().keyIdea}
+                    </p>
+                  </div>
+
+                  <Show when={statusMsg()}>
+                    <div class="du-banner animation-spring-pop">
+                      <span class="body-small on-surface-text">{statusMsg()}</span>
+                    </div>
+                  </Show>
+
+                  <div class="simple-container wrap gap-8">
+                    <button
+                      type="button"
+                      onClick={() => setHintIdx((i) => Math.min(lesson().hints.length - 1, i + 1))}
+                      class="style-7 slim rounded surface-container anim-ripple"
+                    >
+                      <HelpCircle class="h-3.5 w-3.5" />
+                      <span>
+                        {hintIdx() < 0
+                          ? 'Ver pista 1'
+                          : `Siguiente pista (${hintIdx() + 1}/${lesson().hints.length})`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={loadingSyzygy()}
+                      onClick={() => void querySyzygy()}
+                      class={`style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple ${
+                        loadingSyzygy() ? 'anim-shimmer-sweep' : ''
+                      }`}
+                    >
+                      <Table2 class="h-3.5 w-3.5" />
+                      <span>{loadingSyzygy() ? 'Consultando...' : `Syzygy (${piecesNow()} piezas)`}</span>
+                    </button>
+                  </div>
+
+                  <Show when={hintIdx() >= 0}>
+                    <div class="content-box background border-radius-16 padding-12 gap-6">
+                      <For each={lesson().hints.slice(0, hintIdx() + 1)}>
+                        {(h, idx) => (
+                          <div class="body-small on-surface-variant-text">
+                            <strong class="primary-text">Pista {idx() + 1}:</strong> {h}
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </div>
+
+                <Show when={loadingSyzygy()}>
+                  <div class="content-box surface-container-low border-radius-20 padding-16">
+                    <DuMatrixThinking label="Consultando Tablebase exacta Syzygy 7 piezas..." />
+                  </div>
+                </Show>
+
+                <Show when={syzygy()}>
+                  {(syz) => (
+                    <div class="content-box surface-container-low border-radius-24 padding-20 gap-10">
+                      <h4 class="title-small on-surface-text" style={{ margin: 0 }}>
+                        Tablebase Syzygy (hasta 7 piezas)
+                      </h4>
+                      <Show
+                        when={syz().data}
+                        fallback={
+                          <p class="body-small outline-text" style={{ margin: 0 }}>
+                            {syz().reason ||
+                              (syz().offline
+                                ? 'Sin conexión para consultar Syzygy (las posiciones ya consultadas quedan en caché local).'
+                                : 'Syzygy solo cubre posiciones de 7 piezas o menos.')}
+                          </p>
+                        }
+                      >
+                        {(data) => (
+                          <div class="space-y-2">
+                            <div class="body-small on-surface-variant-text">
+                              Evaluación exacta:{' '}
+                              <span class="status-chip" data-tone="primary">
+                                {data().category}
+                                <Show
+                                  when={data().dtm !== null}
+                                >{` · Mate en ${Math.abs(data().dtm!)}`}</Show>
+                              </span>
+                            </div>
+                            <div class="simple-container direction-column gap-4">
+                              <For each={data().moves.slice(0, 6)}>
+                                {(m) => (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setArrows([
+                                        {
+                                          from: m.uci.slice(0, 2),
+                                          to: m.uci.slice(2, 4),
+                                          brush: 'green',
+                                        },
+                                      ])
+                                    }
+                                    class="style-7 slim surface-container full-width justify-between anim-ripple"
+                                  >
+                                    <span class="label-large on-surface-text">
+                                      {formatSan(m.san, notation())}
+                                    </span>
+                                    <span class="body-small outline-text tabular-nums">
+                                      {m.category}
+                                      {m.dtm !== null ? ` · M${Math.abs(m.dtm)}` : ''}
+                                    </span>
+                                  </button>
+                                )}
+                              </For>
+                            </div>
+                          </div>
+                        )}
+                      </Show>
+                    </div>
+                  )}
+                </Show>
+              </>
+            )}
+          </Show>
+        </div>
+      </div>
+    </div>
+  );
+}

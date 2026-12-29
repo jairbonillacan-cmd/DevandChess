@@ -1,0 +1,1085 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { tsBloodZobrist } from '@escaque/shared';
+import { Chess } from 'chess.js';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createEscaqueApp, shutdownEscaqueServices } from './app.js';
+import { CLASSIC_GAMES } from './db/seeds/classics.js';
+import { CURRICULUM_LESSONS, DIAGNOSTIC_QUESTIONS } from './db/seeds/curriculum.js';
+import { ENDGAME_LESSONS } from './db/seeds/endgames.js';
+import { MASTER_THEORY_FALLBACK } from './db/seeds/explorer-fallback.js';
+import { INITIAL_REPERTOIRES } from './db/seeds/repertoires.js';
+import { closeDb, getDb, setDbPath } from './db/sqlite.js';
+import { clearBroadcastCache } from './routes/broadcasts.js';
+import { clearExplorerCache } from './routes/openings.js';
+
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const TEST_DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'escaque-api-test-'));
+const TEST_DB_PATH = path.join(TEST_DB_DIR, 'escaque-test.db');
+
+let app: FastifyInstance;
+
+beforeAll(async () => {
+  setDbPath(TEST_DB_PATH);
+  app = await createEscaqueApp({ logger: false });
+}, 30000);
+
+afterAll(async () => {
+  if (app) await app.close();
+  await shutdownEscaqueServices();
+  closeDb();
+  try {
+    fs.rmSync(TEST_DB_DIR, { recursive: true, force: true });
+  } catch {
+    // ignore Windows file lock cleanup race
+  }
+}, 20000);
+
+describe('Escaque Seed Legality & Pedagógica', () => {
+  it('verifica las 12 posiciones diagnósticas y sus jugadas aceptadas en chess.js', () => {
+    expect(DIAGNOSTIC_QUESTIONS).toHaveLength(12);
+    for (const q of DIAGNOSTIC_QUESTIONS) {
+      const chess = new Chess(q.fen);
+      expect(q.acceptedUci.length).toBeGreaterThan(0);
+      for (const uci of q.acceptedUci) {
+        const clone = new Chess(q.fen);
+        const mv = clone.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+        expect(mv, `Jugada ilegal ${uci} en ${q.id} (${q.fen})`).not.toBeNull();
+      }
+      expect(chess.fen()).toBeTruthy();
+    }
+  });
+
+  it('verifica los 32 finales teóricos en chess.js', () => {
+    expect(ENDGAME_LESSONS).toHaveLength(32);
+    for (const lesson of ENDGAME_LESSONS) {
+      const chess = new Chess(lesson.fen);
+      expect(chess.moves().length, `Final sin jugadas legales: ${lesson.id}`).toBeGreaterThan(0);
+    }
+  });
+
+  it('verifica los 4 repertorios iniciales y todas sus líneas SAN', () => {
+    expect(INITIAL_REPERTOIRES).toHaveLength(4);
+    for (const rep of INITIAL_REPERTOIRES) {
+      for (const line of rep.lines) {
+        const chess = new Chess();
+        for (const san of line.movesSan) {
+          const mv = chess.move(san);
+          expect(mv, `Jugada SAN ilegal '${san}' en repertorio ${rep.id}`).not.toBeNull();
+        }
+      }
+    }
+  });
+
+  it('verifica las 13 partidas clásicas (#1 Carlos Torre Repetto vs. Lasker 1925)', () => {
+    expect(CLASSIC_GAMES).toHaveLength(13);
+    expect(CLASSIC_GAMES[0].id).toBe('torre-lasker-1925');
+    expect(CLASSIC_GAMES[0].white).toContain('Carlos Torre');
+    for (const game of CLASSIC_GAMES) {
+      const chess = new Chess();
+      for (const step of game.moves) {
+        const mv = chess.move(step.san);
+        expect(mv, `Jugada ilegal '${step.san}' en clásica ${game.id}`).not.toBeNull();
+      }
+    }
+  });
+
+  it('verifica que el currículo tiene 4 etapas y lecciones válidas', () => {
+    expect(CURRICULUM_LESSONS.length).toBeGreaterThanOrEqual(16);
+    const stages = new Set(CURRICULUM_LESSONS.map((l) => l.stage));
+    expect([...stages].sort()).toEqual([1, 2, 3, 4]);
+  });
+});
+
+describe('SQLite WAL OLTP Schema Integrity', () => {
+  it('mantiene SQLite estrictamente OLTP (sin tablas puzzles ni eco_openings)', () => {
+    const db = getDb();
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((r) => String(r.name));
+    expect(tables).not.toContain('puzzles');
+    expect(tables).not.toContain('eco_openings');
+    expect(tables).toContain('user_profile');
+    expect(tables).toContain('fsrs_cards');
+    expect(tables).toContain('engines');
+    expect(tables).toContain('woodpecker_sets');
+    expect(tables).toContain('books');
+  });
+});
+
+describe('Blood Systems Core Native Bridge (escaque-blood.exe)', () => {
+  it('opera en modo blood-native real y sirve los 6 comandos con paridad Zobrist exacta', async () => {
+    const statusRes = await app.inject({ method: 'GET', url: '/api/blood/status?refresh=1' });
+    expect(statusRes.statusCode).toBe(200);
+    const status = JSON.parse(statusRes.body);
+    expect(status.mode).toBe('blood-native');
+    expect(status.binaryPath).toContain('escaque-blood.exe');
+    expect(status.commands).toEqual(['health', 'notation', 'inspect-fen', 'metrics', 'zobrist', 'coach']);
+
+    // Notation ES <-> EN
+    const notRes = await app.inject({
+      method: 'POST',
+      url: '/api/blood/notation',
+      payload: { direction: 'en_to_es', moves: ['Nf3', 'Qxd5+', 'e8=Q#', 'O-O', 'Nbd2'] },
+    });
+    expect(notRes.statusCode).toBe(200);
+    expect(JSON.parse(notRes.body).moves).toEqual(['Cf3', 'Dxd5+', 'e8=D#', 'O-O', 'Cbd2']);
+
+    // Zobrist parity with TS SplitMix64 reference
+    const zobRes = await app.inject({
+      method: 'POST',
+      url: '/api/blood/zobrist',
+      payload: { fen: START_FEN },
+    });
+    expect(zobRes.statusCode).toBe(200);
+    const zob = JSON.parse(zobRes.body);
+    const tsRef = tsBloodZobrist({ fen: START_FEN });
+    expect(zob.hashHex).toBe(tsRef.hashHex);
+    expect(zob.hashHex).toBe('7de59ff7ed2ed980');
+
+    // Inspect-FEN hanging piece detection
+    const inspRes = await app.inject({
+      method: 'POST',
+      url: '/api/blood/inspect-fen',
+      payload: { fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2' },
+    });
+    expect(inspRes.statusCode).toBe(200);
+    const insp = JSON.parse(inspRes.body);
+    expect(insp.valid).toBe(true);
+    expect(insp.hangingPieces.some((h: { square: string }) => h.square === 'e5')).toBe(true);
+
+    // Metrics
+    const metRes = await app.inject({
+      method: 'POST',
+      url: '/api/blood/metrics',
+      payload: { evalBeforeCp: 35, evalAfterCp: -190, color: 'w', isBestMove: false, isBook: false },
+    });
+    expect(metRes.statusCode).toBe(200);
+    const met = JSON.parse(metRes.body);
+    expect(met.classification).toBe('blunder');
+    expect(met.cpl).toBe(225);
+  });
+});
+
+describe('DuckDB Parquet Analytics (50,000 Puzzles & 3,865 ECO)', () => {
+  it('consulta 50,000 puzzles balanceados y temas tácticos desde puzzles.parquet', async () => {
+    const statsRes = await app.inject({ method: 'GET', url: '/api/puzzles/stats' });
+    expect(statsRes.statusCode).toBe(200);
+    const stats = JSON.parse(statsRes.body);
+    expect(stats.totalInParquet).toBe(50000);
+    expect(stats.ratingBuckets).toHaveLength(5);
+
+    const themesRes = await app.inject({ method: 'GET', url: '/api/puzzles/themes' });
+    expect(themesRes.statusCode).toBe(200);
+    const themes = JSON.parse(themesRes.body).themes;
+    expect(themes.length).toBeGreaterThan(20);
+
+    const nextRes = await app.inject({
+      method: 'GET',
+      url: '/api/puzzles/next?mode=theme&theme=fork&minRating=900&maxRating=1500&limit=3',
+    });
+    expect(nextRes.statusCode).toBe(200);
+    const next = JSON.parse(nextRes.body);
+    expect(next.puzzles.length).toBe(3);
+    expect(next.puzzles[0].themes).toContain('fork');
+  });
+
+  it('consulta 3,865 aperturas ECO por EPD y búsqueda de texto desde eco.parquet', async () => {
+    const searchRes = await app.inject({ method: 'GET', url: '/api/openings/eco/search?limit=5' });
+    expect(searchRes.statusCode).toBe(200);
+    const search = JSON.parse(searchRes.body);
+    expect(search.totalCount).toBe(3865);
+    expect(search.openings.length).toBe(5);
+
+    const italianFen = 'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3';
+    const lookupRes = await app.inject({
+      method: 'GET',
+      url: `/api/openings/eco/lookup?fen=${encodeURIComponent(italianFen)}`,
+    });
+    expect(lookupRes.statusCode).toBe(200);
+    const lookup = JSON.parse(lookupRes.body);
+    expect(lookup.opening).not.toBeNull();
+    expect(lookup.opening.eco).toMatch(/^C5/);
+  });
+});
+
+describe('Triple Engine AI (Stockfish 19 + Lc0 DirectML GPU + Maia-3) & ChessTal ONNX Vision', () => {
+  it('evalúa con Stockfish 19 NNUE y corre benchmark', async () => {
+    const evalRes = await app.inject({
+      method: 'POST',
+      url: '/api/engines/evaluate',
+      payload: { fen: START_FEN, engineId: 'stockfish-19', depth: 10, multiPv: 2 },
+    });
+    expect(evalRes.statusCode).toBe(200);
+    const ev = JSON.parse(evalRes.body);
+    expect(ev.lines.length).toBeGreaterThanOrEqual(1);
+    expect(ev.bestMoveUci).toMatch(/^[a-h][1-8][a-h][1-8]/);
+  }, 20000);
+
+  it('evalúa con Leela Chess Zero (Lc0 v0.32.1 DirectML GPU) respetando opciones seguras', async () => {
+    const evalRes = await app.inject({
+      method: 'POST',
+      url: '/api/engines/evaluate',
+      payload: { fen: START_FEN, engineId: 'lc0-directml', nodes: 100, multiPv: 2 },
+    });
+    expect(evalRes.statusCode).toBe(200);
+    const ev = JSON.parse(evalRes.body);
+    expect(ev.engineKind).toBe('lc0');
+    expect(ev.bestMoveUci).toMatch(/^[a-h][1-8][a-h][1-8]/);
+    expect(ev.lines.length).toBeGreaterThanOrEqual(1);
+  }, 25000);
+
+  it('predice jugadas humanas con Maia-3 ONNX', async () => {
+    const maiaRes = await app.inject({
+      method: 'POST',
+      url: '/api/engines/maia/predict',
+      payload: { fen: START_FEN, elo: 1400, topK: 4 },
+    });
+    expect(maiaRes.statusCode).toBe(200);
+    const pred = JSON.parse(maiaRes.body);
+    expect(pred.variant).toBe('5m');
+    expect(pred.candidates.length).toBe(4);
+    expect(pred.bestMoveUci).toMatch(/^[a-h][1-8][a-h][1-8]/);
+  }, 25000);
+
+  it('ejecuta ChessTal CNN ONNX sobre un tablero sintético 64x64x64 y valida errores de tamaño', async () => {
+    const statusRes = await app.inject({ method: 'GET', url: '/api/vision/status' });
+    expect(statusRes.statusCode).toBe(200);
+    expect(JSON.parse(statusRes.body).available).toBe(true);
+
+    // Reject wrong byte count
+    const badRes = await app.inject({
+      method: 'POST',
+      url: '/api/vision/diagram-to-fen',
+      payload: { tilesGrayscaleBase64: Buffer.alloc(100).toString('base64') },
+    });
+    expect(badRes.statusCode).toBe(400);
+
+    // Run real inference on synthetic 64-square empty board (alternating light/dark square shades)
+    const tiles = Buffer.alloc(64 * 64 * 64);
+    for (let sq = 0; sq < 64; sq++) {
+      const r = Math.floor(sq / 8);
+      const c = sq % 8;
+      const shade = (r + c) % 2 === 0 ? 235 : 140;
+      tiles.fill(shade, sq * 4096, (sq + 1) * 4096);
+    }
+
+    const visRes = await app.inject({
+      method: 'POST',
+      url: '/api/vision/diagram-to-fen',
+      payload: {
+        tilesGrayscaleBase64: tiles.toString('base64'),
+        perspective: 'white',
+        sideToMove: 'w',
+      },
+    });
+    expect(visRes.statusCode).toBe(200);
+    const vis = JSON.parse(visRes.body);
+    expect(vis.boardMatrix).toHaveLength(8);
+    expect(Object.keys(vis.squares)).toHaveLength(64);
+    expect(vis.avgConfidence).toBeGreaterThan(0.5);
+    expect(vis.fen).toContain(' w - - 0 1');
+  }, 20000);
+});
+
+describe('REST Domain Flows (Profile, Coach, Woodpecker, FSRS, Repertoires, Games, Studies, Books, Sparring)', () => {
+  it('verifica salud, perfil, dashboard, currículo y diagnóstico', async () => {
+    const health = JSON.parse((await app.inject({ method: 'GET', url: '/api/health' })).body);
+    expect(health.status).toBe('ok');
+    expect(health.app).toBe('devandchess');
+    expect(health.brand).toBe('DevandChess');
+    expect(health.duckdbReady).toBe(true);
+    expect(health.bloodMode).toBe('blood-native');
+
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { displayName: 'Jair', dailyGoalMinutes: 45, boardTheme: 'piedra' },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    expect(JSON.parse(patchRes.body).displayName).toBe('Jair');
+
+    const dash = JSON.parse((await app.inject({ method: 'GET', url: '/api/dashboard' })).body);
+    expect(dash.counts.totalPuzzlesDb).toBe(50000);
+    expect(dash.counts.totalEcoDb).toBe(3865);
+    expect(dash.dailyRoutine).toHaveLength(4);
+
+    const curr = JSON.parse((await app.inject({ method: 'GET', url: '/api/curriculum' })).body);
+    expect(curr.stages).toHaveLength(4);
+
+    const diagRes = await app.inject({
+      method: 'POST',
+      url: '/api/diagnostic/submit',
+      payload: {
+        answers: DIAGNOSTIC_QUESTIONS.slice(0, 6).map((q) => ({ id: q.id, moveUci: q.acceptedUci[0] })),
+      },
+    });
+    expect(diagRes.statusCode).toBe(200);
+    const diag = JSON.parse(diagRes.body);
+    expect(diag.score).toBe(6);
+    expect(diag.total).toBe(12);
+  });
+
+  it('verifica Coach Híbrido (Nivel 1 Blood + estado LLM opcional)', async () => {
+    const llmRes = await app.inject({ method: 'GET', url: '/api/coach/llm-status' });
+    expect(llmRes.statusCode).toBe(200);
+    expect(JSON.parse(llmRes.body).provider).toBe('none');
+
+    const explainRes = await app.inject({
+      method: 'POST',
+      url: '/api/coach/explain',
+      payload: {
+        fenBefore: 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
+        fenAfter: 'r1bqkbnr/pppp1ppp/2n5/4N3/4P3/8/PPPP1PPP/RNBQKB1R b KQkq - 0 3',
+        moveSan: 'Nxe5',
+        bestMoveSan: 'Bb5',
+        evalBeforeCp: 30,
+        evalAfterCp: -280,
+        color: 'w',
+        classification: 'blunder',
+        notation: 'es',
+        useLlm: false,
+      },
+    });
+    expect(explainRes.statusCode).toBe(200);
+    const exp = JSON.parse(explainRes.body);
+    expect(exp.deterministic.severity).toBe('critical');
+    expect(exp.deterministic.explanation).toContain('Cxe5');
+    expect(exp.llm).toBeNull();
+  });
+
+  it('crea y recorre set Woodpecker + ciclos + tarjetas FSRS v6', async () => {
+    const wpRes = await app.inject({
+      method: 'POST',
+      url: '/api/puzzles/woodpecker',
+      payload: { name: 'Test Woodpecker', count: 10, minRating: 900, maxRating: 1300 },
+    });
+    expect(wpRes.statusCode).toBe(200);
+    const wp = JSON.parse(wpRes.body);
+    expect(wp.puzzleIds).toHaveLength(10);
+    expect(wp.cycles).toHaveLength(1);
+
+    const wpPuzzles = JSON.parse(
+      (await app.inject({ method: 'GET', url: `/api/puzzles/woodpecker/${wp.id}/puzzles` })).body
+    );
+    expect(wpPuzzles.puzzles).toHaveLength(10);
+
+    const cardRes = await app.inject({
+      method: 'POST',
+      url: '/api/fsrs/card',
+      payload: {
+        cardType: 'blunder',
+        refId: 'test-1',
+        title: 'Error en Apertura Italiana',
+        fen: START_FEN,
+        solutionUci: ['e2e4'],
+      },
+    });
+    expect(cardRes.statusCode).toBe(200);
+    const card = JSON.parse(cardRes.body);
+
+    const revRes = await app.inject({
+      method: 'POST',
+      url: `/api/fsrs/${card.id}/review`,
+      payload: { grade: 3 },
+    });
+    expect(revRes.statusCode).toBe(200);
+    expect(JSON.parse(revRes.body).card.reps).toBe(1);
+  });
+
+  it('verifica repertorios, finales, cálculo, sparring coach-check, torneos, partidas, estudios y clásicas', async () => {
+    // Repertoires seeded
+    const reps = JSON.parse((await app.inject({ method: 'GET', url: '/api/repertoires' })).body);
+    expect(reps.repertoires.length).toBe(4);
+
+    // Endgames
+    const ends = JSON.parse((await app.inject({ method: 'GET', url: '/api/endgames' })).body);
+    expect(ends.lessons).toHaveLength(32);
+
+    // Calculation hanging position powered by Blood
+    const hang = JSON.parse(
+      (await app.inject({ method: 'GET', url: '/api/calculation/hanging-position' })).body
+    );
+    expect(hang.undefendedSquares.length).toBeGreaterThan(0);
+
+    // Sparring coach-check
+    const coachChk = await app.inject({
+      method: 'POST',
+      url: '/api/sparring/coach-check',
+      payload: {
+        fenBefore: 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
+        candidateMoveUci: 'f3e5',
+      },
+    });
+    expect(coachChk.statusCode).toBe(200);
+    expect(JSON.parse(coachChk.body).isBlunder).toBe(true);
+
+    // Tournament create & record match
+    const tRes = await app.inject({
+      method: 'POST',
+      url: '/api/tournaments',
+      payload: { name: 'Copa Test', opponentCount: 3, playerElo: 1200 },
+    });
+    expect(tRes.statusCode).toBe(200);
+    const tourn = JSON.parse(tRes.body);
+    const myMatch = tourn.matches.find(
+      (m: { round: number; whiteId: string; blackId: string }) =>
+        m.round === 1 && (m.whiteId === 'human' || m.blackId === 'human')
+    );
+    expect(myMatch).toBeDefined();
+    const resMatch = await app.inject({
+      method: 'POST',
+      url: `/api/tournaments/${tourn.id}/matches/${myMatch.id}/result`,
+      payload: { result: '1-0' },
+    });
+    expect(resMatch.statusCode).toBe(200);
+
+    // Games create with ECO detection + Stockfish review
+    const gameRes = await app.inject({
+      method: 'POST',
+      url: '/api/games',
+      payload: {
+        pgn: '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 1/2-1/2',
+        white: 'Jair',
+        black: 'Rival',
+      },
+    });
+    expect(gameRes.statusCode).toBe(200);
+    const game = JSON.parse(gameRes.body);
+    expect(game.eco).toMatch(/^C5/);
+
+    const revGame = await app.inject({
+      method: 'POST',
+      url: `/api/games/${game.id}/review`,
+      payload: { depth: 9 },
+    });
+    expect(revGame.statusCode).toBe(200);
+    const report = JSON.parse(revGame.body);
+    expect(report.moves).toHaveLength(8);
+    expect(report.accuracyWhite).toBeGreaterThan(0);
+
+    // Studies & Classics
+    const classics = JSON.parse((await app.inject({ method: 'GET', url: '/api/classics' })).body);
+    expect(classics.classics).toHaveLength(13);
+    expect(classics.classics[0].id).toBe('torre-lasker-1925');
+    expect(classics.classics[0].keyMovesCount).toBeGreaterThanOrEqual(5);
+    const karpov = classics.classics.find((c: { id: string }) => c.id === 'karpov-unizcker-1974');
+    expect(karpov.keyMovesCount).toBe(1);
+
+    const studyRes = await app.inject({
+      method: 'POST',
+      url: '/api/studies',
+      payload: { title: 'Mi Estudio de Finales' },
+    });
+    expect(studyRes.statusCode).toBe(200);
+    const study = JSON.parse(studyRes.body);
+    const chRes = await app.inject({
+      method: 'POST',
+      url: `/api/studies/${study.id}/chapters`,
+      payload: { title: 'Lucena', initialFen: '1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1' },
+    });
+    expect(chRes.statusCode).toBe(200);
+  }, 30000);
+
+  it('verifica benchmarks de los 3 motores (Stockfish 19, Lc0 DirectML, Maia-3), Coach LLM fallback, libros PDF y WebSocket /ws/engine', async () => {
+    // 1. Benchmarks for all 3 engines
+    const sfBench = await app.inject({
+      method: 'POST',
+      url: '/api/engines/stockfish-19/benchmark',
+      payload: {},
+    });
+    expect(sfBench.statusCode).toBe(200);
+    expect(JSON.parse(sfBench.body).nps).toBeGreaterThan(0);
+
+    const lc0Bench = await app.inject({
+      method: 'POST',
+      url: '/api/engines/lc0-directml/benchmark',
+      payload: { nodesLimit: 120 },
+    });
+    expect(lc0Bench.statusCode).toBe(200);
+    expect(JSON.parse(lc0Bench.body).nodes).toBeGreaterThan(0);
+
+    const maiaBench = await app.inject({
+      method: 'POST',
+      url: '/api/engines/maia3-local/benchmark',
+      payload: {},
+    });
+    expect(maiaBench.statusCode).toBe(200);
+    expect(JSON.parse(maiaBench.body).nodes).toBe(5);
+
+    // 2. Coach LLM config & graceful offline fallback
+    const cfgRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/coach/llm-config',
+      payload: { provider: 'ollama', baseUrl: 'http://127.0.0.1:19999', model: 'qwen2.5:7b' },
+    });
+    expect(cfgRes.statusCode).toBe(200);
+    expect(JSON.parse(cfgRes.body).reachable).toBe(false);
+
+    const fallbackExp = await app.inject({
+      method: 'POST',
+      url: '/api/coach/explain',
+      payload: { fenBefore: START_FEN, useLlm: true },
+    });
+    expect(fallbackExp.statusCode).toBe(200);
+    const fb = JSON.parse(fallbackExp.body);
+    expect(fb.deterministic.headline).toBeTruthy();
+    expect(fb.llm).toBeNull();
+    expect(fb.llmError).toBeTruthy();
+
+    // Reset LLM config cleanly
+    await app.inject({ method: 'PATCH', url: '/api/coach/llm-config', payload: { provider: 'none' } });
+
+    // 3. Books PDF multipart upload + Range streaming + bookmarks + cleanup
+    const boundary = '----EscaqueTestBoundary';
+    const pdfSample = '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n';
+    const multipartBody = [
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="file"; filename="test-chess-book.pdf"',
+      'Content-Type: application/pdf',
+      '',
+      pdfSample,
+      `--${boundary}--`,
+      '',
+    ].join('\r\n');
+
+    const upRes = await app.inject({
+      method: 'POST',
+      url: '/api/books/upload',
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: multipartBody,
+    });
+    expect(upRes.statusCode).toBe(200);
+    const book = JSON.parse(upRes.body);
+    expect(book.id).toMatch(/^book-/);
+
+    const fileRes = await app.inject({
+      method: 'GET',
+      url: `/api/books/${book.id}/file`,
+      headers: { range: 'bytes=0-7' },
+    });
+    expect(fileRes.statusCode).toBe(206);
+    expect(fileRes.body).toBe('%PDF-1.4');
+
+    const bmRes = await app.inject({
+      method: 'POST',
+      url: `/api/books/${book.id}/bookmarks`,
+      payload: { page: 12, label: 'Diagrama Torre', fen: START_FEN },
+    });
+    expect(bmRes.statusCode).toBe(200);
+
+    const delBook = await app.inject({ method: 'DELETE', url: `/api/books/${book.id}` });
+    expect(delBook.statusCode).toBe(200);
+
+    // 4. Games report & opponent-prep (local fallback)
+    const reportRes = await app.inject({ method: 'GET', url: '/api/games/report?username=Jair' });
+    expect(reportRes.statusCode).toBe(200);
+    expect(JSON.parse(reportRes.body).totalGames).toBeGreaterThanOrEqual(1);
+
+    // 5. Real 3-lane WebSocket /ws/engine simultaneous test
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const wsUrl = `${address.replace('http', 'ws')}/ws/engine`;
+    const ws = new WebSocket(wsUrl);
+    const seen = { pong: false, sf: false, lc0: false, maia: false };
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`WS timeout: ${JSON.stringify(seen)}`)), 25000);
+      ws.addEventListener('open', () => {
+        ws.send(JSON.stringify({ type: 'ping' }));
+        ws.send(
+          JSON.stringify({
+            type: 'analyze',
+            requestId: 'ws-test-1',
+            fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+            engines: {
+              stockfish: { enabled: true, depth: 10, multiPv: 2 },
+              lc0: { enabled: true, nodes: 100, multiPv: 2 },
+              maia: { enabled: true, elo: 1500 },
+            },
+          })
+        );
+      });
+      ws.addEventListener('message', (event) => {
+        const msg = JSON.parse(String(event.data));
+        if (msg.type === 'pong') seen.pong = true;
+        if (msg.type === 'eval' && msg.engine === 'stockfish' && msg.done) seen.sf = true;
+        if (msg.type === 'eval' && msg.engine === 'lc0' && msg.done) seen.lc0 = true;
+        if (msg.type === 'maia') seen.maia = true;
+        if (seen.pong && seen.sf && seen.lc0 && seen.maia) {
+          clearTimeout(timer);
+          ws.close();
+          resolve();
+        }
+      });
+      ws.addEventListener('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    expect(seen).toEqual({ pong: true, sf: true, lc0: true, maia: true });
+  }, 45000);
+});
+
+describe('DevandChess Features (Customization Prefs, Broadcasts, Explorer, Opponent Scout)', () => {
+  it('persiste preferencias de tablero/piezas, mapea temas heredados y rechaza valores inválidos', async () => {
+    // 1. Patch all customization fields
+    const patchAll = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: {
+        pieceSet: 'staunty',
+        boardTheme: 'obsidiana',
+        boardCoords: 'outside',
+        boardAnimMs: 280,
+        boardRadius: 'rounded',
+        showDestinations: false,
+        showLastMove: false,
+        soundEnabled: false,
+      },
+    });
+    expect(patchAll.statusCode).toBe(200);
+    const updated = JSON.parse(patchAll.body);
+    expect(updated.pieceSet).toBe('staunty');
+    expect(updated.boardTheme).toBe('obsidiana');
+    expect(updated.boardCoords).toBe('outside');
+    expect(updated.boardAnimMs).toBe(280);
+    expect(updated.boardRadius).toBe('rounded');
+    expect(updated.showDestinations).toBe(false);
+    expect(updated.showLastMove).toBe(false);
+    expect(updated.soundEnabled).toBe(false);
+
+    // 2. Partial patch preserves previously saved preferences
+    const patchPartial = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { pieceSet: 'maestro' },
+    });
+    expect(patchPartial.statusCode).toBe(200);
+    const afterPartial = JSON.parse((await app.inject({ method: 'GET', url: '/api/profile' })).body);
+    expect(afterPartial.pieceSet).toBe('maestro');
+    expect(afterPartial.boardTheme).toBe('obsidiana');
+    expect(afterPartial.boardCoords).toBe('outside');
+    expect(afterPartial.boardAnimMs).toBe(280);
+    expect(afterPartial.boardRadius).toBe('rounded');
+    expect(afterPartial.showDestinations).toBe(false);
+    expect(afterPartial.showLastMove).toBe(false);
+    expect(afterPartial.soundEnabled).toBe(false);
+
+    // 3. Legacy boardTheme aliases map cleanly
+    const legacyPairs: Array<[string, string]> = [
+      ['slate', 'pizarra'],
+      ['walnut', 'nogal'],
+      ['emerald', 'esmeralda'],
+      ['olivo', 'esmeralda'],
+    ];
+    for (const [legacy, expected] of legacyPairs) {
+      const res = await app.inject({
+        method: 'PATCH',
+        url: '/api/profile',
+        payload: { boardTheme: legacy },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(JSON.parse(res.body).boardTheme).toBe(expected);
+    }
+
+    // 4. Reject invalid values with HTTP 400
+    const badPiece = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { pieceSet: 'invalid-set' },
+    });
+    expect(badPiece.statusCode).toBe(400);
+
+    const badTheme = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { boardTheme: 'neon-slop' },
+    });
+    expect(badTheme.statusCode).toBe(400);
+
+    const badAnim = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { boardAnimMs: 999 },
+    });
+    expect(badAnim.statusCode).toBe(400);
+
+    // Reset defaults cleanly
+    const resetRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: {
+        pieceSet: 'cburnett',
+        boardTheme: 'hielo',
+        boardCoords: 'corners',
+        boardAnimMs: 180,
+        boardRadius: 'soft',
+        showDestinations: true,
+        showLastMove: true,
+        soundEnabled: true,
+      },
+    });
+    expect(resetRes.statusCode).toBe(200);
+    expect(JSON.parse(resetRes.body).boardTheme).toBe('hielo');
+  });
+
+  it('sirve /api/broadcasts y /api/broadcasts/:roundId con NDJSON mock, caché TTL 60s y fallback offline', async () => {
+    clearBroadcastCache();
+
+    const mockNdjson = [
+      JSON.stringify({
+        tour: {
+          id: 'mockTour1',
+          name: 'FIDE Candidates Live Test',
+          slug: 'fide-candidates-live-test',
+          description: 'Torneo de prueba en vivo',
+          tier: 5,
+          info: { format: 'Round Robin', tc: '120+30', location: 'Toronto' },
+          url: 'https://lichess.org/broadcast/mock/mockTour1',
+        },
+        rounds: [
+          { id: 'rndDone1', name: 'Round 1', slug: 'round-1', finished: true, ongoing: false },
+          { id: 'rndLive2', name: 'Round 2', slug: 'round-2', finished: false, ongoing: true },
+        ],
+        defaultRoundId: 'rndDone1',
+        group: 'FIDE Candidates',
+      }),
+    ].join('\n');
+
+    const mockRoundPgn = `[Event "FIDE Candidates Live Test"]
+[Site "https://lichess.org/broadcast/mock/rndLive2/gameAbc1"]
+[White "Gukesh, D."]
+[Black "Caruana, F."]
+[WhiteElo "2783"]
+[BlackElo "2803"]
+[Result "*"]
+[ECO "C50"]
+[Opening "Italian Game"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 *
+
+[Event "FIDE Candidates Live Test"]
+[Site "https://lichess.org/broadcast/mock/rndLive2/gameDef2"]
+[White "Nakamura, H."]
+[Black "Firouzja, A."]
+[WhiteElo "2789"]
+[BlackElo "2760"]
+[Result "1-0"]
+[ECO "B90"]
+[Opening "Sicilian Najdorf"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 1-0`;
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/broadcast?nb=16')) {
+        return new Response(mockNdjson, {
+          status: 200,
+          headers: { 'content-type': 'application/x-ndjson' },
+        });
+      }
+      if (url.includes('/api/broadcast/round/rndLive2.pgn')) {
+        return new Response(mockRoundPgn, {
+          status: 200,
+          headers: { 'content-type': 'application/x-chess-pgn' },
+        });
+      }
+      return new Response('Service Unavailable', { status: 503 });
+    });
+
+    try {
+      // 1. Live fetch populates 60s TTL cache and picks ongoing round as defaultRoundId
+      const liveListRes = await app.inject({ method: 'GET', url: '/api/broadcasts' });
+      expect(liveListRes.statusCode).toBe(200);
+      const liveList = JSON.parse(liveListRes.body);
+      expect(liveList.live).toBe(true);
+      expect(liveList.source).toBe('lichess');
+      expect(liveList.broadcasts).toHaveLength(1);
+      expect(liveList.broadcasts[0].defaultRoundId).toBe('rndLive2');
+      expect(liveList.broadcasts[0].ongoing).toBe(true);
+
+      // 2. Second request serves from 60s cache without hitting fetch again
+      const callsBeforeCache = fetchSpy.mock.calls.length;
+      const cachedListRes = await app.inject({ method: 'GET', url: '/api/broadcasts' });
+      expect(cachedListRes.statusCode).toBe(200);
+      expect(fetchSpy.mock.calls.length).toBe(callsBeforeCache);
+
+      // 3. Live round PGN parses into structured games with verified lastFen & moveCount
+      const liveRoundRes = await app.inject({ method: 'GET', url: '/api/broadcasts/rndLive2' });
+      expect(liveRoundRes.statusCode).toBe(200);
+      const liveRound = JSON.parse(liveRoundRes.body);
+      expect(liveRound.live).toBe(true);
+      expect(liveRound.source).toBe('lichess');
+      expect(liveRound.games).toHaveLength(2);
+      expect(liveRound.games[0].white).toBe('Gukesh, D.');
+      expect(liveRound.games[0].whiteElo).toBe(2783);
+      expect(liveRound.games[0].moveCount).toBe(6);
+      expect(liveRound.games[0].eco).toBe('C50');
+      expect(() => new Chess(liveRound.games[0].lastFen)).not.toThrow();
+      expect(liveRound.games[1].moveCount).toBe(10);
+      expect(liveRound.games[1].result).toBe('1-0');
+
+      // 4. Offline round IDs return curated fallback games cleanly
+      const offlineRoundRes = await app.inject({
+        method: 'GET',
+        url: '/api/broadcasts/offline-torre-mx-r1',
+      });
+      expect(offlineRoundRes.statusCode).toBe(200);
+      const offlineRound = JSON.parse(offlineRoundRes.body);
+      expect(offlineRound.live).toBe(false);
+      expect(offlineRound.source).toBe('offline-cache');
+      expect(offlineRound.games.length).toBeGreaterThanOrEqual(2);
+      expect(offlineRound.games[0].white).toContain('Torre');
+      expect(offlineRound.games[0].moveCount).toBeGreaterThan(40);
+
+      // 5. Fallback when Lichess returns 503
+      clearBroadcastCache();
+      fetchSpy.mockResolvedValue(new Response('Upstream down', { status: 503 }));
+
+      const fbListRes = await app.inject({ method: 'GET', url: '/api/broadcasts' });
+      expect(fbListRes.statusCode).toBe(200);
+      const fbList = JSON.parse(fbListRes.body);
+      expect(fbList.live).toBe(false);
+      expect(fbList.source).toBe('offline-cache');
+      expect(fbList.broadcasts.length).toBeGreaterThanOrEqual(3);
+
+      const fbRoundRes = await app.inject({ method: 'GET', url: '/api/broadcasts/unreachable99' });
+      expect(fbRoundRes.statusCode).toBe(200);
+      const fbRound = JSON.parse(fbRoundRes.body);
+      expect(fbRound.live).toBe(false);
+      expect(fbRound.source).toBe('offline-cache');
+      expect(fbRound.games.length).toBeGreaterThanOrEqual(2);
+
+      // 6. Invalid roundId returns 400
+      const badRound = await app.inject({ method: 'GET', url: '/api/broadcasts/!bad!' });
+      expect(badRound.statusCode).toBe(400);
+    } finally {
+      fetchSpy.mockRestore();
+      clearBroadcastCache();
+    }
+  });
+
+  it('verifica la legalidad de todo el catálogo MASTER_THEORY_FALLBACK y el contrato de /api/explorer (mock + fallback)', async () => {
+    // 1. Mechanical invariant: every move and topGame PGN in MASTER_THEORY_FALLBACK is 100% legal
+    const entries = Object.values(MASTER_THEORY_FALLBACK);
+    expect(entries.length).toBeGreaterThanOrEqual(15);
+    for (const entry of entries) {
+      const fen = `${entry.positionKey} - 0 1`;
+      for (const mv of entry.moves) {
+        const chess = new Chess(fen);
+        const applied = chess.move({
+          from: mv.uci.slice(0, 2),
+          to: mv.uci.slice(2, 4),
+          promotion: mv.uci[4],
+        });
+        expect(applied, `Jugada ilegal ${mv.uci} (${mv.san}) en ${fen}`).not.toBeNull();
+        expect(applied?.san).toBe(mv.san);
+      }
+      for (const g of entry.topGames) {
+        if (g.pgn) {
+          const loader = new Chess();
+          expect(() => loader.loadPgn(g.pgn!), `PGN inválido en ${g.id}`).not.toThrow();
+          expect(loader.history().length).toBeGreaterThan(0);
+        }
+      }
+    }
+
+    clearExplorerCache();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('explorer.lichess.ovh/masters')) {
+        return new Response(
+          JSON.stringify({
+            white: 1000,
+            draws: 1500,
+            black: 800,
+            moves: [{ uci: 'e2e4', san: 'e4', white: 600, draws: 900, black: 400, averageRating: 2410 }],
+            topGames: [
+              {
+                id: 'gMaster1',
+                white: { name: 'Carlsen, M.', rating: 2839 },
+                black: { name: 'Nakamura, H.', rating: 2816 },
+                winner: 'white',
+                year: 2025,
+                month: '2025-10',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('Rate Limited', { status: 429 });
+    });
+
+    try {
+      // 2. Live mocked /api/explorer?source=masters
+      const liveRes = await app.inject({
+        method: 'GET',
+        url: `/api/explorer?fen=${encodeURIComponent(START_FEN)}&source=masters`,
+      });
+      expect(liveRes.statusCode).toBe(200);
+      const live = JSON.parse(liveRes.body);
+      expect(live.source).toBe('masters');
+      expect(live.offlineFallback).toBe(false);
+      expect(live.white).toBe(1000);
+      expect(live.moves[0]).toEqual({
+        uci: 'e2e4',
+        san: 'e4',
+        white: 600,
+        draws: 900,
+        black: 400,
+        averageRating: 2410,
+      });
+      expect(live.topGames[0]).toEqual({
+        id: 'gMaster1',
+        white: { name: 'Carlsen, M.', rating: 2839 },
+        black: { name: 'Nakamura, H.', rating: 2816 },
+        winner: 'white',
+        year: 2025,
+        month: '2025-10',
+      });
+
+      // 3. Rate-limited / offline fallback on source=lichess returns built-in master theory + topGames with PGN
+      const fbRes = await app.inject({
+        method: 'GET',
+        url: `/api/explorer?fen=${encodeURIComponent(START_FEN)}&source=lichess`,
+      });
+      expect(fbRes.statusCode).toBe(200);
+      const fb = JSON.parse(fbRes.body);
+      expect(fb.source).toBe('lichess');
+      expect(fb.offlineFallback).toBe(true);
+      expect(fb.moves.length).toBeGreaterThanOrEqual(4);
+      expect(fb.topGames.length).toBeGreaterThanOrEqual(2);
+      expect(fb.topGames[0].pgn).toBeTruthy();
+
+      // 4. Legacy alias /api/openings/explorer returns same contract
+      const aliasRes = await app.inject({
+        method: 'GET',
+        url: `/api/openings/explorer?fen=${encodeURIComponent(START_FEN)}&source=lichess`,
+      });
+      expect(aliasRes.statusCode).toBe(200);
+      expect(JSON.parse(aliasRes.body).topGames.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      fetchSpy.mockRestore();
+      clearExplorerCache();
+    }
+  });
+
+  it('construye openingBreakdown y moveTree en POST /api/opponents/scout y GET /api/games/opponent-prep', async () => {
+    const mockScoutNdjson = [
+      JSON.stringify({
+        winner: 'white',
+        moves: 'e4 c5 Nf3 d6 d4 cxd4',
+        opening: { eco: 'B90', name: 'Sicilian Defense: Najdorf' },
+        players: {
+          white: { user: { name: 'RivalGM' }, rating: 2250 },
+          black: { user: { name: 'Opp1' }, rating: 2210 },
+        },
+      }),
+      JSON.stringify({
+        winner: 'white',
+        moves: 'e4 e5 Nf3 Nc6 Bc4 Bc5',
+        opening: { eco: 'C50', name: 'Italian Game' },
+        players: {
+          white: { user: { name: 'RivalGM' }, rating: 2260 },
+          black: { user: { name: 'Opp2' }, rating: 2190 },
+        },
+      }),
+      JSON.stringify({
+        moves: 'e4 c5 Nf3 Nc6 Bb5 g6',
+        opening: { eco: 'B30', name: 'Sicilian Defense: Rossolimo' },
+        players: {
+          white: { user: { name: 'RivalGM' }, rating: 2255 },
+          black: { user: { name: 'Opp3' }, rating: 2290 },
+        },
+      }),
+      JSON.stringify({
+        winner: 'black',
+        moves: 'd4 Nf6 c4 g6 Nc3 Bg7',
+        opening: { eco: 'E60', name: "King's Indian Defense" },
+        players: {
+          white: { user: { name: 'Opp4' }, rating: 2300 },
+          black: { user: { name: 'RivalGM' }, rating: 2265 },
+        },
+      }),
+    ].join('\n');
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(mockScoutNdjson, {
+        status: 200,
+        headers: { 'content-type': 'application/x-ndjson' },
+      })
+    );
+
+    try {
+      const scoutRes = await app.inject({
+        method: 'POST',
+        url: '/api/opponents/scout',
+        payload: { username: 'RivalGM', platform: 'lichess', max: 20 },
+      });
+      expect(scoutRes.statusCode).toBe(200);
+      const report = JSON.parse(scoutRes.body);
+      expect(report.username).toBe('RivalGM');
+      expect(report.gamesAnalyzed).toBe(4);
+      expect(report.source).toBe('lichess');
+
+      // Backwards-compatible fields
+      expect(report.asWhite.length).toBeGreaterThanOrEqual(2);
+      expect(report.asBlack).toHaveLength(1);
+      expect(report.recommendations.length).toBeGreaterThanOrEqual(1);
+
+      // New structured openingBreakdown
+      expect(report.openingBreakdown.asWhite.length).toBeGreaterThanOrEqual(2);
+      expect(report.openingBreakdown.asWhite[0].firstMove).toBe('e4');
+      expect(report.openingBreakdown.asWhite[0].averageElo).toBeGreaterThan(2100);
+      expect(
+        report.openingBreakdown.asWhite[0].winPct +
+          report.openingBreakdown.asWhite[0].drawPct +
+          report.openingBreakdown.asWhite[0].lossPct
+      ).toBe(100);
+
+      // New hierarchical moveTree
+      expect(report.moveTree.asWhite).toHaveLength(1);
+      expect(report.moveTree.asWhite[0].san).toBe('e4');
+      expect(report.moveTree.asWhite[0].games).toBe(3);
+      expect(report.moveTree.asWhite[0].wins).toBe(2);
+      expect(report.moveTree.asWhite[0].draws).toBe(1);
+      expect(report.moveTree.asWhite[0].children.map((c: { san: string }) => c.san)).toContain('c5');
+      expect(report.moveTree.asBlack[0].san).toBe('d4');
+      expect(report.moveTree.asBlack[0].children[0].san).toBe('Nf6');
+      expect(report.moveTree.asBlack[0].averageElo).toBe(2300);
+
+      // Missing username returns 400
+      const badReq = await app.inject({
+        method: 'POST',
+        url: '/api/opponents/scout',
+        payload: {},
+      });
+      expect(badReq.statusCode).toBe(400);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    // Also verify GET /api/games/opponent-prep local-db fallback returns moveTree & openingBreakdown
+    const failSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+    try {
+      const localRes = await app.inject({
+        method: 'GET',
+        url: '/api/games/opponent-prep?username=Jair&platform=lichess',
+      });
+      expect(localRes.statusCode).toBe(200);
+      const localReport = JSON.parse(localRes.body);
+      expect(localReport.source).toBe('local-db');
+      expect(localReport.gamesAnalyzed).toBeGreaterThanOrEqual(1);
+      expect(localReport.openingBreakdown.asWhite.length).toBeGreaterThanOrEqual(1);
+      expect(localReport.moveTree.asWhite.length).toBeGreaterThanOrEqual(1);
+      expect(localReport.moveTree.asWhite[0].san).toBe('e4');
+    } finally {
+      failSpy.mockRestore();
+    }
+  });
+});

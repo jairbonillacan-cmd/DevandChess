@@ -1,0 +1,21 @@
+{
+  "name": "@escaque/landing",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sitio oficial y Changelog interactivo de DevandChess (chess.devand.net) con devand-ui 1:1",
+  "scripts": {
+    "dev": "vite --port 4321",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4321",
+    "typecheck": "tsc --noEmit",
+    "deploy": "cf deploy ./dist"
+  },
+  "dependencies": {
+    "devand-ui": "file:../../vendor/devand-ui"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vite": "^6.3.5"
+  }
+}

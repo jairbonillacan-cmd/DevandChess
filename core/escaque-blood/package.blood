@@ -1,0 +1,5 @@
+Package {
+    name: "escaque_blood"
+    version: "1.0.0"
+    entry: "escaque_blood.main"
+}

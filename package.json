@@ -1,0 +1,53 @@
+{
+  "name": "escaque",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DevandChess — Entorno local-first de maestría en ajedrez con núcleo Blood, Triple Motor (Stockfish 19 + Lc0 DirectML + Maia-3), SolidJS, Electrobun, DuckDB Parquet, ChessTal ONNX y devand-ui 1:1",
+  "homepage": "https://chess.devand.net",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jairbonillacan-cmd/DevandChess.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jairbonillacan-cmd/DevandChess/issues"
+  },
+  "keywords": [
+    "chess",
+    "devandchess",
+    "solidjs",
+    "stockfish",
+    "lc0",
+    "maia",
+    "electrobun",
+    "duckdb",
+    "devand-ui",
+    "local-first",
+    "blood-lang"
+  ],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "trustedDependencies": [
+    "onnxruntime-node"
+  ],
+  "scripts": {
+    "dev:api": "bun --filter @escaque/api dev",
+    "dev:web": "bun --filter @escaque/web dev",
+    "dev:desktop": "bun --filter @escaque/desktop dev",
+    "build:shared": "bun --filter @escaque/shared build",
+    "build:api": "bun --filter @escaque/api build",
+    "build:web": "bun --filter @escaque/web build",
+    "build": "bun run build:shared && bun run build:api && bun run build:web",
+    "start": "bun --filter @escaque/api start",
+    "typecheck": "bun --filter @escaque/shared typecheck && bun --filter @escaque/api typecheck && bun --filter @escaque/web typecheck",
+    "test": "bun --filter @escaque/shared test && bun --filter @escaque/api test",
+    "lint": "biome check packages apps",
+    "format": "biome check --write packages apps"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

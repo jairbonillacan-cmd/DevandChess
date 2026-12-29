@@ -1,0 +1,1550 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="obsidian" data-scheme="system">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="color-scheme" content="light dark" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23111114'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='ui-monospace,monospace' font-size='14' font-weight='700' fill='%23ffffff'%3EDU%3C/text%3E%3C/svg%3E" />
+  <script>
+    (function(){try{var r=localStorage.getItem("devand-ui-theme"),d=r&&r[0]==="{"?JSON.parse(r):{theme:r},t=d&&d.theme||"obsidian",s=d&&d.scheme||"system";document.documentElement.dataset.theme=t;document.documentElement.dataset.scheme=s;var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=s==="system"?"light dark":s;}catch(e){document.documentElement.dataset.theme="obsidian";document.documentElement.dataset.scheme="system";}})();
+  </script>
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbf9fc" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
+  <title>Devand UI Studio · Librería Personal &amp; Combinador en Vivo</title>
+
+  <!-- Fuentes oficiales (DM Sans, Inter Tight, Geist Mono) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Geist+Mono:wght@400..600&family=Inter+Tight:ital,wght@0,400..700;1,400..700&display=swap" />
+
+  <!-- Librería devand-ui consumida desde src/ (reset opcional + capas @layer) -->
+  <link rel="stylesheet" href="../src/css/reset.css" />
+  <link rel="stylesheet" href="../src/css/index.css" />
+  <link rel="stylesheet" href="./showcase.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-heading">Saltar al contenido</a>
+
+  <!-- Nota: #liquidModalGoo NO está hardcodeado aquí; openModal() lo inyecta como singleton automáticamente -->
+
+  <!-- Capa Top-Layer para ToastHost (popover="manual" + ariaNotify/live region) -->
+  <div id="du-toast-layer" class="dut-layer" popover="manual">
+    <div id="du-toast-stack" class="dut-stack" role="region" aria-label="Notificaciones"></div>
+    <p class="visually-hidden">Anuncios de notificaciones</p>
+    <div id="du-toast-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+  </div>
+
+  <!-- Región live única para errores de formulario -->
+  <div id="du-form-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Shell interactivo devandUI2 (.app-container > .app-nav + .app-view) -->
+  <div class="app-main">
+    <div class="app-container">
+      <nav id="du-main-nav" class="app-nav mobile-style-1 style-5" aria-label="Navegación principal de Devand UI Studio">
+        <div class="nav-buttons-container">
+          <button id="btn-du-brand" class="nav-button first-button" type="button" aria-haspopup="dialog" aria-label="Menú Opciones de Devand UI Studio">
+            <span class="brand-mark-mini">DU</span>
+            <span class="material-symbols-rounded" aria-hidden="true">deployed_code</span>
+            <span class="nav-name">devand-ui</span>
+            <span class="material-symbols-rounded dynamic" style="--md-icon-size:16px" aria-hidden="true">expand_all</span>
+          </button>
+          <button class="nav-button" type="button" active="true" aria-current="location" data-target="sec-tokens" aria-label="Temas y Tokens">
+            <span class="material-symbols-rounded" aria-hidden="true">palette</span>
+            <span class="nav-name">Temas &amp; Tokens</span>
+          </button>
+          <button class="nav-button" type="button" data-target="sec-modal-studio" aria-label="Combinador en Vivo">
+            <span class="material-symbols-rounded" aria-hidden="true">layers</span>
+            <span class="nav-name">Combinador</span>
+          </button>
+          <button class="nav-button" type="button" data-target="sec-buttons-inputs" aria-label="Botones e Inputs">
+            <span class="material-symbols-rounded" aria-hidden="true">smart_button</span>
+            <span class="nav-name">Botones &amp; Inputs</span>
+          </button>
+          <button class="nav-button" type="button" data-target="sec-components-1to1" aria-label="Componentes 1:1">
+            <span class="material-symbols-rounded" aria-hidden="true">widgets</span>
+            <span class="nav-name">Componentes 1:1</span>
+          </button>
+          <button class="nav-button" type="button" data-target="sec-motion-physics" aria-label="Animaciones 1:1">
+            <span class="material-symbols-rounded" aria-hidden="true">animation</span>
+            <span class="nav-name">Animaciones 1:1</span>
+          </button>
+          <button class="nav-button" type="button" data-target="sec-new-components" aria-label="Componentes Nuevos">
+            <span class="material-symbols-rounded" aria-hidden="true">auto_awesome</span>
+            <span class="nav-name">Nuevos</span>
+          </button>
+          <button class="nav-button" type="button" data-target="sec-catalog-index" aria-label="Catálogo completo de IDs">
+            <span class="material-symbols-rounded" aria-hidden="true">code</span>
+            <span class="nav-name">Catálogo IDs</span>
+          </button>
+        </div>
+
+        <div class="nav-option-buttons">
+          <div class="nav-option-label">Acciones rápidas</div>
+          <button class="nav-button" type="button" id="nav-quick-cmdk" data-open-cmdk aria-label="Abrir Paleta de Comandos">
+            <span class="material-symbols-rounded" aria-hidden="true">search</span>
+            <span class="nav-name">Paleta ⌘K</span>
+          </button>
+          <button class="nav-button" type="button" id="btn-open-sheet" commandfor="du-bottom-sheet" command="show-modal" aria-label="Abrir Bottom Sheet">
+            <span class="material-symbols-rounded" aria-hidden="true">bottom_sheets</span>
+            <span class="nav-name">Bottom Sheet</span>
+          </button>
+        </div>
+
+        <div class="action-buttons-container">
+          <button class="nav-button action-button" type="button" id="btn-du-options" aria-haspopup="dialog" aria-label="Opciones y Configuración">
+            <span class="material-symbols-rounded" aria-hidden="true">apps</span>
+            <span class="nav-name" data-shared-item="word">Opciones</span>
+          </button>
+        </div>
+      </nav>
+
+      <main class="app-view">
+        <!-- Barra de progreso scroll-driven nativa (compositor-only scaleX) -->
+        <div class="du-scroll-progress" aria-hidden="true"></div>
+
+        <header class="app-header">
+          <div class="showcase-header-bar">
+            <div class="d2-brand">
+              <span class="d2-brand__mark" aria-hidden="true">DU</span>
+              <h1 id="main-heading" class="app-header-title dm-tight" tabindex="-1">Devand UI Studio</h1>
+              <span id="active-theme-badge" class="d2-meta">Obsidian · Oscuro</span>
+            </div>
+
+            <div class="showcase-toolbar">
+              <div class="simple-container gap-4" role="group" aria-label="Esquema de color">
+                <button class="style-7 slim" type="button" data-scheme-btn="system">Sistema</button>
+                <button class="style-7 slim" type="button" data-scheme-btn="light">Claro</button>
+                <button class="style-7 slim" type="button" data-scheme-btn="dark">Oscuro</button>
+              </div>
+
+              <!-- Customizable <select> (appearance: base-select con fallback nativo del OS) -->
+              <label for="quick-nav-select" class="visually-hidden">Estilo de navegación</label>
+              <select id="quick-nav-select" name="nav-style" class="du-custom-select">
+                <button>
+                  <selectedcontent></selectedcontent>
+                </button>
+                <option value="style-1">
+                  <span class="du-opt-dot" style="background:var(--md-sys-color-outline)" aria-hidden="true"></span>
+                  <span class="du-opt-text"><span>Nav: Clásica (1)<span class="visually-hidden">. </span></span><span class="du-opt-desc">Sidebar 260px + columnas rectas</span></span>
+                </option>
+                <option value="style-2">
+                  <span class="du-opt-dot" style="background:var(--md-sys-color-secondary)" aria-hidden="true"></span>
+                  <span class="du-opt-text"><span>Nav: Bonita (2)<span class="visually-hidden">. </span></span><span class="du-opt-desc">Píldoras flotantes sin iconos</span></span>
+                </option>
+                <option value="style-3">
+                  <span class="du-opt-dot" style="background:var(--md-sys-color-tertiary-container)" aria-hidden="true"></span>
+                  <span class="du-opt-text"><span>Nav: Dock (3)<span class="visually-hidden">. </span></span><span class="du-opt-desc">Dock inferior flotante glass</span></span>
+                </option>
+                <option value="style-4">
+                  <span class="du-opt-dot" style="background:var(--md-sys-color-primary)" aria-hidden="true"></span>
+                  <span class="du-opt-text"><span>Nav: Guapa (4)<span class="visually-hidden">. </span></span><span class="du-opt-desc">Lienzo enmarcado 24px</span></span>
+                </option>
+                <option value="style-5" selected>
+                  <span class="du-opt-dot" style="background:var(--md-sys-color-primary-container)" aria-hidden="true"></span>
+                  <span class="du-opt-text"><span>Nav: Tasks (5)<span class="visually-hidden">. </span></span><span class="du-opt-desc">Rail 80px círculos a squircle</span></span>
+                </option>
+                <option value="style-6">
+                  <span class="du-opt-dot" style="background:var(--md-sys-color-success)" aria-hidden="true"></span>
+                  <span class="du-opt-text"><span>Nav: Melon (6)<span class="visually-hidden">. </span></span><span class="du-opt-desc">Sidebar tint + header blur</span></span>
+                </option>
+                <option value="style-7">
+                  <span class="du-opt-dot" style="background:var(--md-sys-color-alert)" aria-hidden="true"></span>
+                  <span class="du-opt-text"><span>Nav: Tunnel (7)<span class="visually-hidden">. </span></span><span class="du-opt-desc">Tipográfica con escala vecina</span></span>
+                </option>
+              </select>
+
+              <div class="simple-container gap-4" role="group" aria-label="Velocidad de animación">
+                <button class="style-7 slim" type="button" data-speed-btn="1">1×</button>
+                <button class="style-7 slim" type="button" data-speed-btn="2">0.5×</button>
+                <button class="style-7 slim" type="button" data-speed-btn="4">0.25×</button>
+                <button class="style-7 slim" type="button" id="btn-toggle-reduced" aria-label="Simular prefers-reduced-motion">Reduced</button>
+              </div>
+
+              <search class="showcase-search">
+                <label for="showcase-filter-input" class="visually-hidden">Filtrar componentes (atajo /)</label>
+                <input id="showcase-filter-input" class="style-6" type="search" placeholder="Filtrar…" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" style="inline-size:172px; min-block-size:36px; padding:6px 34px 6px 12px" />
+                <kbd class="d2-kbd" aria-hidden="true">/</kbd>
+              </search>
+
+              <button id="btn-open-cmdk" class="style-7 slim primary-container" type="button" aria-label="Abrir Paleta de Comandos (Ctrl o Cmd + K)">
+                <span class="material-symbols-rounded" aria-hidden="true">keyboard_command_key</span>
+                <span>K</span>
+              </button>
+
+              <button id="btn-toolbar-settings" class="style-7 for-icon small btn-settings-gear" type="button" data-open-settings="account" aria-haspopup="dialog" aria-label="Abrir Configuración (animación líquida)" title="Configuración">
+                <span class="material-symbols-rounded" aria-hidden="true">settings</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div class="app-view-content">
+
+          <!-- ==================== SECCIÓN 1: TOKENS, 19 TEMAS Y 7 NAVS ==================== -->
+          <section id="sec-tokens" class="showcase-section">
+            <div class="showcase-section__head">
+              <div>
+                <h2 class="headline-small dm-tight">Sistema de diseño, 19 temas y 7 navegaciones</h2>
+                <p class="body-medium outline-text">Paletas exactas con <code>light-dark()</code>, transiciones <code>startViewTransition</code> y contenedores fluidos. Haz clic en cualquier token para copiar su variable y hex.</p>
+              </div>
+              <button id="btn-toggle-hidden-themes" class="style-7 slim" type="button">Mostrar 9 ocultos (19)</button>
+            </div>
+
+            <div class="showcase-grid">
+              <article class="showcase-card" data-tags="temas colores theme picker obsidian graphite cobalt violet crimson amber mint light-dark">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">ThemePicker</h3>
+                  <span class="d2-meta">19 temas · light-dark()</span>
+                </div>
+                <div id="theme-balls-grid" class="theme-picker-grid">
+                  <button type="button" class="color-ball" style="background:#b5b5b5" data-theme-id="graphite" aria-label="Tema Graphite" aria-pressed="false"><span class="color-ball__dot-check" aria-hidden="true"></span></button>
+                  <button type="button" class="color-ball active" style="background:#000000" data-theme-id="obsidian" aria-label="Tema Obsidian" aria-pressed="true"><span class="color-ball__dot-check" aria-hidden="true"></span></button>
+                  <button type="button" class="color-ball" style="background:#db3331" data-theme-id="crimson" aria-label="Tema Crimson" aria-pressed="false"><span class="color-ball__dot-check" aria-hidden="true"></span></button>
+                  <button type="button" class="color-ball" style="background:#f7830f" data-theme-id="amber" aria-label="Tema Amber" aria-pressed="false"><span class="color-ball__dot-check" aria-hidden="true"></span></button>
+                  <button type="button" class="color-ball" style="background:#00f46b" data-theme-id="mint" aria-label="Tema Mint" aria-pressed="false"><span class="color-ball__dot-check" aria-hidden="true"></span></button>
+                  <button type="button" class="color-ball" style="background:#005eeb" data-theme-id="cobalt" aria-label="Tema Cobalt" aria-pressed="false"><span class="color-ball__dot-check" aria-hidden="true"></span></button>
+                  <button type="button" class="color-ball" style="background:#344df6" data-theme-id="indigo" aria-label="Tema Indigo" aria-pressed="false"><span class="color-ball__dot-check" aria-hidden="true"></span></button>
+                  <button type="button" class="color-ball" style="background:#6e00f1" data-theme-id="violet" aria-label="Tema Violet" aria-pressed="false"><span class="color-ball__dot-check" aria-hidden="true"></span></button>
+                  <button type="button" class="color-ball" style="background:#c400e8" data-theme-id="orchid" aria-label="Tema Orchid" aria-pressed="false"><span class="color-ball__dot-check" aria-hidden="true"></span></button>
+                  <button type="button" class="color-ball" style="background:#D97CB9" data-theme-id="blush" aria-label="Tema Blush" aria-pressed="false"><span class="color-ball__dot-check" aria-hidden="true"></span></button>
+                </div>
+                <div id="du-active-theme-id-bar" class="du-id-bar"></div>
+              </article>
+
+              <article class="showcase-card" data-tags="navegacion nav picker style-1 style-5 style-7 has view transition">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">NavPicker</h3>
+                  <span class="d2-meta">:has(.app-nav.style-1..7)</span>
+                </div>
+                <div id="nav-picker-grid" class="simple-container flex-balance gap-8">
+                  <button type="button" class="nav-picker" data-nav-style="style-1" aria-pressed="false"><span>Clásica</span><span class="label-small outline-text">style-1</span></button>
+                  <button type="button" class="nav-picker" data-nav-style="style-2" aria-pressed="false"><span>Bonita</span><span class="label-small outline-text">style-2</span></button>
+                  <button type="button" class="nav-picker" data-nav-style="style-3" aria-pressed="false"><span>Dock</span><span class="label-small outline-text">style-3</span></button>
+                  <button type="button" class="nav-picker" data-nav-style="style-4" aria-pressed="false"><span>Guapa</span><span class="label-small outline-text">style-4</span></button>
+                  <button type="button" class="nav-picker active" data-nav-style="style-5" aria-pressed="true"><span>Tasks</span><span class="label-small outline-text">style-5</span></button>
+                  <button type="button" class="nav-picker" data-nav-style="style-6" aria-pressed="false"><span>Melon</span><span class="label-small outline-text">style-6</span></button>
+                  <button type="button" class="nav-picker" data-nav-style="style-7" aria-pressed="false"><span>Tunnel</span><span class="label-small outline-text">style-7</span></button>
+                </div>
+                <div id="du-active-nav-id-bar" class="du-id-bar"></div>
+              </article>
+            </div>
+
+            <article class="showcase-card" data-tags="tokens variables superficie colores copiar">
+              <div class="showcase-card__meta">
+                <h3 class="title-medium">Tokens vivos del tema activo</h3>
+                <span class="d2-meta">clic para copiar</span>
+              </div>
+              <div id="live-tokens-grid" class="token-swatch-grid">
+                <button type="button" class="token-chip" data-token="--md-sys-color-background"><span class="token-chip__box" style="background:var(--md-sys-color-background)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">background</span><code class="label-small outline-text tabular-nums">#000000</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-surface-container-lowest"><span class="token-chip__box" style="background:var(--md-sys-color-surface-container-lowest)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">lowest</span><code class="label-small outline-text tabular-nums">#0a0a0a</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-surface-container-low"><span class="token-chip__box" style="background:var(--md-sys-color-surface-container-low)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">low</span><code class="label-small outline-text tabular-nums">#101012</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-surface-container"><span class="token-chip__box" style="background:var(--md-sys-color-surface-container)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">container</span><code class="label-small outline-text tabular-nums">#17171a</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-surface-container-high"><span class="token-chip__box" style="background:var(--md-sys-color-surface-container-high)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">high</span><code class="label-small outline-text tabular-nums">#202022</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-surface-container-highest"><span class="token-chip__box" style="background:var(--md-sys-color-surface-container-highest)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">highest</span><code class="label-small outline-text tabular-nums">#28282b</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-primary"><span class="token-chip__box" style="background:var(--md-sys-color-primary)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">primary</span><code class="label-small outline-text tabular-nums">#ffffff</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-primary-container"><span class="token-chip__box" style="background:var(--md-sys-color-primary-container)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">primary-container</span><code class="label-small outline-text tabular-nums">#ffffff</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-secondary-container"><span class="token-chip__box" style="background:var(--md-sys-color-secondary-container)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">secondary-container</span><code class="label-small outline-text tabular-nums">#313641</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-tertiary-container"><span class="token-chip__box" style="background:var(--md-sys-color-tertiary-container)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">tertiary-container</span><code class="label-small outline-text tabular-nums">#a235c6</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-error-container"><span class="token-chip__box" style="background:var(--md-sys-color-error-container)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">error-container</span><code class="label-small outline-text tabular-nums">#93000a</code></span></button>
+                <button type="button" class="token-chip" data-token="--md-sys-color-outline"><span class="token-chip__box" style="background:var(--md-sys-color-outline)" aria-hidden="true"></span><span class="simple-container direction-column" style="min-inline-size:0"><span class="label-small weight-600">outline</span><code class="label-small outline-text tabular-nums">#7e8088</code></span></button>
+              </div>
+            </article>
+
+            <div class="showcase-grid">
+              <article class="showcase-card" data-tags="tipografia dm sans inter tight iconos material symbols font-size-adjust">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Tipografía y eje FILL</h3>
+                  <span class="d2-meta">DM Sans · Inter Tight</span>
+                </div>
+                <div class="simple-container direction-column gap-8">
+                  <div class="display-small dm-tight">Display Small · -0.05em tracking</div>
+                  <div class="headline-small">Headline Small · DM Sans 500</div>
+                  <div class="body-large font-editor">Cuerpo editorial Inter Tight 16px · line-height 1.5</div>
+                  <div class="simple-container align-center gap-16 top-margin-8">
+                    <span class="body-small outline-text">Hover/Active FILL 0 → 1:</span>
+                    <button class="style-7 for-icon" type="button" data-toggle-active aria-pressed="false" aria-label="Alternar favorito">
+                      <span class="material-symbols-rounded" aria-hidden="true">star</span>
+                    </button>
+                    <button class="style-7 for-icon" type="button" data-toggle-active active aria-pressed="true" aria-label="Alternar inicio">
+                      <span class="material-symbols-rounded" aria-hidden="true">home</span>
+                    </button>
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-tags="superficies hairline content-box glass translucent radios contrast-color">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Superficies 1:1</h3>
+                  <button class="style-6" type="button" data-inspect-card>Código</button>
+                </div>
+                <div class="showcase-stage">
+                  <div class="content-box border-hairline" style="flex:1 1 130px">
+                    <span class="label-medium">border-hairline</span>
+                    <span class="body-small outline-text">0 0 0 1px inset</span>
+                  </div>
+                  <div class="content-box style-glass" style="flex:1 1 130px">
+                    <span class="label-medium">style-glass</span>
+                    <span class="body-small outline-text">blur(16px)</span>
+                  </div>
+                  <div class="content-box style-translucent" style="flex:1 1 130px">
+                    <span class="label-medium">style-translucent</span>
+                    <span class="body-small outline-text">blur(24px) sat(1.8)</span>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- ==================== SECCIÓN 2: COMBINADOR EN VIVO (TRIGGER -> MICRO-ANIM -> MODAL + ANIMACIÓN) ==================== -->
+          <section id="sec-modal-studio" class="showcase-section">
+            <div class="showcase-section__head">
+              <div>
+                <h2 class="headline-small dm-tight">Combinador en Vivo · Trigger → Micro-animación → Modal</h2>
+                <p class="body-medium outline-text">Combina cualquier botón, micro-animación y modal/overlay con su animación de apertura, pruébalo en vivo (incluso a <code>0.5×</code> o <code>0.25×</code>) y copia la receta exacta <code>[devand-ui]</code> para tu IA o el código HTML + JS.</p>
+              </div>
+              <span class="d2-meta">126 IDs en catalog.json</span>
+            </div>
+
+            <div class="d2-studio-layout" data-tags="combinador studio modales animaciones botones micro receta ia prompt builder feedback buy me a coffee calendario horarios lista agregar eliminar tarea liquid goo radial">
+              <div class="d2-studio-panel">
+                <div class="d2-studio-group">
+                  <span class="label-medium outline-text">1. Botón disparador del catálogo</span>
+                  <div id="du-comb-btn-chips" class="d2-studio-chips" role="radiogroup" aria-label="Elegir botón del catálogo"></div>
+                </div>
+
+                <div class="d2-studio-group">
+                  <span class="label-medium outline-text">2. Micro-animación en el botón (opcional)</span>
+                  <div id="du-comb-micro-chips" class="d2-studio-chips" role="radiogroup" aria-label="Elegir micro-animación"></div>
+                </div>
+
+                <div class="d2-studio-group">
+                  <span class="label-medium outline-text">3. Acción al hacer clic</span>
+                  <div class="simple-container gap-6 wrap" role="radiogroup" aria-label="Tipo de acción al clic">
+                    <button type="button" class="d2-studio-chip active" data-comb-action="modal" role="radio" aria-checked="true">Abrir modal / sheet / menú</button>
+                    <button type="button" class="d2-studio-chip" data-comb-action="toast" role="radio" aria-checked="false">Disparar Toast</button>
+                    <button type="button" class="d2-studio-chip" data-comb-action="none" role="radio" aria-checked="false">Solo botón</button>
+                  </div>
+                </div>
+
+                <div id="du-comb-modal-group" class="d2-studio-group">
+                  <span class="label-medium outline-text">3b. Modal / Overlay a abrir</span>
+                  <div id="d2-studio-modal-chips" class="d2-studio-chips" role="radiogroup" aria-label="Elegir modal"></div>
+                </div>
+
+                <div id="du-comb-anim-group" class="d2-studio-group">
+                  <span class="label-medium outline-text">4. Animación de apertura y cierre</span>
+                  <div id="d2-studio-anim-chips" class="d2-studio-chips" role="radiogroup" aria-label="Elegir animación de apertura"></div>
+                </div>
+
+                <div id="du-comb-toast-group" class="d2-studio-group" hidden>
+                  <span class="label-medium outline-text">3b. Variante de Toast</span>
+                  <div class="d2-studio-chips" role="radiogroup" aria-label="Variante de toast">
+                    <button type="button" class="d2-studio-chip active" data-comb-toast="success" role="radio" aria-checked="true">success</button>
+                    <button type="button" class="d2-studio-chip" data-comb-toast="default" role="radio" aria-checked="false">default</button>
+                    <button type="button" class="d2-studio-chip" data-comb-toast="info" role="radio" aria-checked="false">info</button>
+                    <button type="button" class="d2-studio-chip" data-comb-toast="warning" role="radio" aria-checked="false">warning</button>
+                    <button type="button" class="d2-studio-chip" data-comb-toast="error" role="radio" aria-checked="false">error</button>
+                  </div>
+                </div>
+
+                <div class="d2-studio-group">
+                  <label for="du-comb-context-input" class="label-medium outline-text">5. ¿Dónde lo vas a aplicar? (opcional)</label>
+                  <input id="du-comb-context-input" type="text" class="style-2" placeholder="Ej. Botón Crear Proyecto en el header" autocomplete="off" />
+                </div>
+
+                <div class="d2-studio-controls-row">
+                  <div class="simple-container align-center gap-6 wrap">
+                    <span class="label-small outline-text">Energía Goo:</span>
+                    <button type="button" class="style-7 slim" data-studio-energy="1" active aria-pressed="true">1.0</button>
+                    <button type="button" class="style-7 slim" data-studio-energy="0.3" aria-pressed="false">0.3</button>
+                  </div>
+                  <button id="btn-comb-replay-micro" type="button" class="style-6">Reproducir micro-anim</button>
+                </div>
+              </div>
+
+              <div class="d2-studio-preview-box">
+                <div class="d2-code-head">
+                  <span class="label-medium weight-600">Preview en vivo (haz clic en el botón)</span>
+                  <span id="du-comb-speed-pill" class="d2-meta">Velocidad global: 1×</span>
+                </div>
+
+                <div id="du-comb-live-stage" class="du-combiner-stage">
+                  <div id="du-comb-live-mount"></div>
+                  <span id="du-comb-stage-hint" class="du-combiner-stage__hint">Haz clic para probar la combinación real desde este botón origen.</span>
+                </div>
+
+                <div class="d2-studio-anim-desc">
+                  <div class="simple-container justify-between align-center gap-8 wrap">
+                    <span id="d2-studio-anim-title" class="title-small weight-600">Liquid Goo (2-Blob)</span>
+                    <span id="d2-studio-anim-usage" class="d2-meta">anim.liquid-goo</span>
+                  </div>
+                  <p id="d2-studio-anim-summary" class="body-small outline-text" style="margin:0">Metaball SVG #liquidModalGoo auto-inyectado con resorte físico 60Hz.</p>
+                </div>
+
+                <div class="d2-code-head">
+                  <div class="simple-container gap-4" role="tablist" aria-label="Formato de salida">
+                    <button type="button" class="style-7 slim" data-comb-tab="ai" active role="tab" aria-selected="true">Receta para IA</button>
+                    <button type="button" class="style-7 slim" data-comb-tab="code" role="tab" aria-selected="false">Código HTML + JS</button>
+                  </div>
+                </div>
+                <pre class="code-block" role="region" aria-label="Salida generada por Devand UI Studio" tabindex="0"><code id="d2-studio-snippet"></code></pre>
+
+                <div class="du-combiner-output-actions">
+                  <button id="btn-comb-copy-ai" type="button" class="style-7 primary-container on-primary-container-text rounded">
+                    <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">auto_awesome</span>
+                    <span>Copiar receta para IA</span>
+                  </button>
+                  <button id="btn-comb-copy-code" type="button" class="style-7 rounded">
+                    <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">code</span>
+                    <span>Copiar código (HTML + JS)</span>
+                  </button>
+                  <button id="btn-comb-add-recipe" type="button" class="style-7 rounded surface-container-low">
+                    <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">add</span>
+                    <span>Agregar a receta</span>
+                  </button>
+                </div>
+
+                <div class="d2-studio-group">
+                  <span class="label-small outline-text">Lanzadores rápidos de modales</span>
+                  <div class="d2-studio-quickbar">
+                    <button type="button" class="style-7 slim" data-quick-modal="buy-me-a-coffee" data-quick-anim="anim.radial-origin">
+                      <span class="material-symbols-rounded filled" style="--md-icon-size:16px" aria-hidden="true">heart_smile</span>
+                      <span>Buy me a coffee</span>
+                    </button>
+                    <button type="button" class="style-7 slim" data-quick-modal="feedback" data-quick-anim="anim.flip-morph">
+                      <span class="material-symbols-rounded filled" style="--md-icon-size:16px" aria-hidden="true">feedback</span>
+                      <span>Ver Feedback</span>
+                    </button>
+                    <button type="button" class="style-7 slim" data-quick-modal="note-feedback" data-quick-anim="anim.flip-morph">
+                      <span class="material-symbols-rounded filled" style="--md-icon-size:16px" aria-hidden="true">comic_bubble</span>
+                      <span>Recado nota</span>
+                    </button>
+                    <button type="button" class="style-7 slim" data-quick-modal="create-task" data-quick-anim="anim.radial-origin">
+                      <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">add</span>
+                      <span>Agregar tarea</span>
+                    </button>
+                    <button type="button" class="style-7 slim" data-quick-modal="delete-task" data-quick-anim="anim.danger-pop">
+                      <span class="material-symbols-rounded filled" style="--md-icon-size:16px" aria-hidden="true">delete</span>
+                      <span>Eliminar tarea</span>
+                    </button>
+                    <button type="button" class="style-7 slim" data-quick-modal="calendar" data-quick-anim="anim.radial-origin">
+                      <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">calendar_month</span>
+                      <span>Calendario</span>
+                    </button>
+                    <button type="button" class="style-7 slim" data-quick-modal="time-picker" data-quick-anim="anim.radial-origin">
+                      <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">schedule</span>
+                      <span>Horarios</span>
+                    </button>
+                    <button type="button" class="style-7 slim" data-quick-modal="list-deploy" data-quick-anim="anim.list-unfold">
+                      <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">view_list</span>
+                      <span>Desplegar lista</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="showcase-grid">
+              <!-- Card: Calendario 1:1 + Horarios (Reloj Analógico SVG) -->
+              <article class="showcase-card" data-catalog-ids="comp.pretty-calendar,comp.pretty-time" data-tags="calendario prettycalendar horarios prettytime reloj analogico sharedaxis fecha hora">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Calendario y Horarios 1:1</h3>
+                  <span class="d2-meta">SharedAxis · Reloj SVG 240×240</span>
+                </div>
+                <p class="body-small outline-text" style="margin:0">
+                  Pulsa el mes o año para navegar entre días, meses y años con la transición <code>SharedAxis</code> (450ms). En Horarios arrastra la manecilla del reloj analógico: al soltar la hora avanza sola a minutos.
+                </p>
+                <div class="d2-picker-showcase-grid">
+                  <div class="d2-picker-inline-box">
+                    <div class="simple-container justify-between align-center gap-8">
+                      <span class="label-medium weight-600">PrettyCalendar</span>
+                      <button type="button" class="style-6" id="btn-open-cal-modal">Abrir modal</button>
+                    </div>
+                    <div id="d2-inline-calendar"></div>
+                    <span id="d2-inline-calendar-status" class="d2-meta" style="align-self:flex-start">Fecha: Hoy</span>
+                  </div>
+                  <div class="d2-picker-inline-box">
+                    <div class="simple-container justify-between align-center gap-8">
+                      <span class="label-medium weight-600">PrettyTime</span>
+                      <button type="button" class="style-6" id="btn-open-time-modal">Abrir modal</button>
+                    </div>
+                    <div id="d2-inline-time"></div>
+                    <span id="d2-inline-time-status" class="d2-meta" style="align-self:flex-start">Hora: 02:15 PM</span>
+                  </div>
+                </div>
+              </article>
+
+              <!-- Card: Despliegue de Listas + Agregar y Eliminar Tareas en vivo -->
+              <article class="showcase-card" data-catalog-ids="comp.select-menu,modal.create-task,modal.delete-task" data-tags="listas desplegar selectmenu agregar tarea eliminar tarea subtareas plegables confirm liquid">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Listas desplegables, agregar y eliminar tareas</h3>
+                  <span class="d2-meta">SelectMenu · CreateTask · DeleteTask</span>
+                </div>
+                <div class="simple-container justify-between align-center wrap gap-8">
+                  <button type="button" class="style-7 slim" id="btn-deploy-select-list">
+                    <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">view_list</span>
+                    <span id="d2-selected-project-label">Proyecto: devand-ui Core</span>
+                    <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">expand_more</span>
+                  </button>
+                  <button type="button" class="style-7 slim primary-container on-primary-container-text" id="btn-live-add-task">
+                    <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">add</span>
+                    <span>Agregar tarea</span>
+                  </button>
+                </div>
+
+                <div id="d2-live-task-list" class="d2-task-list" aria-label="Lista interactiva de tareas"></div>
+
+                <div class="d2-picker-inline-box">
+                  <div class="simple-container justify-between align-center gap-8">
+                    <span class="label-medium weight-600">SelectMenu con secciones plegables</span>
+                    <span class="d2-meta">búsqueda + fold</span>
+                  </div>
+                  <div id="d2-inline-select-menu"></div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- ==================== SECCIÓN 3: BOTONES, INPUTS Y FORMULARIO MODERNO ==================== -->
+          <section id="sec-buttons-inputs" class="showcase-section">
+            <div class="showcase-section__head">
+              <div>
+                <h2 class="headline-small dm-tight">Botones, inputs y validación moderna</h2>
+                <p class="body-medium outline-text">Presets <code>style-1..8</code>, variantes con Invoker Commands y Anchor Positioning, campos auto-expandibles y validación post-interacción.</p>
+              </div>
+            </div>
+
+            <div class="showcase-grid">
+              <article class="showcase-card" data-catalog-ids="btn.style-1,btn.style-2.rounded,btn.style-3,btn.style-7.primary-pill,btn.style-7.glass,btn.style-7.bright" data-tags="botones style-1 style-2 style-3 style-4 style-5 style-6 style-7 style-8">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Presets de Botón 1:1 (style-1 .. style-8)</h3>
+                  <button class="style-6" type="button" data-inspect-card>Código</button>
+                </div>
+                <div class="showcase-stage">
+                  <button class="style-1 primary-container" type="button">Style 1 CTA</button>
+                  <button class="style-2 rounded" type="button">Style 2 Rounded</button>
+                  <button class="style-2 playful" type="button" active>Style 2 Playful</button>
+                  <button id="btn-demo-pulse" class="style-3 primary" type="button">Style 3 Pulse</button>
+                  <button class="style-4 secondary-container" type="button">Style 4 Pill</button>
+                  <button class="style-5 surface-container" type="button" aria-label="Agregar elemento">
+                    <span class="material-symbols-rounded" aria-hidden="true">add</span>
+                  </button>
+                  <button class="style-6" type="button">Style 6 Hairline</button>
+                  <button class="style-7 primary-container" type="button">Style 7 Primary</button>
+                  <button class="style-7 rounded variant-glass" type="button">Variant Glass</button>
+                  <button class="style-7 primary-container variant-bright" type="button">Variant Bright</button>
+                  <button class="style-7 primary-container style-cap" type="button">Style Cap</button>
+                  <button class="style-8 surface-container" type="button">S8</button>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="btn.split,btn.async,btn.hold-confirm,btn.icon-swap,btn.fab-morph" data-tags="nuevos botones split async morph hold confirm icon swap fab commandfor">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Botones Nuevos (Invoker Commands + Anchor)</h3>
+                  <span class="showcase-pill showcase-pill--new">Nuevo</span>
+                </div>
+                <div class="showcase-stage justify-between">
+                  <div class="btn-split">
+                    <button class="btn-split__main" type="button">Crear tarea</button>
+                    <button class="btn-split__toggle" type="button" commandfor="du-split-menu" command="toggle-popover" aria-haspopup="menu" aria-expanded="false" aria-label="Más opciones de creación">
+                      <span class="material-symbols-rounded" style="--md-icon-size:18px" aria-hidden="true">expand_more</span>
+                    </button>
+                    <div id="du-split-menu" class="btn-split__menu" popover="auto">
+                      <div focusgroup="menu nomemory" aria-label="Opciones de creación">
+                        <button class="btn-split__option" type="button">Desde plantilla semanal</button>
+                        <button class="btn-split__option" type="button">Importar desde nota</button>
+                        <button class="btn-split__option" type="button">Crear con Agente IA</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button class="style-7 rounded primary-container btn-async" type="button" data-idle-label="Sincronizar nube">Sincronizar nube</button>
+
+                  <button class="btn-hold-confirm" type="button">
+                    <span class="btn-hold-confirm__fill" aria-hidden="true"></span>
+                    <span class="material-symbols-rounded" style="--md-icon-size:18px" aria-hidden="true">delete</span>
+                    <span class="btn-hold-confirm__label">Mantén 1s para borrar</span>
+                  </button>
+
+                  <button class="style-7 surface-container btn-icon-swap" type="button">
+                    <span class="material-symbols-rounded swap-icon" aria-hidden="true">content_copy</span>
+                    <span class="swap-label">Copiar token</span>
+                  </button>
+
+                  <div class="fab-morph">
+                    <button class="fab-morph__trigger" type="button" aria-expanded="false" aria-label="Menú rápido FAB">
+                      <span class="material-symbols-rounded fab-morph__plus" aria-hidden="true">add</span>
+                    </button>
+                    <div class="fab-morph__items">
+                      <button class="style-7 slim rounded surface-container fab-morph__item" type="button">Nueva nota</button>
+                      <button class="style-7 slim rounded surface-container fab-morph__item" type="button">Nuevo proyecto</button>
+                      <button class="style-7 slim rounded primary-container fab-morph__item" type="button">Nueva tarea</button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="input.style-1,input.style-2,input.style-3,input.floating-label" data-tags="inputs style-1 style-2 style-3 style-4 style-5 style-6 label flotante error">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Inputs 1:1 (style-1 .. style-6 + Label CSS)</h3>
+                  <button id="btn-trigger-error-shake" class="style-7 slim error-container" type="button">Probar error shake</button>
+                </div>
+                <div class="du-form-grid">
+                  <div class="du-form-row">
+                    <div>
+                      <label for="demo-in-1" class="visually-hidden">Input style-1 sólido</label>
+                      <input id="demo-in-1" class="style-1" type="text" placeholder="input.style-1 (Sólido)" />
+                    </div>
+                    <div>
+                      <label for="demo-in-2" class="visually-hidden">Input style-2 elevado</label>
+                      <input id="demo-in-2" class="style-2" type="text" placeholder="input.style-2 (Elevado)" />
+                    </div>
+                  </div>
+                  <div class="du-form-row">
+                    <div>
+                      <label for="demo-in-3" class="visually-hidden">Input style-3 glass</label>
+                      <input id="demo-in-3" class="style-3" type="text" placeholder="input.style-3 (Glass)" />
+                    </div>
+                    <div>
+                      <label for="demo-in-4" class="visually-hidden">Input style-4 edición inline</label>
+                      <input id="demo-in-4" class="style-4" type="text" value="Edición inline (.style-4)" />
+                    </div>
+                  </div>
+                  <div class="du-form-row">
+                    <div>
+                      <label for="demo-in-5" class="visually-hidden">Input style-5 hover low</label>
+                      <input id="demo-in-5" class="style-5" type="text" placeholder="input.style-5 (Hover low)" />
+                    </div>
+                    <div>
+                      <label for="demo-error-input" class="visually-hidden">Input style-6 tinte y error</label>
+                      <input id="demo-error-input" class="style-6" type="text" placeholder="input.style-6 (Tinte + Error)" />
+                    </div>
+                  </div>
+                  <div id="demo-error-wrap" data-input-label="Nombre del sprint (data-input-label)">
+                    <label for="demo-sprint-name" class="visually-hidden">Nombre del sprint</label>
+                    <input id="demo-sprint-name" class="style-1" type="text" value="Fase 2 · Auditoría completa" />
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="input.autogrow,comp.custom-select" data-tags="formulario validacion user-invalid field-sizing autogrow autofill constraint">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Formulario Moderno (<code>:user-invalid</code> + <code>field-sizing</code>)</h3>
+                  <span class="showcase-pill showcase-pill--new">A11y + Native</span>
+                </div>
+                <form id="demo-validated-form" class="du-form-grid" novalidate aria-label="Formulario de prueba con validación nativa">
+                  <div class="du-form-row">
+                    <div class="du-field-group">
+                      <label for="form-demo-name" class="du-field-label">Nombre completo</label>
+                      <span id="form-name-hint" class="du-field-hint">Mínimo 3 caracteres</span>
+                      <input id="form-demo-name" name="name" class="style-2" type="text" required minlength="3" autocomplete="name" enterkeyhint="next" aria-describedby="form-name-hint" data-error="form-name-error" placeholder="Alex Rivera" />
+                      <div id="form-name-error" class="du-field-error">
+                        <span class="material-symbols-rounded" style="--md-icon-size:15px" aria-hidden="true">warning</span>
+                        <span>Escribe al menos 3 caracteres.</span>
+                      </div>
+                    </div>
+
+                    <div class="du-field-group">
+                      <label for="form-demo-email" class="du-field-label">Correo electrónico</label>
+                      <span id="form-email-hint" class="du-field-hint">Formato: nombre@dominio.com</span>
+                      <input id="form-demo-email" name="email" class="style-2" type="email" required autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-describedby="form-email-hint" data-error="form-email-error" placeholder="hola@devand.ui" />
+                      <div id="form-email-error" class="du-field-error">
+                        <span class="material-symbols-rounded" style="--md-icon-size:15px" aria-hidden="true">warning</span>
+                        <span>Introduce un correo válido (ej. hola@devand.ui).</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="du-field-group">
+                    <label for="form-demo-note" class="du-field-label">Nota auto-expandible (<code>field-sizing: content</code>)</label>
+                    <span id="form-note-hint" class="du-field-hint">Crece de 3 a 10 líneas automáticamente (fallback Grid mirror sin soporte).</span>
+                    <div class="growable-textarea" data-replicated-value="">
+                      <textarea id="form-demo-note" name="note" class="style-1 du-autogrow" required minlength="6" aria-describedby="form-note-hint" data-error="form-note-error" placeholder="Escribe varias líneas para ver crecer el campo sin JavaScript…"></textarea>
+                    </div>
+                    <div id="form-note-error" class="du-field-error">
+                      <span class="material-symbols-rounded" style="--md-icon-size:15px" aria-hidden="true">warning</span>
+                      <span>La nota debe tener al menos 6 caracteres.</span>
+                    </div>
+                  </div>
+
+                  <div class="simple-container justify-right gap-8">
+                    <button class="style-6" type="reset">Limpiar</button>
+                    <button class="style-7 slim primary-container" type="submit">Validar formulario</button>
+                  </div>
+                </form>
+              </article>
+            </div>
+          </section>
+
+          <!-- ==================== SECCIÓN 3: COMPONENTES 1:1 (Below-the-fold: content-visibility: auto) ==================== -->
+          <section id="sec-components-1to1" class="showcase-section showcase-section--deferred">
+            <div class="showcase-section__head">
+              <div>
+                <h2 class="headline-small dm-tight">Componentes interactivos 1:1</h2>
+                <p class="body-medium outline-text"><code>PrettyTabs</code> anclado en CSS, <code>PrettyChoice</code>, <code>PrettySelect</code>, <code>PrettyCalendar</code>, <code>PrettyTime</code>, <code>PrettyDetails</code>, <code>ModalHost</code> y <code>ToastHost</code>.</p>
+              </div>
+            </div>
+
+            <div class="showcase-grid">
+              <article class="showcase-card" data-catalog-ids="comp.pretty-tabs" data-tags="tabs prettytabs pill deslizante vertical anchor positioning">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">PrettyTabs (Anchor Positioning + Scroll Fade)</h3>
+                  <button class="style-6" type="button" data-inspect-card>Código</button>
+                </div>
+                <div class="showcase-stage direction-column align-start">
+                  <div class="pretty-tabs orientation-horizontal size-md width-100" role="tablist" aria-label="Vista de proyecto">
+                    <div class="pretty-tabs__indicator" aria-hidden="true"></div>
+                    <button class="pretty-tabs__tab active" type="button" role="tab" aria-selected="true" data-value="abiertas">Abiertas</button>
+                    <button class="pretty-tabs__tab" type="button" role="tab" aria-selected="false" data-value="hechas">Hechas</button>
+                    <button class="pretty-tabs__tab" type="button" role="tab" aria-selected="false" data-value="decisiones">Decisiones</button>
+                    <button class="pretty-tabs__tab" type="button" role="tab" aria-selected="false" data-value="nota">Nota</button>
+                  </div>
+                  <div class="pretty-tabs orientation-vertical size-sm" role="tablist" aria-label="Ajustes verticales">
+                    <div class="pretty-tabs__indicator" aria-hidden="true"></div>
+                    <button class="pretty-tabs__tab active" type="button" role="tab" aria-selected="true">Cuenta</button>
+                    <button class="pretty-tabs__tab" type="button" role="tab" aria-selected="false">Agente IA</button>
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="comp.pretty-choice,comp.pretty-select" data-tags="choice prettychoice select prettyselect calendar time base-select anchor">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">PrettyChoice, PrettySelect &amp; Pickers Anclados</h3>
+                  <span class="showcase-pill">Anchor + Popover</span>
+                </div>
+                <div class="simple-container direction-column gap-12">
+                  <div class="pretty-choice-group" role="radiogroup" aria-label="Prioridad">
+                    <button class="pretty-choice is-selected" type="button" role="radio" aria-checked="true" data-value="baja" style="--choice-accent:#2e7d32">
+                      <span class="pretty-choice__dot" aria-hidden="true"></span><span>Baja</span>
+                    </button>
+                    <button class="pretty-choice" type="button" role="radio" aria-checked="false" data-value="media" style="--choice-accent:#d97706">
+                      <span class="pretty-choice__dot" aria-hidden="true"></span><span>Media</span>
+                    </button>
+                    <button class="pretty-choice" type="button" role="radio" aria-checked="false" data-value="alta" style="--choice-accent:#dc2626">
+                      <span class="pretty-choice__dot" aria-hidden="true"></span><span>Alta</span>
+                    </button>
+                  </div>
+
+                  <div class="simple-container gap-8 wrap align-center">
+                    <div class="pretty-select" data-open="false">
+                      <button class="pretty-select__trigger" type="button" commandfor="du-pretty-select-menu" command="toggle-popover" aria-haspopup="listbox" aria-expanded="false">
+                        <span class="pretty-select__dot" style="background:#005eeb" aria-hidden="true"></span>
+                        <span class="pretty-select__label">Agrupar por: Estado</span>
+                        <span class="material-symbols-rounded pretty-select__chevron" aria-hidden="true">expand_more</span>
+                      </button>
+                      <div id="du-pretty-select-menu" class="pretty-select__menu" popover="auto" role="listbox" aria-label="Opciones de agrupación">
+                        <div class="pretty-select__scroll">
+                          <button type="button" class="option" role="option" aria-selected="true" data-value="status" data-label="Agrupar por: Estado" data-color="#005eeb">Estado</button>
+                          <button type="button" class="option" role="option" aria-selected="false" data-value="priority" data-label="Agrupar por: Prioridad" data-color="#dc2626">Prioridad</button>
+                          <button type="button" class="option" role="option" aria-selected="false" data-value="project" data-label="Agrupar por: Proyecto" data-color="#7c3aed">Proyecto</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- PrettyCalendar & PrettyTime usando Popover + CSS Anchor Positioning -->
+                    <button id="btn-pretty-calendar" class="style-7 slim" type="button" commandfor="du-pretty-calendar-pop" command="toggle-popover" aria-expanded="false">
+                      <span class="material-symbols-rounded" aria-hidden="true">calendar_today</span>
+                      <span id="pretty-calendar-label">12 Dic</span>
+                    </button>
+                    <div id="du-pretty-calendar-pop" class="pretty-picker-popover" popover="auto" aria-label="Selector rápido de fecha">
+                      <div class="label-small outline-text h-padding-8 v-padding-8">Diciembre 2026</div>
+                      <div class="pretty-calendar-grid">
+                        <span class="pretty-cal-head">L</span><span class="pretty-cal-head">M</span><span class="pretty-cal-head">X</span><span class="pretty-cal-head">J</span><span class="pretty-cal-head">V</span><span class="pretty-cal-head">S</span><span class="pretty-cal-head">D</span>
+                        <button type="button" class="pretty-cal-day" data-date="07 Dic" aria-pressed="false">7</button>
+                        <button type="button" class="pretty-cal-day" data-date="08 Dic" aria-pressed="false">8</button>
+                        <button type="button" class="pretty-cal-day" data-date="09 Dic" aria-pressed="false">9</button>
+                        <button type="button" class="pretty-cal-day" data-date="10 Dic" aria-pressed="false">10</button>
+                        <button type="button" class="pretty-cal-day" data-date="11 Dic" aria-pressed="false">11</button>
+                        <button type="button" class="pretty-cal-day" data-date="12 Dic" aria-pressed="true">12</button>
+                        <button type="button" class="pretty-cal-day" data-date="13 Dic" aria-pressed="false">13</button>
+                      </div>
+                    </div>
+
+                    <button id="btn-pretty-time" class="style-7 slim" type="button" commandfor="du-pretty-time-pop" command="toggle-popover" aria-expanded="false">
+                      <span class="material-symbols-rounded" aria-hidden="true">schedule</span>
+                      <span id="pretty-time-label">09:30</span>
+                    </button>
+                    <div id="du-pretty-time-pop" class="pretty-picker-popover" popover="auto" aria-label="Selector rápido de hora">
+                      <div class="pretty-time-grid">
+                        <button type="button" class="pretty-time-slot" aria-pressed="false">08:00</button>
+                        <button type="button" class="pretty-time-slot" aria-pressed="true">09:30</button>
+                        <button type="button" class="pretty-time-slot" aria-pressed="false">11:00</button>
+                        <button type="button" class="pretty-time-slot" aria-pressed="false">14:00</button>
+                        <button type="button" class="pretty-time-slot" aria-pressed="false">16:30</button>
+                        <button type="button" class="pretty-time-slot" aria-pressed="false">19:00</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="comp.pretty-details" data-tags="details acordeon prettydetails interpolate-size">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">PrettyDetails (<code>::details-content</code> + <code>contain: layout</code>)</h3>
+                  <span class="showcase-pill">interpolate-size</span>
+                </div>
+                <div class="simple-container direction-column gap-8">
+                  <details class="pretty-details" name="demo-acc" open>
+                    <summary>
+                      <span class="material-symbols-rounded" style="--md-icon-size:18px" aria-hidden="true">tune</span>
+                      <span>Filtros avanzados del tablero</span>
+                      <span class="material-symbols-rounded pretty-details__chevron" aria-hidden="true">expand_more</span>
+                    </summary>
+                    <div class="pretty-details__panel">
+                      Anima <code>block-size: auto</code> nativo mediante <code>::details-content</code> + <code>transition-behavior: allow-discrete</code> separado y grupo exclusivo <code>name</code> (con fallback JS para navegadores antiguos).
+                    </div>
+                  </details>
+                  <details class="pretty-details" name="demo-acc">
+                    <summary>
+                      <span class="material-symbols-rounded" style="--md-icon-size:18px" aria-hidden="true">bolt</span>
+                      <span>Física de cierre y accesibilidad</span>
+                      <span class="material-symbols-rounded pretty-details__chevron" aria-hidden="true">expand_more</span>
+                    </summary>
+                    <div class="pretty-details__panel">
+                      Soporte nativo de teclado (Enter/Space) y find-in-page sin JavaScript obligatorio para expandir o colapsar.
+                    </div>
+                  </details>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="modal.default,modal.settings-tabs,comp.toast-host,anim.liquid-goo,anim.flip-morph" data-tags="modal flip liquid goo dialog toasts dut closedby">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">ModalHost (FLIP + Líquido) &amp; ToastHost</h3>
+                  <span class="showcase-pill">Top-Layer + Esc</span>
+                </div>
+                <div class="simple-container direction-column gap-12">
+                  <div class="simple-container wrap gap-8">
+                    <button id="btn-modal-flip" class="style-7 primary-container" type="button">Modal FLIP</button>
+                    <button id="btn-modal-liquid" class="style-7 tertiary-container" type="button">Modal Líquido (Goo)</button>
+                    <button id="btn-modal-translucent" class="style-7 variant-glass" type="button">Modal Translúcido</button>
+                    <button id="btn-modal-settings" class="style-7 btn-settings-gear" type="button" data-open-settings="account">
+                      <span class="material-symbols-rounded" style="--md-icon-size:18px" aria-hidden="true">settings</span>
+                      <span>Configuración (Liquid Goo)</span>
+                    </button>
+                  </div>
+                  <div class="simple-container wrap gap-8">
+                    <button class="style-7 slim" type="button" data-toast-variant="default">Toast Default</button>
+                    <button class="style-7 slim" type="button" data-toast-variant="success">Toast Éxito</button>
+                    <button class="style-7 slim" type="button" data-toast-variant="error">Toast Error</button>
+                    <button class="style-7 slim" type="button" data-toast-variant="warning">Toast Aviso</button>
+                    <button class="style-7 slim" type="button" data-toast-variant="info">Toast Info</button>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- ==================== SECCIÓN 4: ANIMACIONES Y FÍSICA 1:1 ==================== -->
+          <section id="sec-motion-physics" class="showcase-section showcase-section--deferred">
+            <div class="showcase-section__head">
+              <div>
+                <h2 class="headline-small dm-tight">Animaciones y física 1:1</h2>
+                <p class="body-medium outline-text"><code>SlotText</code>, <code>RollingNumber</code>, <code>PrettyBackground</code>, Kanban arrastrable con conmutación <strong>Tablero ↔ Lista</strong> vía View Transitions, citas iluminadas, <code>AgentLens</code> y <code>StickyNote</code>.</p>
+              </div>
+            </div>
+
+            <div class="showcase-grid">
+              <article class="showcase-card" data-catalog-ids="anim.slot-text,anim.rolling-number" data-tags="slottext texto ticker rolling number odometro">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">SlotText &amp; RollingNumber</h3>
+                  <span class="showcase-pill">Stagger 20ms</span>
+                </div>
+                <div class="simple-container direction-column gap-16">
+                  <div class="showcase-stage direction-column align-start">
+                    <div id="demo-slot-text" class="headline-small dm-tight slot-text" aria-live="polite">Organiza tu semana con calma</div>
+                    <div class="simple-container gap-8">
+                      <button id="btn-slot-prev" class="style-7 slim" type="button">Anterior (Down)</button>
+                      <button id="btn-slot-next" class="style-7 slim primary-container" type="button">Siguiente (Up)</button>
+                    </div>
+                  </div>
+                  <div class="showcase-stage justify-between">
+                    <div class="simple-container align-center gap-12">
+                      <span class="body-medium outline-text">Odómetro:</span>
+                      <span id="demo-rolling-num" class="headline-medium rolling-number">42</span>
+                    </div>
+                    <div class="simple-container gap-4">
+                      <button class="style-7 slim" type="button" data-roll-delta="-10">-10</button>
+                      <button class="style-7 slim" type="button" data-roll-delta="-1">-1</button>
+                      <button class="style-7 slim" type="button" data-roll-delta="1">+1</button>
+                      <button class="style-7 slim primary-container" type="button" data-roll-delta="10">+10</button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="anim.radial-origin,anim.flow-in-blur" data-tags="prettybackground orbs energy ruido flowin reveal">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">PrettyBackground &amp; flowIn / revealFromOrigin</h3>
+                  <button id="btn-replay-flow" class="style-7 slim primary-container" type="button">Repetir cortina + flowIn</button>
+                </div>
+                <div id="demo-pretty-bg" class="pretty-bg padding-16" style="--energy:0.45">
+                  <div class="pretty-bg__noise" aria-hidden="true"></div>
+                  <div class="pretty-bg__content simple-container direction-column gap-12">
+                    <div class="simple-container justify-between align-center gap-8 wrap">
+                      <label for="demo-bg-energy" class="title-small">Orbes reactivos a <code>--energy</code></label>
+                      <input id="demo-bg-energy" type="range" min="0" max="1" step="0.05" value="0.45" />
+                    </div>
+                    <div id="demo-flow-stage" class="simple-container gap-8 flex-wrap">
+                      <div class="content-box border-hairline flow-demo-card" style="flex:1 1 80px; padding:12px">Card A</div>
+                      <div class="content-box border-hairline flow-demo-card" style="flex:1 1 80px; padding:12px">Card B</div>
+                      <div class="content-box border-hairline flow-demo-card" style="flex:1 1 80px; padding:12px">Card C</div>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            <div class="showcase-grid">
+              <article class="showcase-card" data-catalog-ids="comp.kanban,anim.view-transition" data-tags="kanban drag drop tarjeta task-card floating view transitions tablero lista">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Kanban <code>useDragReorder</code> &amp; Tablero ↔ Lista</h3>
+                  <div id="demo-board-view-tabs" class="pretty-tabs orientation-horizontal size-sm" role="tablist" aria-label="Modo de vista de tareas">
+                    <div class="pretty-tabs__indicator" aria-hidden="true"></div>
+                    <button class="pretty-tabs__tab active" type="button" role="tab" aria-selected="true" data-value="tablero">
+                      <span class="material-symbols-rounded" style="--md-icon-size:15px" aria-hidden="true">view_kanban</span>Tablero
+                    </button>
+                    <button class="pretty-tabs__tab" type="button" role="tab" aria-selected="false" data-value="lista">
+                      <span class="material-symbols-rounded" style="--md-icon-size:15px" aria-hidden="true">view_list</span>Lista
+                    </button>
+                  </div>
+                </div>
+                <div id="demo-kanban-board" class="board-strip">
+                  <section class="board-column" data-col="Pendiente">
+                    <div class="board-column-header"><span>Pendiente</span><span class="label-small">Arrastra ↕</span></div>
+                    <div class="board-column-cards">
+                      <div class="task-card" tabindex="0" data-vt-task="du-task-1">
+                        <div class="task-card-top">
+                          <button class="task-card-check" type="button" aria-pressed="false" aria-label="Completar Definir escala tipográfica"></button>
+                          <div class="task-card-body">
+                            <span class="task-card-title">Definir escala tipográfica</span>
+                            <span class="status-chip" data-tone="primary">Sistema</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="task-card" tabindex="0" data-vt-task="du-task-2">
+                        <div class="task-card-top">
+                          <button class="task-card-check" type="button" aria-pressed="false" aria-label="Completar Pulir curvas de modal FLIP"></button>
+                          <div class="task-card-body">
+                            <span class="task-card-title">Pulir curvas de modal FLIP</span>
+                            <span class="status-chip" data-tone="alert">Motion</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                  <section class="board-column" data-col="En proceso">
+                    <div class="board-column-header"><span>En proceso</span><span class="label-small">Suelta aquí</span></div>
+                    <div class="board-column-cards">
+                      <div class="task-card" tabindex="0" data-vt-task="du-task-3">
+                        <div class="task-card-top">
+                          <button class="task-card-check" type="button" aria-pressed="false" aria-label="Completar Validar accesibilidad con Tab"></button>
+                          <div class="task-card-body">
+                            <span class="task-card-title">Validar accesibilidad con Tab</span>
+                            <span class="status-chip" data-tone="success">A11y</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-tags="editor nota notetoolbar saving-dot source-quote citas">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">NoteToolbar, <code>.saving-dot</code> &amp; Citas <code>.is-lit</code></h3>
+                  <div class="simple-container align-center gap-8">
+                    <span id="demo-saving-dot" class="saving-dot visible" aria-hidden="true"></span>
+                    <span id="demo-saving-label" class="label-small outline-text">Guardado</span>
+                  </div>
+                </div>
+                <div class="simple-container direction-column gap-12">
+                  <div id="demo-note-toolbar" class="note-toolbar" role="toolbar" aria-label="Formato de nota">
+                    <button class="toolbar-btn active" type="button" aria-pressed="true" aria-label="Negrita"><span class="material-symbols-rounded" aria-hidden="true">format_bold</span></button>
+                    <button class="toolbar-btn" type="button" aria-pressed="false" aria-label="Cursiva"><span class="material-symbols-rounded" aria-hidden="true">format_italic</span></button>
+                    <button class="toolbar-btn" type="button" aria-pressed="false" aria-label="Lista"><span class="material-symbols-rounded" aria-hidden="true">format_list_bulleted</span></button>
+                    <span class="toolbar-divider" aria-hidden="true"></span>
+                    <button class="toolbar-btn" type="button" aria-pressed="false" aria-label="Cita"><span class="material-symbols-rounded" aria-hidden="true">format_quote</span></button>
+                  </div>
+                  <div class="note-editor-wrap font-editor padding-16 border-radius-16 surface-container-low">
+                    <p style="margin:0 0 8px">
+                      Acordamos <span class="source-quote" data-quote-id="q1">reemplazar las sombras pesadas por bordes hairline de 1px</span> antes de liberar la beta.
+                    </p>
+                    <p style="margin:0">
+                      También hay que <span class="source-quote" data-quote-id="q2">garantizar cierre con Escape en los modales</span> esta semana.
+                    </p>
+                  </div>
+                  <div class="simple-container gap-8 wrap">
+                    <button class="style-7 slim" type="button" data-quote-trigger="q1">Hover cita 1</button>
+                    <button class="style-7 slim" type="button" data-quote-trigger="q2">Hover cita 2</button>
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="comp.agent-lens" data-tags="agent lens marquee seleccion espacial">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">AgentLens (Selección espacial)</h3>
+                  <label for="demo-lens-no-alt" class="simple-container align-center gap-4 label-small cursor-pointer">
+                    <input id="demo-lens-no-alt" type="checkbox" checked /> Modo libre (sin Alt)
+                  </label>
+                </div>
+                <div id="demo-lens-zone" class="agent-lens-zone simple-container direction-column gap-12">
+                  <div class="simple-container gap-8 flex-wrap">
+                    <div class="task-card" data-entity="t1" data-label="Tarea #1: CSS" style="flex:1 1 110px">
+                      <span class="label-medium">Tarea #1: CSS</span>
+                    </div>
+                    <div class="task-card" data-entity="t2" data-label="Tarea #2: Motion" style="flex:1 1 110px">
+                      <span class="label-medium">Tarea #2: Motion</span>
+                    </div>
+                    <div class="task-card" data-entity="t3" data-label="Tarea #3: A11y" style="flex:1 1 110px">
+                      <span class="label-medium">Tarea #3: A11y</span>
+                    </div>
+                  </div>
+                  <div class="simple-container justify-between align-center gap-8 wrap">
+                    <div data-lens-chips class="simple-container gap-4 wrap">
+                      <span class="body-small outline-text">Arrastra sobre las tarjetas para capturarlas</span>
+                    </div>
+                    <button data-lens-clear class="style-6" type="button">Limpiar</button>
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="comp.sticky-note,anim.sticky-fold" data-tags="sticky note nota adhesiva fold swatches container query">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">StickyNote (6 Swatches &amp; Corner Fold)</h3>
+                  <span class="showcase-pill">cqi fluido</span>
+                </div>
+                <div id="demo-sticky-canvas" class="sticky-canvas simple-container direction-column gap-12">
+                  <div class="sticky-note-swatches" role="group" aria-label="Color de nota adhesiva">
+                    <button class="sticky-note-swatch" type="button" data-sticky-color="yellow" aria-pressed="true" aria-label="Amarillo"></button>
+                    <button class="sticky-note-swatch" type="button" data-sticky-color="green" aria-pressed="false" aria-label="Verde"></button>
+                    <button class="sticky-note-swatch" type="button" data-sticky-color="blue" aria-pressed="false" aria-label="Azul"></button>
+                    <button class="sticky-note-swatch" type="button" data-sticky-color="purple" aria-pressed="false" aria-label="Morado"></button>
+                    <button class="sticky-note-swatch" type="button" data-sticky-color="pink" aria-pressed="false" aria-label="Rosa"></button>
+                    <button class="sticky-note-swatch" type="button" data-sticky-color="orange" aria-pressed="false" aria-label="Naranja"></button>
+                  </div>
+                  <div class="sticky-note-frame">
+                    <div class="sticky-note" data-sticky-color="yellow">
+                      <div class="sticky-note-adhesive" title="Arrastra desde aquí"></div>
+                      <strong>Recordatorio</strong>
+                      <span>Arrástrame por el lienzo o haz clic en la esquina inferior derecha.</span>
+                      <button class="sticky-note-corner" type="button" aria-pressed="false" aria-label="Doblar esquina"></button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- ==================== SECCIÓN 5: COMPONENTES EXTENDIDOS ==================== -->
+          <section id="sec-new-components" class="showcase-section showcase-section--deferred">
+            <div class="showcase-section__head">
+              <div>
+                <h2 class="headline-small dm-tight">Componentes extendidos</h2>
+                <p class="body-medium outline-text"><code>popover="hint"</code> + <code>interestfor</code>, <code>&lt;input type="checkbox" switch&gt;</code>, Skeleton <code>aria-busy</code>, tabla responsive <code>@container</code> con <code>command="--sort"</code> y <code>moveBefore()</code>, Context Menu anclado y Bottom Sheet.</p>
+              </div>
+            </div>
+
+            <div class="showcase-grid">
+              <article class="showcase-card" data-catalog-ids="modal.command-palette,comp.tooltip-hint,anim.instant-kbd" data-tags="command palette cmdk atajo tooltip popover hint toggletip interestfor anchor">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Command Palette (⌘K) &amp; Tooltip / Toggletip</h3>
+                  <span class="showcase-pill showcase-pill--new">interestfor + hint</span>
+                </div>
+                <div class="simple-container direction-column gap-12">
+                  <p class="body-small outline-text">La paleta entra en <strong>0ms</strong> con <code>Ctrl/Cmd+K</code> y valida <code>isComposing</code> (IME). Los tooltips usan <code>popover="hint"</code> + <code>interestfor</code> + Anchor Positioning con flecha auto-rotativa.</p>
+                  <div class="showcase-stage">
+                    <button class="style-7 primary-container" type="button" data-open-cmdk>Abrir Paleta (⌘K)</button>
+
+                    <button class="style-7" type="button" interestfor="du-tip-hover">Hover Tooltip</button>
+                    <div id="du-tip-hover" class="du-tooltip" popover="hint">
+                      <div class="du-tooltip__inner">Tooltip <code>popover="hint"</code> anclado con flip automático</div>
+                    </div>
+
+                    <button class="style-7" type="button" interestfor="du-demo-toggletip" popovertarget="du-demo-toggletip" popovertargetaction="show" aria-label="Más información sobre Toggletip">
+                      <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">help</span>
+                      <span>Toggletip</span>
+                    </button>
+                    <div id="du-demo-toggletip" class="du-toggletip" popover="hint">
+                      <div class="du-toggletip__inner">
+                        <strong>Toggletip accesible</strong>
+                        <p class="body-small outline-text" style="margin:4px 0 0">Responde a hover/foco (<code>interestfor</code>) y clic táctil (<code>popovertargetaction="show"</code>), degradando a <code>auto</code> si <code>hint</code> no existe.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="comp.switch,comp.magnetic-slider" data-tags="switch slider magnetico control native checkbox">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Switch Nativo (<code>switch</code>) &amp; Snap Slider</h3>
+                  <span class="showcase-pill showcase-pill--new">Native + Fallback</span>
+                </div>
+                <div class="simple-container direction-column gap-16">
+                  <label for="demo-native-switch" class="du-switch">
+                    <input id="demo-native-switch" class="du-switch__input" type="checkbox" switch checked />
+                    <span class="body-medium">Autoguardado inteligente</span>
+                  </label>
+                  <div class="du-slider" style="--slider-pct:50%">
+                    <div class="du-slider__header">
+                      <span>Intensidad magnética (snap 0/25/50/75/100)</span>
+                      <span data-slider-val class="tabular-nums">50%</span>
+                    </div>
+                    <div class="du-slider__track-wrap" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-label="Intensidad de snap">
+                      <div class="du-slider__rail"><div class="du-slider__fill"></div></div>
+                      <div class="du-slider__thumb"></div>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="comp.skeleton-reveal,comp.stepper" data-tags="skeleton shimmer reveal badge pop-in stepper progress aria-busy">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Skeleton (<code>aria-busy</code>), Badge &amp; Stepper</h3>
+                  <button id="btn-toggle-skeleton" class="style-7 slim" type="button">Completar carga (Reveal)</button>
+                </div>
+                <div class="simple-container direction-column gap-16">
+                  <p id="demo-skeleton-status" role="status" class="visually-hidden"></p>
+                  <div id="demo-skeleton-box" class="content-box border-hairline du-skeleton-host" aria-busy="true" inert aria-hidden="true" style="min-block-size:74px; justify-content:center">
+                    <div class="simple-container align-center gap-12 width-100">
+                      <span class="du-badge du-skel-target du-skel-avatar" style="inline-size:40px; block-size:40px; font-size:14px">SB</span>
+                      <div class="simple-container direction-column gap-4 grow-1">
+                        <span class="title-small du-skel-target">Sprint Q4 · Diseño atómico</span>
+                        <span class="body-small outline-text du-skel-target">Cargado sin layout shift (CLS = 0)</span>
+                      </div>
+                      <span class="status-chip du-skel-target" data-tone="success">Listo</span>
+                    </div>
+                  </div>
+
+                  <div class="simple-container justify-between align-center wrap gap-8">
+                    <div class="simple-container align-center gap-8">
+                      <span class="body-small">Contador badge:</span>
+                      <span id="demo-badge-pill" class="du-badge"><span id="demo-badge-num">4</span></span>
+                      <button id="btn-badge-minus" class="style-6" type="button" aria-label="Restar uno">-1</button>
+                      <button id="btn-badge-plus" class="style-6" type="button" aria-label="Sumar uno">+1</button>
+                    </div>
+                    <div class="simple-container align-center gap-8">
+                      <svg class="du-ring-svg" viewBox="0 0 48 48" aria-hidden="true">
+                        <circle class="du-ring-bg" cx="24" cy="24" r="20" />
+                        <circle id="demo-ring-progress" class="du-ring-val" cx="24" cy="24" r="20" />
+                      </svg>
+                      <span id="demo-ring-text" class="label-large tabular-nums">67%</span>
+                    </div>
+                  </div>
+
+                  <div id="demo-stepper" class="du-stepper wrap">
+                    <button class="du-step is-done" type="button">1. Plan</button>
+                    <button class="du-step is-current" type="button" aria-current="step">2. Build</button>
+                    <button class="du-step" type="button">3. Verify</button>
+                  </div>
+                  <div class="du-linear-progress"><div id="demo-linear-progress" class="du-linear-progress__bar" style="inline-size:67%"></div></div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="comp.data-table" data-tags="tabla table sortable hairline datos responsive container moveBefore">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Data Table Responsive &amp; Ordenable</h3>
+                  <span class="showcase-pill showcase-pill--new">@container + moveBefore</span>
+                </div>
+                <p id="demo-table-status" role="status" class="visually-hidden"></p>
+                <div class="du-table-wrap" tabindex="0" role="region" aria-labelledby="demo-table-caption">
+                  <table id="demo-sortable-table" class="du-table">
+                    <caption id="demo-table-caption">Catálogo de tiempos de animación (ordenable por columna)</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col" style="inline-size:44px">Sel</th>
+                        <th scope="col" data-sort-key="name" data-type="string">
+                          <button class="du-sort-btn" type="button" commandfor="demo-sortable-table" command="--sort" aria-description="Ordenable">
+                            <span class="du-sort-label">Componente</span>
+                            <span class="du-sort-arrow" aria-hidden="true">↑</span>
+                          </button>
+                        </th>
+                        <th scope="col" data-sort-key="dur" data-type="number">
+                          <button class="du-sort-btn" type="button" commandfor="demo-sortable-table" command="--sort" aria-description="Ordenable">
+                            <span class="du-sort-label">Duración (ms)</span>
+                            <span class="du-sort-arrow" aria-hidden="true">↑</span>
+                          </button>
+                        </th>
+                        <th scope="col">Curva</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td><input type="checkbox" aria-label="Seleccionar Modal FLIP" /></td>
+                        <th scope="row">Modal FLIP</th>
+                        <td class="tabular-nums" data-val="700">700</td>
+                        <td>CustomEase</td>
+                      </tr>
+                      <tr>
+                        <td><input type="checkbox" aria-label="Seleccionar PrettyTabs" /></td>
+                        <th scope="row">PrettyTabs</th>
+                        <td class="tabular-nums" data-val="450">450</td>
+                        <td>prettyTabsSlide</td>
+                      </tr>
+                      <tr>
+                        <td><input type="checkbox" aria-label="Seleccionar Command Palette" /></td>
+                        <th scope="row">Command Palette</th>
+                        <td class="tabular-nums" data-val="0">0</td>
+                        <td>Instant (Kbd)</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="comp.context-menu,anim.hover-tilt-glare" data-tags="context menu tilt 3d cursor glare card focusgroup anchor">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">Context Menu &amp; 3D Hover Tilt Card</h3>
+                  <button id="btn-open-context-menu" class="style-7 slim" type="button" commandfor="du-context-menu" command="toggle-popover" aria-haspopup="menu" aria-expanded="false">Abrir menú</button>
+                </div>
+                <div class="simple-container direction-column gap-12">
+                  <div id="demo-context-zone" class="du-context-zone body-small outline-text">
+                    <span id="du-context-cursor-anchor" class="menu-anchor" aria-hidden="true"></span>
+                    Haz <strong>clic derecho</strong> aquí (o usa el botón superior) para abrir el menú contextual anclado al cursor o botón.
+                  </div>
+                  <div id="du-context-menu" class="du-context-menu" popover="auto">
+                    <div focusgroup="menu nomemory" aria-label="Acciones de tarjeta">
+                      <button class="du-context-menu__item" type="button"><span class="material-symbols-rounded" aria-hidden="true">edit</span>Editar tarjeta</button>
+                      <button class="du-context-menu__item" type="button"><span class="material-symbols-rounded" aria-hidden="true">content_copy</span>Duplicar</button>
+                      <hr class="du-context-menu__divider" aria-hidden="true" />
+                      <button class="du-context-menu__item is-danger" type="button"><span class="material-symbols-rounded" aria-hidden="true">delete</span>Archivar</button>
+                    </div>
+                  </div>
+                  <div class="du-tilt-card">
+                    <div class="title-small">3D Hover Tilt Card + Cursor Glare</div>
+                    <div class="body-small outline-text">Pasa el puntero por encima (±5° perspective + reflejo radial sutil monocromático).</div>
+                  </div>
+                </div>
+              </article>
+
+              <article class="showcase-card" data-catalog-ids="comp.ai-stream,comp.banner-stack,sheet.bottom-snap" data-tags="ai thinking streaming matrix loader avatar stack banner sheet">
+                <div class="showcase-card__meta">
+                  <h3 class="title-medium">AI Stream, Matrix 3×3, Avatars, Banners &amp; Sheet</h3>
+                  <span class="showcase-pill showcase-pill--new">Nuevo</span>
+                </div>
+                <div class="simple-container direction-column gap-12">
+                  <div class="simple-container align-center justify-between wrap gap-8">
+                    <div class="simple-container align-center gap-12">
+                      <div class="du-matrix-loader" aria-hidden="true">
+                        <span class="du-matrix-dot"></span><span class="du-matrix-dot"></span><span class="du-matrix-dot"></span>
+                        <span class="du-matrix-dot"></span><span class="du-matrix-dot"></span><span class="du-matrix-dot"></span>
+                        <span class="du-matrix-dot"></span><span class="du-matrix-dot"></span><span class="du-matrix-dot"></span>
+                      </div>
+                      <span class="du-ai-thinking">Razonando contexto semanal…</span>
+                    </div>
+                    <button id="btn-ai-stream-run" class="style-7 slim primary-container" type="button">Stream respuesta</button>
+                  </div>
+                  <p id="demo-ai-stream-output" class="body-small font-editor" style="margin:0; min-block-size:42px"></p>
+
+                  <div class="simple-container justify-between align-center wrap gap-8">
+                    <div class="du-avatar-stack" aria-label="Equipo colaborador">
+                      <span class="du-avatar" title="Ana Torres">AT</span>
+                      <span class="du-avatar" title="Jair Bonilla">JB</span>
+                      <span class="du-avatar" title="Luis Ruiz">LR</span>
+                      <span class="du-avatar" title="Más miembros">+4</span>
+                    </div>
+                    <button id="btn-toggle-banners" class="style-7 slim" type="button" aria-expanded="false">Expandir pila (3)</button>
+                  </div>
+
+                  <div id="demo-banner-stack" class="du-banner-stack is-collapsed">
+                    <div class="du-banner"><span class="material-symbols-rounded" aria-hidden="true">info</span><span class="body-small">Sincronización local al día.</span></div>
+                    <div class="du-banner" data-tone="warning"><span class="material-symbols-rounded" aria-hidden="true">schedule</span><span class="body-small">Revisión de sprint en 30 min.</span></div>
+                    <div class="du-banner" data-tone="error"><span class="material-symbols-rounded" aria-hidden="true">cloud_off</span><span class="body-small">Modo sin conexión simulado.</span></div>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- ==================== SECCIÓN 6: CATÁLOGO COMPLETO DE IDs (src/catalog.json) ==================== -->
+          <section id="sec-catalog-index" class="showcase-section showcase-section--deferred">
+            <div class="showcase-section__head">
+              <div>
+                <h2 class="headline-small dm-tight">Catálogo completo de IDs (<code>src/catalog.json</code>)</h2>
+                <p class="body-medium outline-text">Cada botón, input, modal, animación, componente, tema y navegación tiene un ID estable. Copia su receta en 1 clic o añádelo al <strong>Prompt Builder</strong> flotante.</p>
+              </div>
+              <span id="du-catalog-total-pill" class="d2-meta">126 piezas</span>
+            </div>
+
+            <div class="simple-container justify-between align-center wrap gap-8">
+              <div id="du-catalog-cat-chips" class="d2-studio-chips" role="tablist" aria-label="Categorías del catálogo"></div>
+              <input id="du-catalog-search" class="style-6" type="search" placeholder="Buscar ID (ej. liquid-goo, style-7)…" aria-label="Buscar en catalog.json" style="inline-size:250px; min-block-size:36px" />
+            </div>
+
+            <div id="du-catalog-grid" class="du-catalog-grid" aria-live="polite"></div>
+          </section>
+
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Barra flotante Prompt Builder (posicionada encima del dock móvil y debajo de ToastHost) -->
+  <aside id="du-pb-bar" class="du-pb-bar" aria-label="Prompt Builder flotante">
+    <span class="label-small weight-600">Prompt Builder</span>
+    <span id="du-pb-count" class="du-pb-count" aria-live="polite">0</span>
+    <button id="btn-pb-quick-copy" type="button" class="style-7 slim rounded primary-container on-primary-container-text" disabled>Copiar IA</button>
+    <button id="btn-pb-open-drawer" type="button" class="style-7 slim rounded">Abrir</button>
+  </aside>
+
+  <!-- Drawer / Modal Prompt Builder -->
+  <dialog id="du-prompt-builder-dialog" class="du-dialog du-dialog--stage" closedby="any" aria-labelledby="du-pb-title">
+    <div class="modal-window-container">
+      <div class="modal-window d2-modal-surface d2-modal--slim" style="display:flex;flex-direction:column;gap:14px">
+        <div class="simple-container justify-between align-center">
+          <div>
+            <h1 id="du-pb-title" class="headline-small dm-tight">Prompt Builder · Receta <code>[devand-ui]</code></h1>
+            <p class="body-small outline-text" style="margin:2px 0 0">Copia este bloque y pégalo en el chat de cualquier proyecto con la skill <code>devand-ui</code>.</p>
+          </div>
+          <button class="style-7 for-icon small rounded surface-container-low" type="button" commandfor="du-prompt-builder-dialog" command="close" aria-label="Cerrar Prompt Builder">
+            <span class="material-symbols-rounded" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="d2-studio-group">
+          <label for="du-pb-target-input" class="label-small outline-text">¿Dónde lo vas a aplicar? (opcional)</label>
+          <input id="du-pb-target-input" type="text" class="style-2" placeholder="Ej. Header del dashboard y diálogo de confirmación" autocomplete="off" />
+        </div>
+
+        <div id="du-pb-items-list" class="du-pb-drawer-list"></div>
+
+        <pre class="code-block" role="region" aria-label="Prompt generado para IA" tabindex="0"><code id="du-pb-preview"></code></pre>
+
+        <div class="simple-container justify-between align-center wrap gap-8">
+          <button id="btn-pb-clear" type="button" class="style-6">Limpiar todo</button>
+          <button id="btn-pb-copy-all" type="button" class="style-7 rounded primary-container on-primary-container-text">
+            <span class="material-symbols-rounded" style="--md-icon-size:16px" aria-hidden="true">content_copy</span>
+            <span>Copiar receta completa para IA</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal Principal 1:1 (<dialog closedby="any"> + FLIP / Liquid Goo 2-Blob Spring + command="close") -->
+  <dialog id="du-demo-dialog" class="du-dialog du-dialog--stage" closedby="any" aria-labelledby="du-demo-dialog-title">
+    <div class="modal-window-container">
+      <div class="modal-window">
+        <div class="simple-container justify-between align-center">
+          <h1 id="du-demo-dialog-title" class="headline-small dm-tight">ModalHost</h1>
+          <button id="du-demo-dialog-close" class="style-7 for-icon small" type="button" commandfor="du-demo-dialog" command="close" aria-label="Cerrar modal">
+            <span class="material-symbols-rounded" aria-hidden="true">close</span>
+          </button>
+        </div>
+        <p id="du-demo-dialog-body" class="body-medium outline-text" style="margin:0"></p>
+        <div class="simple-container justify-right gap-8 top-margin-8">
+          <button class="style-7" type="button" commandfor="du-demo-dialog" command="close">Cerrar (Esc)</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Menú Opciones (NavMenu: mini + style-translucent-inverted + noBackdrop + stagger inverso) -->
+  <dialog id="du-nav-menu-dialog" class="du-dialog du-dialog--stage du-dialog--no-backdrop" closedby="any" aria-labelledby="du-nav-menu-title">
+    <div class="modal-window-container">
+      <div class="modal-window mini style-translucent-inverted">
+        <div class="nav-menu-head">
+          <h1 id="du-nav-menu-title" class="nav-menu-title">Opciones</h1>
+        </div>
+        <div class="nav-menu-list" role="menu" aria-label="Opciones de la aplicación">
+          <button id="nav-menu-settings-btn" class="nav-menu-item" type="button" role="menuitem" data-flow-item data-open-settings="account">
+            <span class="material-symbols-rounded filled" aria-hidden="true">settings</span>
+            <span>Configuración</span>
+          </button>
+          <button class="nav-menu-item" type="button" role="menuitem" data-flow-item data-open-settings="appearance">
+            <span class="material-symbols-rounded filled" aria-hidden="true">palette</span>
+            <span>Apariencia</span>
+          </button>
+          <button class="nav-menu-item" type="button" role="menuitem" data-flow-item data-nav-menu-action="feedback">
+            <span class="material-symbols-rounded filled" aria-hidden="true">feedback</span>
+            <span>Dar Feedback</span>
+          </button>
+          <button class="nav-menu-item" type="button" role="menuitem" data-flow-item data-nav-menu-action="coffee">
+            <span class="material-symbols-rounded filled" aria-hidden="true">heart_smile</span>
+            <span>Buy me a coffee</span>
+          </button>
+          <button class="nav-menu-item" type="button" role="menuitem" data-flow-item data-nav-menu-action="cmdk">
+            <span class="material-symbols-rounded" aria-hidden="true">search</span>
+            <span>Paleta ⌘K</span>
+          </button>
+          <button class="nav-menu-item" type="button" role="menuitem" data-flow-item data-nav-menu-action="reload">
+            <span class="material-symbols-rounded" aria-hidden="true">restart_alt</span>
+            <span>Recargar vista</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Panel Configuración (Settings: liquidAnimation 2-blob spring + increased semi-slim border-radius-40) -->
+  <dialog id="du-settings-dialog" class="du-dialog du-dialog--stage du-dialog--settings-stage" closedby="any" aria-labelledby="du-settings-title">
+    <div class="modal-window-container settings-modal-container">
+      <div class="modal-window settings-modal increased semi-slim">
+        <div class="settings-panel">
+          <aside class="settings-sidebar">
+            <div class="settings-sidebar__head">
+              <h1 id="du-settings-title" class="settings-sidebar__title">Configuración</h1>
+              <button id="du-settings-close" class="style-7 for-icon small" type="button" commandfor="du-settings-dialog" command="close" aria-label="Cerrar configuración">
+                <span class="material-symbols-rounded" aria-hidden="true">close</span>
+              </button>
+            </div>
+            <div id="settings-nav-tabs" class="pretty-tabs orientation-vertical size-md settings-tabs" role="tablist" aria-label="Secciones de configuración">
+              <div class="pretty-tabs__indicator" aria-hidden="true"></div>
+              <button class="pretty-tabs__tab active" type="button" role="tab" aria-selected="true" data-value="account">
+                <span class="material-symbols-rounded" aria-hidden="true">account_circle</span>
+                <span>Cuenta</span>
+              </button>
+              <button class="pretty-tabs__tab" type="button" role="tab" aria-selected="false" data-value="appearance">
+                <span class="material-symbols-rounded" aria-hidden="true">palette</span>
+                <span>Apariencia</span>
+              </button>
+              <button class="pretty-tabs__tab" type="button" role="tab" aria-selected="false" data-value="agent">
+                <span class="material-symbols-rounded" aria-hidden="true">psychology</span>
+                <span>Agente</span>
+              </button>
+            </div>
+          </aside>
+
+          <section id="settings-content-pane" class="settings-content" aria-live="polite">
+            <!-- Tab 1: Cuenta (AccountTab + edición inline de nombre) -->
+            <div class="settings-tab-pane" data-settings-pane="account">
+              <div class="settings-account-hero" data-flow-item>
+                <div class="settings-account-field">
+                  <span class="body-small outline-text">Correo</span>
+                  <span class="title-medium">hola@devand.ui</span>
+                </div>
+                <div class="settings-account-field">
+                  <label for="settings-account-name-input" class="body-small outline-text">Nombre (clic para editar)</label>
+                  <input id="settings-account-name-input" class="settings-account-input" type="text" value="Alex Rivera" maxlength="60" autocomplete="name" />
+                </div>
+                <div class="settings-verify-bar">
+                  <div class="simple-container align-center gap-12">
+                    <span class="material-symbols-rounded outline-text" aria-hidden="true">mail</span>
+                    <div class="simple-container direction-column">
+                      <span class="title-small">Correo</span>
+                      <span id="settings-verify-status" class="body-small outline-text">Sin verificar</span>
+                    </div>
+                  </div>
+                  <button id="btn-settings-verify" class="style-7 slim rounded primary-container" type="button">Verificar</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 2: Apariencia (Sincronizado en vivo con el UI Kit) -->
+            <div class="settings-tab-pane" data-settings-pane="appearance" hidden>
+              <div class="settings-agent-card" data-flow-item>
+                <div class="simple-container align-center gap-8">
+                  <span class="material-symbols-rounded" aria-hidden="true">contrast</span>
+                  <span class="title-medium">Esquema de color</span>
+                </div>
+                <p class="body-small outline-text" style="margin:0">Controla <code>light-dark()</code> y <code>&lt;meta name="color-scheme"&gt;</code> en los 19 temas.</p>
+                <div class="simple-container gap-8 wrap">
+                  <button class="style-7 slim" type="button" data-settings-scheme="system">Sistema</button>
+                  <button class="style-7 slim" type="button" data-settings-scheme="light">Claro</button>
+                  <button class="style-7 slim" type="button" data-settings-scheme="dark">Oscuro</button>
+                </div>
+              </div>
+
+              <div class="settings-agent-card" data-flow-item>
+                <div class="simple-container align-center gap-8">
+                  <span class="material-symbols-rounded" aria-hidden="true">animation</span>
+                  <span class="title-medium">Velocidad del motor líquido (<code>#liquidModalGoo</code>)</span>
+                </div>
+                <p class="body-small outline-text" style="margin:0">Cambia a <code>0.25×</code> y cierra/reabre Configuración para ver en cámara lenta la física de resortes (stiffness 144, damping 14, v₀ 2400 px/s) y la fusión de los 2 blobs SVG.</p>
+                <div class="simple-container gap-8 wrap">
+                  <button class="style-7 slim" type="button" data-settings-speed="1">1× Normal</button>
+                  <button class="style-7 slim" type="button" data-settings-speed="2">0.5× Lento</button>
+                  <button class="style-7 slim" type="button" data-settings-speed="4">0.25× Cámara lenta</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 3: Agente (AgentTab) -->
+            <div class="settings-tab-pane" data-settings-pane="agent" hidden>
+              <div class="settings-agent-card" data-flow-item>
+                <span class="material-symbols-rounded" aria-hidden="true">lock_open</span>
+                <span class="title-medium">Modo automático</span>
+                <p class="body-small outline-text" style="margin:0">El agente ejecuta acciones reversibles sin pedir confirmación. Eliminar tareas siempre requiere confirmación.</p>
+                <label for="settings-agent-auto" class="du-switch">
+                  <input id="settings-agent-auto" class="du-switch__input" type="checkbox" switch checked />
+                  <span class="visually-hidden">Activar modo automático</span>
+                </label>
+              </div>
+
+              <div class="settings-agent-card" data-flow-item>
+                <span class="material-symbols-rounded" aria-hidden="true">gradient</span>
+                <span class="title-medium">Fondo animado</span>
+                <p class="body-small outline-text" style="margin:0">Un degradado en movimiento detrás de la conversación con el agente.</p>
+                <label for="settings-agent-bg" class="du-switch">
+                  <input id="settings-agent-bg" class="du-switch__input" type="checkbox" switch />
+                  <span class="visually-hidden">Activar fondo animado</span>
+                </label>
+              </div>
+
+              <div class="settings-agent-card settings-agent-card--outlined" data-flow-item>
+                <span class="title-medium">Memoria del agente</span>
+                <p class="body-small outline-text" style="margin:0">El agente recuerda información para ayudarte en futuras conversaciones. Puedes olvidarla cuando quieras.</p>
+                <progress class="settings-meter" value="24" max="100" aria-label="Uso de memoria del agente">24%</progress>
+              </div>
+
+              <div class="settings-agent-card settings-agent-card--outlined" data-flow-item>
+                <span class="title-medium">Capacidad de IA</span>
+                <p class="body-small outline-text" style="margin:0">Cuánta IA te queda esta semana. Se recupera poco a poco conforme tu uso deja de contar.</p>
+                <progress class="settings-meter" value="72" max="100" aria-label="Capacidad semanal de IA disponible">72%</progress>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal Inspector de Código (<pre><code> accesible role="region" tabindex="0") -->
+  <dialog id="du-code-dialog" class="du-dialog" closedby="any" aria-labelledby="du-code-dialog-title">
+    <div class="modal-window">
+      <div class="simple-container justify-between align-center">
+        <h1 id="du-code-dialog-title" class="title-large">Código HTML del Componente</h1>
+        <button id="du-code-dialog-close" class="style-7 for-icon small" type="button" commandfor="du-code-dialog" command="close" aria-label="Cerrar inspector">
+          <span class="material-symbols-rounded" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <pre id="du-code-dialog-pre" class="code-block" role="region" aria-labelledby="du-code-dialog-title" tabindex="0"><code id="du-code-dialog-code"></code></pre>
+      <div class="simple-container justify-right gap-8">
+        <button id="du-code-copy-btn" class="style-7 primary-container" type="button">Copiar HTML</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Command Palette Dialog (⌘K) -->
+  <dialog id="du-cmdk-dialog" class="du-dialog du-cmdk" closedby="any" aria-label="Paleta de comandos">
+    <div class="cmdk-panel">
+      <div class="cmdk-header">
+        <span class="material-symbols-rounded outline-text" aria-hidden="true">search</span>
+        <input id="cmdk-search-input" class="cmdk-input" type="text" placeholder="Buscar sección, tema o acción…" aria-label="Buscar comando" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" />
+        <span class="cmdk-kbd">Esc</span>
+      </div>
+      <div id="cmdk-results" class="cmdk-list" role="listbox" aria-label="Comandos disponibles"></div>
+    </div>
+  </dialog>
+
+  <!-- Bottom Sheet / Drawer Arrastrable (--ease-drawer + command="close") -->
+  <dialog id="du-bottom-sheet" class="du-dialog du-sheet" closedby="any" aria-labelledby="du-sheet-title">
+    <div class="du-sheet__card">
+      <div class="du-sheet__handle" title="Arrastra hacia abajo para cerrar"></div>
+      <div class="simple-container justify-between align-center bottom-margin-8">
+        <h1 id="du-sheet-title" class="title-large dm-tight">Bottom Sheet Arrastrable</h1>
+        <button id="btn-close-sheet" class="style-7 for-icon small" type="button" commandfor="du-bottom-sheet" command="close" aria-label="Cerrar hoja">
+          <span class="material-symbols-rounded" aria-hidden="true">close</span>
+        </button>
+      </div>
+      <p class="body-medium outline-text" style="margin:0 0 16px">
+        Desliza hacia abajo desde la manija superior (&gt;90px para cerrar) o presiona <code>Escape</code> / clic en el backdrop. Curva <code>--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1)</code>.
+      </p>
+      <div class="simple-container gap-8 wrap">
+        <button class="style-7 primary-container" type="button" commandfor="du-bottom-sheet" command="close">Confirmar y cerrar</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./showcase.js"></script>
+</body>
+</html>

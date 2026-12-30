@@ -1,10 +1,21 @@
-import { formatSan, type GameReviewReport, MOVE_CLASS_META } from '@escaque/shared';
+import { formatSan, type GameReviewReport, MOVE_CLASS_META, type MoveClassification } from '@escaque/shared';
 import { PlusCircle } from 'lucide-solid';
 import { Show } from 'solid-js';
 import { EvalGraph } from '../../components/charts/EvalGraph';
 import { api } from '../../lib/api';
-import { tr } from '../../lib/i18n';
+import { lang, tr } from '../../lib/i18n';
 import { showToast } from '../../store/appStore';
+
+const MOVE_CLASS_LABEL_EN: Record<MoveClassification, string> = {
+  book: 'Book',
+  brilliant: 'Brilliant',
+  best: 'Best',
+  excellent: 'Excellent',
+  good: 'Good',
+  inaccuracy: 'Inaccuracy',
+  mistake: 'Mistake',
+  blunder: 'Blunder',
+};
 
 export interface AnalysisReviewPanelProps {
   review: GameReviewReport | null;
@@ -77,7 +88,12 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
               {(crit) => (
                 <div class="du-banner" data-tone="error">
                   <div class="flex-1 body-small">
-                    <strong>{MOVE_CLASS_META[crit().classification].labelEs}:</strong>{' '}
+                    <strong>
+                      {lang() === 'es'
+                        ? MOVE_CLASS_META[crit().classification].labelEs
+                        : MOVE_CLASS_LABEL_EN[crit().classification]}
+                      :
+                    </strong>{' '}
                     {tr('Played', 'Jugado')} {formatSan(crit().san, props.notation)} · {tr('Best', 'Mejor')}{' '}
                     <strong>{formatSan(crit().bestMoveSan ?? '', props.notation)}</strong>
                   </div>

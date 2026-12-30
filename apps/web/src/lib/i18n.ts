@@ -51,6 +51,24 @@ export function tr(en: string, es: string): string {
   return lang() === 'es' ? es : en;
 }
 
+/**
+ * Formats a player's display name for the active interface language, translating legacy
+ * default names (`Jugador` <-> `Player`) while leaving custom user names untouched.
+ */
+export function formatPlayerDisplayName(
+  name: string | null | undefined,
+  currentLang: AppLanguage = lang()
+): string {
+  const trimmed = name?.trim();
+  if (!trimmed) {
+    return currentLang === 'es' ? 'Jugador' : 'Player';
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === 'jugador' && currentLang === 'en') return 'Player';
+  if (lower === 'player' && currentLang === 'es') return 'Jugador';
+  return trimmed;
+}
+
 const DICT = {
   'app.name': { en: 'DevandChess', es: 'DevandChess' },
   'app.alpha': { en: 'Alpha', es: 'Alpha' },
@@ -106,13 +124,13 @@ const DICT = {
   'customize.engines': { en: 'Engines & Advanced', es: 'Motores y Avanzado' },
 
   // Header & shell chrome
-  'shell.jumpTo': { en: 'Jump to...', es: 'Ir a...' },
+  'shell.jumpTo': { en: 'Jump to…', es: 'Ir a…' },
   'shell.quickCustomize': { en: 'Quick Customize', es: 'Personalizar rápido' },
   'shell.customize': { en: 'Customize', es: 'Personalizar' },
   'shell.openFullCustomize': { en: 'Open full Customize', es: 'Abrir Personalizar completo' },
   'shell.cmdkPlaceholder': {
-    en: 'Jump to any screen, tool, or setting...',
-    es: 'Ir a cualquier pantalla, herramienta o ajuste...',
+    en: 'Jump to any screen, tool, or setting…',
+    es: 'Ir a cualquier pantalla, herramienta o ajuste…',
   },
   'shell.cmdkEmpty': { en: 'No matching destinations.', es: 'Sin coincidencias.' },
   'shell.shortcuts': { en: 'Shortcuts', es: 'Atajos' },

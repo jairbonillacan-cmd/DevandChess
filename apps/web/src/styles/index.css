@@ -2,8 +2,8 @@
    DevandChess × devand-ui — Deterministic @layer cascade order
    Tailwind Preflight lives in @layer base BEFORE devand-ui layers
    (NEVER import devand-ui/reset.css alongside Tailwind v4).
-   Chessground base + 14 offline SVG piece sets live in @layer base so
-   @layer components (18 board themes and corner coordinates) are never
+   Chessground base + 20 offline SVG piece sets live in @layer base so
+   @layer components (28 board themes and corner coordinates) are never
    overridden. Redundant base64 chessground.cburnett.css is omitted.
    ========================================================================== */
 @layer theme, base, reset, tokens, themes, atomic, presets, motion, nav, components, showcase, utilities;
@@ -32,9 +32,19 @@
     --border-subtle: color-mix(in oklab, var(--md-sys-color-on-surface) 4.5%, transparent);
     --border-strong: color-mix(in oklab, var(--md-sys-color-on-surface) 14%, transparent);
 
-    --dc-active-bg: color-mix(in oklab, var(--md-sys-color-primary) 12%, var(--md-sys-color-surface-container-high));
-    --dc-active-soft: color-mix(in oklab, var(--md-sys-color-primary) 9%, var(--md-sys-color-surface-container));
-    --dc-active-border: color-mix(in oklab, var(--md-sys-color-primary) 48%, transparent);
+    --dc-active-bg: light-dark(
+      #ffffff,
+      color-mix(in oklab, var(--md-sys-color-primary) 13%, var(--md-sys-color-surface-container-high))
+    );
+    --dc-active-soft: light-dark(
+      color-mix(in oklab, var(--md-sys-color-primary) 6%, #ffffff),
+      color-mix(in oklab, var(--md-sys-color-primary) 10%, var(--md-sys-color-surface-container))
+    );
+    --dc-active-border: light-dark(
+      color-mix(in oklab, var(--md-sys-color-primary) 26%, transparent),
+      color-mix(in oklab, var(--md-sys-color-primary) 42%, transparent)
+    );
+    --dc-active-shadow: light-dark(0 1px 2px rgba(0, 0, 0, 0.06), none);
     --dc-nav-active-bg: color-mix(in oklab, var(--md-sys-color-on-surface) 9.5%, transparent);
     --dc-nav-hover-bg: color-mix(in oklab, var(--md-sys-color-on-surface) 5%, transparent);
     --dc-veil: color-mix(in oklab, var(--md-sys-color-background) 55%, transparent);
@@ -288,10 +298,6 @@
       font-size: 22px;
       color: var(--md-sys-color-on-background);
     }
-
-    .app-nav:is(.style-2, .style-3, .style-5, .style-7) .dc-alpha-pill {
-      display: none;
-    }
   }
 
   @media only screen and (max-width: 680px) {
@@ -312,18 +318,31 @@
     .app-view-content {
       padding: 12px 14px calc(92px + env(safe-area-inset-bottom, 0px));
     }
+    .app-nav.mobile-style-1 {
+      margin: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+      gap: 6px;
+    }
     .app-nav.mobile-style-1 .nav-buttons-container {
       overflow-x: hidden;
+      padding: 5px;
+      gap: 2px;
     }
-    .app-nav.mobile-style-1 .nav-buttons-container .nav-button:nth-child(n + 6) {
-      display: none;
+    .app-nav.mobile-style-1 button.nav-button {
+      min-inline-size: 40px;
+      inline-size: 40px;
+      block-size: 44px;
+      padding: 6px;
     }
     .app-nav.mobile-style-1 button.nav-button[active="true"] {
+      min-inline-size: 46px;
       background: var(--dc-active-bg);
       color: var(--md-sys-color-on-surface);
-      box-shadow: 0 0 0 1px var(--border-strong) inset;
+      box-shadow: 0 0 0 1px var(--dc-active-border) inset, var(--dc-active-shadow);
     }
     .app-nav.mobile-style-1 button.nav-button.action-button {
+      min-inline-size: 44px;
+      inline-size: 44px;
+      block-size: 44px;
       background: var(--md-sys-color-surface-container-high);
       color: var(--md-sys-color-on-surface);
     }
@@ -353,19 +372,6 @@
     object-fit: cover;
     flex-shrink: 0;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
-  }
-
-  .dc-alpha-pill {
-    display: inline-flex;
-    align-items: center;
-    padding: 1px 6px;
-    border-radius: 6px;
-    font-size: 10.5px;
-    font-weight: 600;
-    line-height: 1.4;
-    background: var(--md-sys-color-surface-container-high);
-    color: var(--md-sys-color-on-surface-variant);
-    flex-shrink: 0;
   }
 }
 
@@ -458,16 +464,133 @@
   }
   :is(button, a).style-7.slim { min-block-size: 30px; padding: 5px 12px; font-size: 12.5px; }
   :is(button, a).style-7.rounded { border-radius: 8px; }
+  :root[data-theme="obsidian"] :is(button, a).style-7.primary-container {
+    background: light-dark(#17181c, #eceef2);
+    color: light-dark(#ffffff, #111215);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    :root[data-theme="obsidian"] :is(button, a).style-7.primary-container:hover:not(:disabled) {
+      background: light-dark(#24262c, #dfe2e8);
+    }
+  }
 
+  /* Studio-proportioned DuSwitch fallback (34x20px instead of giant 50x28px) */
+  .du-switch {
+    gap: 8px;
+    font-size: 12.5px;
+  }
+  .du-switch .body-medium {
+    font-size: 12.5px;
+    line-height: 1.3;
+  }
+  input[type="checkbox"][switch].du-switch__input.du-switch-fallback {
+    inline-size: 34px;
+    block-size: 20px;
+    padding: 2px;
+    background: color-mix(in oklab, var(--md-sys-color-on-surface) 18%, transparent);
+  }
+  input[type="checkbox"][switch].du-switch__input.du-switch-fallback::before {
+    inline-size: 16px;
+    block-size: 16px;
+    background: light-dark(#ffffff, #e6e8ed);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  }
+  input[type="checkbox"][switch].du-switch__input.du-switch-fallback:active::before {
+    inline-size: 18px;
+  }
+  input[type="checkbox"][switch].du-switch__input.du-switch-fallback:checked {
+    background: color-mix(
+      in oklab,
+      var(--md-sys-color-primary) 86%,
+      var(--md-sys-color-surface-container-highest)
+    );
+  }
+  input[type="checkbox"][switch].du-switch__input.du-switch-fallback:checked::before {
+    background: var(--md-sys-color-on-primary-container);
+    transform: translateX(14px);
+  }
+  input[type="checkbox"][switch].du-switch__input.du-switch-fallback:checked:active::before {
+    transform: translateX(12px);
+  }
+
+  /* Route loading indeterminate glide (replaces animate-pulse) */
+  @keyframes dc-indeterminate {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(300%); }
+  }
+  .dc-route-bar {
+    inline-size: 34%;
+    block-size: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+    opacity: 0.72;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .dc-route-bar {
+      animation: dc-indeterminate calc(1.15s * var(--motion-scale, 1)) var(--ease-crisp) infinite;
+    }
+  }
+
+  /* Harmonize modal outer radius (18px) for proper nested-radius geometry */
+  .modal-window,
+  .modal-window.settings-modal,
+  .modal-window-container.settings-modal-container,
+  .d2-modal-surface,
+  .d2-modal--mini,
+  .d2-modal--slim,
+  .d2-modal--increased {
+    border-radius: 18px;
+  }
+  .modal-window,
+  .modal-window.settings-modal,
+  .d2-modal-surface {
+    box-shadow: 0 0 0 1px var(--border-hairline) inset, 0 24px 64px -16px rgba(0, 0, 0, 0.55);
+  }
+  .modal-window-container.settings-modal-container {
+    inline-size: min(880px, calc(100dvw - 40px));
+    block-size: min(740px, calc(100dvh - 40px));
+  }
+  .settings-sidebar {
+    min-inline-size: 196px;
+    max-inline-size: 216px;
+    padding: 14px 12px;
+    gap: 10px;
+    border-inline-end: 1px solid var(--border-subtle);
+    --pretty-tabs-pill-radius: 8px;
+  }
+  .settings-tabs .pretty-tabs__tab {
+    padding: 8px 11px;
+    border-radius: 8px;
+    font-size: 13px;
+  }
+  .settings-content {
+    padding: 14px;
+  }
+  @media only screen and (max-width: 680px) {
+    .modal-window-container.settings-modal-container,
+    .modal-window.settings-modal {
+      border-radius: 0;
+    }
+    .settings-sidebar {
+      border-inline-end: none;
+      border-block-end: 1px solid var(--border-subtle);
+    }
+  }
+
+  /* Compact hub tabs + crisp elevated indicator in Light & Dark */
   .pretty-tabs {
     border-radius: 9px;
     padding: 3px;
     background: var(--bg-elevated);
   }
+  .pretty-tabs.orientation-horizontal {
+    inline-size: fit-content;
+    max-inline-size: 100%;
+  }
   .pretty-tabs__indicator {
     border-radius: 7px;
-    background: var(--bg-hover);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+    background: light-dark(#ffffff, var(--bg-hover));
+    box-shadow: light-dark(0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.16));
   }
   .pretty-tabs__tab { border-radius: 7px; }
   .pretty-choice {
@@ -480,28 +603,133 @@
   .pretty-choice.is-selected {
     background: var(--dc-active-bg);
     color: var(--md-sys-color-on-surface);
-    box-shadow: 0 0 0 1px var(--md-sys-color-primary) inset;
+    box-shadow: 0 0 0 1px var(--dc-active-border) inset, var(--dc-active-shadow);
   }
 
-  /* Tame devand-ui NavPicker active state so Obsidian dark never renders a blinding white pill */
+  /* Clean matte palette swatches — zero blurred specular blobs */
+  .color-ball {
+    border-radius: 999px;
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 16%, transparent) inset;
+    transition: transform 140ms var(--ease-crisp), border-radius 140ms var(--ease-crisp), box-shadow var(--dc-t);
+  }
+  .color-ball::before,
+  .color-ball::after {
+    display: none;
+  }
+  .color-ball:hover {
+    border-radius: 999px;
+    filter: none;
+    transform: scale(1.06);
+    box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--md-sys-color-on-surface) 32%, transparent) inset;
+  }
+  .color-ball.active,
+  .color-ball[aria-pressed="true"] {
+    border-radius: 10px;
+    transform: none;
+    box-shadow: 0 0 0 2px var(--md-sys-color-background), 0 0 0 3.5px var(--md-sys-color-on-surface);
+  }
+
+  /* Fixed-padding NavPicker — zero layout shift on hover or selection */
   .nav-picker {
     background: var(--bg-elevated);
     border-radius: 9px;
-    padding: 9px 14px;
+    padding: 8px 14px;
     font-size: 13px;
+    transition: background-color var(--dc-t), color var(--dc-t), box-shadow var(--dc-t), transform 120ms var(--ease-crisp);
   }
   .nav-picker:hover {
     background: var(--bg-hover);
-    border-radius: 10px;
-    padding: 9px 16px;
+    border-radius: 9px;
+    padding: 8px 14px;
   }
   .nav-picker.active,
   .nav-picker[aria-pressed="true"] {
     background: var(--dc-active-bg);
     color: var(--md-sys-color-on-surface);
-    box-shadow: 0 0 0 1px var(--md-sys-color-primary) inset;
-    border-radius: 10px;
-    padding: 9px 18px;
+    box-shadow: 0 0 0 1px var(--dc-active-border) inset, var(--dc-active-shadow);
+    border-radius: 9px;
+    padding: 8px 14px;
+  }
+
+  /* Sleek borderless inline underline sub-tabs (replaces stacked dark pill towers across Train/Library/Database) */
+  .dc-subtabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    max-inline-size: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-block-end: 1px solid var(--border-subtle);
+  }
+  .dc-subtabs::-webkit-scrollbar {
+    display: none;
+  }
+  .dc-subtab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    block-size: 32px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 6px 6px 0 0;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    font-family: var(--app-main-font);
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: color var(--dc-t), background-color var(--dc-t);
+  }
+  .dc-subtab::after {
+    content: "";
+    position: absolute;
+    inset-inline: 8px;
+    inset-block-end: 0;
+    block-size: 2px;
+    border-radius: 99px;
+    background: var(--md-sys-color-primary);
+    opacity: 0;
+    transform: scaleX(0.6);
+    transition: opacity var(--dc-t), transform var(--dc-t);
+  }
+  .dc-subtab[aria-selected="true"],
+  .dc-subtab[data-active="true"] {
+    color: var(--md-sys-color-on-surface);
+    font-weight: 600;
+  }
+  .dc-subtab[aria-selected="true"]::after,
+  .dc-subtab[data-active="true"]::after {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+
+  /* Refined tooltip chrome + viewport clamping */
+  .du-tooltip__inner {
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    max-inline-size: min(260px, calc(100dvw - 16px));
+  }
+  @supports (position-area: block-end) {
+    .app-header [popover].du-tooltip {
+      position-area: block-end;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    }
+    .app-header [popover].du-tooltip .du-tooltip__inner {
+      margin-block-end: 0;
+      margin-block-start: 6px;
+    }
+  }
+
+  /* Subtle bottom scroll fade for tall swatch galleries */
+  .dc-scroll-fade {
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 18px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 18px), transparent 100%);
+    padding-block-end: 12px;
   }
 
   /* Shared tactile press feedback & GPU transitions */
@@ -567,8 +795,12 @@
     block-size: 14px;
     border-radius: 50%;
     flex-shrink: 0;
-    box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--md-sys-color-on-surface) 40%, transparent),
-                0 0 0 1px rgba(255, 255, 255, 0.16) inset;
+    box-shadow:
+      0 0 0 1.5px color-mix(in oklab, var(--md-sys-color-on-surface) 55%, transparent),
+      0 0 0 2.5px var(--md-sys-color-background) inset;
+  }
+  :root[data-theme="obsidian"] .dc-swatch-dot {
+    background: linear-gradient(135deg, #eceef2 0% 50%, #191b20 50% 100%) !important;
   }
 
   /* Balanced 19-theme palette grid — zero 18+1 orphan on desktop */
@@ -615,7 +847,7 @@
     color: var(--md-sys-color-on-surface);
   }
 
-  /* Tonal collapsible studio drawer (refined radius + quiet hairline) */
+  /* Tonal collapsible studio drawer (refined radius + quiet hairline + Lucide chevron) */
   details.pretty-details {
     border-radius: 12px;
     box-shadow: 0 0 0 1px var(--border-subtle) inset;
@@ -624,6 +856,16 @@
     padding: 11px 14px;
     font-size: 13px;
     font-weight: 500;
+  }
+  details.pretty-details > summary .pretty-details__chevron {
+    inline-size: 14px;
+    block-size: 14px;
+    opacity: 0.65;
+    flex-shrink: 0;
+    transition: transform calc(180ms * var(--motion-scale, 1)) var(--ease-crisp), opacity var(--dc-t);
+  }
+  details.pretty-details > summary:hover .pretty-details__chevron {
+    opacity: 0.95;
   }
   .pretty-details__panel {
     padding: 0 14px 14px;
@@ -659,17 +901,18 @@
   }
   .dc-list-row:first-child { border-block-start: none; }
 
-  /* Borderless tonal cards — crisp accent ring ONLY when active */
+  /* Borderless tonal cards — crisp hairline ring ONLY when active */
   .dc-row-card {
     padding: 10px 12px;
     border-radius: 10px;
     border: 1px solid transparent;
     background: var(--bg-elevated);
-    transition: background-color var(--dc-t), border-color var(--dc-t);
+    transition: background-color var(--dc-t), border-color var(--dc-t), box-shadow var(--dc-t);
   }
   .dc-row-card[data-active="true"] {
     border-color: var(--dc-active-border);
     background: var(--dc-active-soft);
+    box-shadow: 0 0 0 1px var(--dc-active-border) inset, var(--dc-active-shadow);
   }
 
   .dc-cv-item {
@@ -677,7 +920,7 @@
     contain-intrinsic-size: auto 76px;
   }
 
-  /* ==================== CHESSGROUND FRAME, 18 BOARD THEMES & MUSEUM COORDS ==================== */
+  /* ==================== CHESSGROUND FRAME, 28 BOARD THEMES & MUSEUM COORDS ==================== */
   .escaque-board-outer { position: relative; width: 100%; user-select: none; }
   .escaque-board-outer.board-coords-outside { padding-inline-start: 20px; padding-block-end: 20px; }
 
@@ -816,25 +1059,47 @@
   :is(.board-theme-onebit, .board-theme-grain, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-phosphor) .cg-wrap piece {
     filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.34));
   }
-  :is(.board-theme-onebit, .board-theme-grain, .board-theme-pocket, .board-theme-rosedither, .board-theme-blueprint, .board-theme-phosphor) .cg-wrap coords {
+  :is(.board-theme-onebit, .board-theme-grain, .board-theme-pocket, .board-theme-rosedither, .board-theme-blueprint, .board-theme-phosphor, .board-theme-engraving, .board-theme-risograph) .cg-wrap coords {
     font-family: var(--app-mono-font);
     font-weight: 700;
-    font-size: 9.5px;
+    font-size: 10px;
   }
-  /* Stardust-style crisp ink halo around coordinates sitting on dithered / hatched / halftone dark squares */
-  :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph) .cg-wrap coords.ranks coord:nth-child(odd),
-  :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph) .cg-wrap coords.files coord:nth-child(odd),
-  :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph) .cg-wrap coords.ranks.black coord:nth-child(even),
-  :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph) .cg-wrap coords.files.black coord:nth-child(even) {
-    text-shadow:
-      1px 0 0 var(--sq-d),
-      -1px 0 0 var(--sq-d),
-      0 1px 0 var(--sq-d),
-      0 -1px 0 var(--sq-d),
-      1px 1px 0 var(--sq-d),
-      -1px -1px 0 var(--sq-d),
-      1px -1px 0 var(--sq-d),
-      -1px 1px 0 var(--sq-d);
+  /* High-contrast solid micro-chip backing for corner coordinates over dithered / hatched / stippled artisan squares */
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.ranks {
+    width: 16px;
+  }
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.files {
+    height: 16px;
+  }
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.ranks coord {
+    background-image: linear-gradient(var(--coord-chip-bg), var(--coord-chip-bg));
+    background-repeat: no-repeat;
+    background-size: 12px 13px;
+    background-position: 2px 2px;
+    padding: 3.5px 0 0 4.5px;
+    text-shadow: none;
+  }
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.files coord {
+    background-image: linear-gradient(var(--coord-chip-bg), var(--coord-chip-bg));
+    background-repeat: no-repeat;
+    background-size: 12px 13px;
+    background-position: right 2px bottom 2px;
+    padding: 0 4.5px 3.5px 0;
+    text-shadow: none;
+  }
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.ranks coord:nth-child(odd),
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.files coord:nth-child(odd),
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.ranks.black coord:nth-child(even),
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.files.black coord:nth-child(even) {
+    --coord-chip-bg: var(--sq-d);
+    color: var(--sq-l);
+  }
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.ranks coord:nth-child(even),
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.files coord:nth-child(even),
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.ranks.black coord:nth-child(odd),
+  .escaque-board-outer:not(.board-coords-outside) :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-grain) .cg-wrap coords.files.black coord:nth-child(odd) {
+    --coord-chip-bg: var(--sq-l);
+    color: var(--sq-d);
   }
   /* CRT Phosphor keeps bright phosphor-green coords on both dark glass tones */
   .board-theme-phosphor .cg-wrap coords.ranks coord,
@@ -844,10 +1109,10 @@
     color: #7ef7a0;
     text-shadow: 0 0 6px rgba(126, 247, 160, 0.35);
   }
-  /* Inset crisp border for last-move on dither/retro/print boards (instead of muddy yellow tint) */
+  /* Crisp 2px inset border for last-move on dither/retro/print boards */
   :is(.board-theme-onebit, .board-theme-grain, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-phosphor) .cg-wrap square.last-move {
-    background-color: color-mix(in oklab, var(--board-mark, #151513) 14%, transparent);
-    box-shadow: inset 0 0 0 3px var(--board-mark, #151513);
+    background-color: color-mix(in oklab, var(--board-mark, #151513) 10%, transparent);
+    box-shadow: inset 0 0 0 2px var(--board-mark, #151513);
   }
   .board-theme-bauhaus .cg-wrap square.last-move {
     background-color: rgba(224, 163, 36, 0.34);
@@ -955,7 +1220,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    max-inline-size: 210px;
+    max-inline-size: min(320px, 40vw);
     min-inline-size: 84px;
     block-size: 28px;
     padding: 0 7px 0 10px;
@@ -1003,7 +1268,12 @@
   @media only screen and (max-width: 680px) {
     .dc-action-strip {
       inline-size: 100%;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
     }
+    .dc-action-strip::-webkit-scrollbar { display: none; }
+    .dc-action-strip > * { flex-shrink: 0; }
   }
 
   /* Open hairline-divided rows inside ONE unified tonal surface (zero nested dark boxes) */
@@ -1089,10 +1359,10 @@
   }
   .dc-toggle-pill[data-active="true"],
   .dc-toggle-chip[data-active="true"] {
-    background: var(--bg-hover);
+    background: light-dark(#ffffff, var(--bg-hover));
     color: var(--md-sys-color-on-surface);
     font-weight: 600;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+    box-shadow: light-dark(0 1px 2px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.22));
   }
 
   /* Quiet tonal Split Button (never a blinding white rectangle on Obsidian dark) */
@@ -1138,8 +1408,8 @@
   .dc-swatch-card[data-active="true"],
   .dc-preset-tile[data-active="true"] {
     background: var(--dc-active-soft);
-    border-color: var(--md-sys-color-primary);
-    box-shadow: 0 0 0 1px var(--md-sys-color-primary) inset;
+    border-color: var(--dc-active-border);
+    box-shadow: 0 0 0 1px var(--dc-active-border) inset, var(--dc-active-shadow);
   }
 
   /* Harmonized slate board cell for BoardSetupModal piece palette — wins over .dc-swatch-card */
@@ -1149,8 +1419,8 @@
   }
   .dc-swatch-card.dc-piece-cell[data-active="true"] {
     background: linear-gradient(135deg, var(--dc-mini-l) 0% 50%, var(--dc-mini-d) 50% 100%);
-    border-color: var(--md-sys-color-primary);
-    box-shadow: 0 0 0 1.5px var(--md-sys-color-primary) inset;
+    border-color: var(--dc-active-border);
+    box-shadow: 0 0 0 1.5px var(--md-sys-color-on-surface) inset;
   }
 
   .dc-filter-pill {
@@ -1166,13 +1436,14 @@
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
-    transition: background-color var(--dc-t), border-color var(--dc-t), color var(--dc-t), transform 120ms var(--ease-crisp);
+    transition: background-color var(--dc-t), border-color var(--dc-t), color var(--dc-t), box-shadow var(--dc-t), transform 120ms var(--ease-crisp);
   }
   .dc-filter-pill[aria-pressed="true"] {
     background: var(--dc-active-bg);
     border-color: var(--dc-active-border);
     color: var(--md-sys-color-on-surface);
     font-weight: 600;
+    box-shadow: 0 0 0 1px var(--dc-active-border) inset, var(--dc-active-shadow);
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -1180,6 +1451,10 @@
     .dc-nag-pill:hover {
       background: var(--bg-hover);
       color: var(--md-sys-color-on-surface);
+    }
+    .dc-subtab:hover {
+      color: var(--md-sys-color-on-surface);
+      background: var(--dc-row-hover);
     }
     .dc-list-row:hover { background: var(--dc-row-hover); }
     .dc-row-card:hover,
@@ -1199,11 +1474,21 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    :is(.dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-nag-pill, .dc-toggle-chip, .dc-toggle-pill, .dc-filter-pill, .app-nav button.nav-button) {
+    :is(.dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-nag-pill, .dc-toggle-chip, .dc-toggle-pill, .dc-filter-pill, .dc-subtab, .app-nav button.nav-button) {
       transition-property: background-color, border-color, color, opacity;
     }
     :is(.dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-filter-pill, .dc-nag-pill, .dc-toggle-chip):active {
       transform: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    :is(.dc-row-card[data-active="true"], .dc-swatch-card[data-active="true"], .dc-preset-tile[data-active="true"], .dc-filter-pill[aria-pressed="true"], .dc-toggle-chip[data-active="true"], .dc-toggle-pill[data-active="true"], .nav-picker.active, .pretty-choice.is-selected) {
+      border: 2px solid Highlight;
+    }
+    .dc-subtab[aria-selected="true"],
+    .dc-subtab[data-active="true"] {
+      border-block-end: 2px solid Highlight;
     }
   }
 }

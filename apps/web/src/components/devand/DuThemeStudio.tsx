@@ -15,12 +15,13 @@ import {
   setDevandScheme,
   setDevandTheme,
   setMotionScaleValue,
+  setNotationPreference,
   setReducedMotionOverride,
   showToast,
   switchLanguage,
   updateProfile,
 } from '../../store/appStore';
-import { DuPrettyChoice, DuSwitch } from './DevandPrimitives';
+import { DuSwitch } from './DevandPrimitives';
 
 export interface DuThemeStudioProps {
   compact?: boolean;
@@ -122,67 +123,113 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
   };
 
   return (
-    <div class="simple-container direction-column gap-12">
-      {/* 1. Language, Notation & Appearance */}
-      <div class="content-box surface-container-low gap-12" style={{ padding: '14px' }}>
-        <div class="simple-container justify-between align-center wrap gap-12">
-          <div>
-            <div class="title-small on-surface-text">{tr('Interface Language', 'Idioma de la interfaz')}</div>
-            <div class="body-small outline-text">
-              {tr('Applies across all screens immediately.', 'Se aplica al instante en toda la aplicación.')}
+    <div class="simple-container direction-column gap-10">
+      {/* 1. Compact 3-Column Preferences Strip (Language · Notation · Appearance) */}
+      <div class="content-box surface-container-low" style={{ padding: '12px 14px', gap: '0' }}>
+        <div class={props.compact ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 gap-3 md:grid-cols-3'}>
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="label-large on-surface-text">{tr('Language', 'Idioma')}</span>
+              <span class="body-small outline-text">{tr('Instant', 'Al instante')}</span>
             </div>
+            <fieldset
+              class="dc-toggle-group w-fit"
+              aria-label={tr('Interface language', 'Idioma de la interfaz')}
+            >
+              <For each={langOptions()}>
+                {(opt) => (
+                  <button
+                    type="button"
+                    class="dc-toggle-chip"
+                    data-active={lang() === opt.id ? 'true' : 'false'}
+                    aria-pressed={lang() === opt.id ? 'true' : 'false'}
+                    onClick={() => void switchLanguage(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                )}
+              </For>
+            </fieldset>
           </div>
-          <DuPrettyChoice
-            options={langOptions()}
-            value={lang()}
-            onChange={(next) => void switchLanguage(next)}
-            ariaLabel={tr('Interface language', 'Idioma de la interfaz')}
-          />
-        </div>
 
-        <div
-          class="simple-container justify-between align-center wrap gap-12 pt-3"
-          style={{ 'border-block-start': '1px solid var(--border-hairline)' }}
-        >
-          <div>
-            <div class="title-small on-surface-text">{tr('Piece Notation', 'Notación de piezas')}</div>
-            <div class="body-small outline-text">
-              {tr('International (KQRBN) or Spanish (RDTAC).', 'Internacional (KQRBN) o español (RDTAC).')}
+          <div
+            class={
+              props.compact
+                ? 'flex flex-col gap-1.5 pt-2.5'
+                : 'flex flex-col gap-1.5 pt-2.5 md:border-s md:border-[var(--border-subtle)] md:ps-3 md:pt-0'
+            }
+            style={props.compact ? { 'border-block-start': '1px solid var(--border-subtle)' } : undefined}
+          >
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="label-large on-surface-text">{tr('Piece Notation', 'Notación')}</span>
+              <span class="body-small outline-text">{tr('Algebraic', 'Algebraica')}</span>
             </div>
+            <fieldset
+              class="dc-toggle-group w-fit"
+              aria-label={tr('Chess move notation', 'Notación algebraica')}
+            >
+              <For each={notationOptions()}>
+                {(opt) => {
+                  const active = () => (profile()?.notation ?? 'en') === opt.id;
+                  return (
+                    <button
+                      type="button"
+                      class="dc-toggle-chip tabular-nums"
+                      style={{ 'font-family': 'var(--app-mono-font)' }}
+                      data-active={active() ? 'true' : 'false'}
+                      aria-pressed={active() ? 'true' : 'false'}
+                      onClick={() => void setNotationPreference(opt.id)}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                }}
+              </For>
+            </fieldset>
           </div>
-          <DuPrettyChoice
-            options={notationOptions()}
-            value={profile()?.notation ?? 'en'}
-            onChange={(next) => void updateProfile({ notation: next })}
-            ariaLabel={tr('Chess move notation', 'Notación algebraica')}
-          />
-        </div>
 
-        <div
-          class="simple-container justify-between align-center wrap gap-12 pt-3"
-          style={{ 'border-block-start': '1px solid var(--border-hairline)' }}
-        >
-          <div>
-            <div class="title-small on-surface-text">{tr('Appearance', 'Apariencia')}</div>
-            <div class="body-small outline-text">
-              {activeThemeObj().label} ·{' '}
-              {resolvedScheme() === 'dark' ? tr('Dark', 'Oscuro') : tr('Light', 'Claro')}
+          <div
+            class={
+              props.compact
+                ? 'flex flex-col gap-1.5 pt-2.5'
+                : 'flex flex-col gap-1.5 pt-2.5 md:border-s md:border-[var(--border-subtle)] md:ps-3 md:pt-0'
+            }
+            style={props.compact ? { 'border-block-start': '1px solid var(--border-subtle)' } : undefined}
+          >
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="label-large on-surface-text">{tr('Appearance', 'Apariencia')}</span>
+              <span class="body-small outline-text">
+                {activeThemeObj().label} ·{' '}
+                {resolvedScheme() === 'dark' ? tr('Dark', 'Oscuro') : tr('Light', 'Claro')}
+              </span>
             </div>
+            <fieldset class="dc-toggle-group w-fit" aria-label={tr('Color appearance', 'Esquema de color')}>
+              <For each={schemeOptions()}>
+                {(opt) => (
+                  <button
+                    type="button"
+                    class="dc-toggle-chip"
+                    data-active={devandScheme() === opt.id ? 'true' : 'false'}
+                    aria-pressed={devandScheme() === opt.id ? 'true' : 'false'}
+                    onClick={() => handleSelectScheme(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                )}
+              </For>
+            </fieldset>
           </div>
-          <DuPrettyChoice
-            options={schemeOptions()}
-            value={devandScheme()}
-            onChange={handleSelectScheme}
-            ariaLabel={tr('Color appearance', 'Esquema de color')}
-          />
         </div>
       </div>
 
-      {/* 2. 19 Curated Palettes — clean swatch grid without duplicate pill row */}
-      <div class="content-box surface-container-low gap-12" style={{ padding: '14px' }}>
+      {/* 2. 19 Curated Palettes — matte flat swatches with active indicator */}
+      <div class="content-box surface-container-low gap-10" style={{ padding: '12px 14px' }}>
         <div class="simple-container justify-between align-center gap-8">
-          <div class="title-small on-surface-text">{tr('Color Palettes', 'Paletas de color')}</div>
-          <span class="body-small outline-text tabular-nums shrink-0">{activeThemeObj().label} · 19</span>
+          <div class="flex items-center gap-2">
+            <div class="title-small on-surface-text">{tr('Color Palettes', 'Paletas de color')}</div>
+            <span class="body-small outline-text">· {activeThemeObj().label}</span>
+          </div>
+          <span class="body-small outline-text tabular-nums shrink-0">19</span>
         </div>
 
         <fieldset
@@ -212,9 +259,19 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
       </div>
 
       {/* 3. 7 Navigation Layouts */}
-      <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
+      <div class="content-box surface-container-low gap-8" style={{ padding: '12px 14px' }}>
         <div class="simple-container justify-between align-center gap-8">
-          <div class="title-small on-surface-text">{tr('Navigation Layout', 'Estilo de navegación')}</div>
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="title-small on-surface-text shrink-0">
+              {tr('Navigation Layout', 'Estilo de navegación')}
+            </div>
+            <Show when={!props.compact}>
+              <span class="body-small outline-text truncate">
+                {'· '}
+                {lang() === 'es' ? NAV_LABELS[devandNavStyle()].descEs : NAV_LABELS[devandNavStyle()].descEn}
+              </span>
+            </Show>
+          </div>
           <span class="body-small outline-text tabular-nums shrink-0">7</span>
         </div>
 
@@ -241,16 +298,10 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
             }}
           </For>
         </fieldset>
-
-        <Show when={!props.compact}>
-          <div class="body-small outline-text">
-            {lang() === 'es' ? NAV_LABELS[devandNavStyle()].descEs : NAV_LABELS[devandNavStyle()].descEn}
-          </div>
-        </Show>
       </div>
 
       {/* 4. Motion Speed & Reduced Motion */}
-      <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
+      <div class="content-box surface-container-low gap-8" style={{ padding: '12px 14px' }}>
         <div class="simple-container justify-between align-center wrap gap-12">
           <div class="title-small on-surface-text">{tr('Motion & Transitions', 'Animaciones y ritmo')}</div>
           <DuSwitch

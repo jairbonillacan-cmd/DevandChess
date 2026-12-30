@@ -95,7 +95,7 @@ export function StudyNotebooksView(props: StudyNotebooksViewProps) {
   return (
     <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
       <div class="lg:col-span-4">
-        <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3">
+        <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
           <div class="text-[13px] font-semibold text-[var(--text-primary)]">
             {tr('Study notebooks', 'Cuadernos de estudio')}
           </div>
@@ -107,20 +107,19 @@ export function StudyNotebooksView(props: StudyNotebooksViewProps) {
                   <button
                     type="button"
                     onClick={() => setSelectedStudyId(s.id)}
+                    data-active={isSelected() ? 'true' : 'false'}
                     aria-pressed={isSelected() ? 'true' : 'false'}
-                    class={`block w-full min-w-0 rounded-[9px] border-0 px-3 py-2 text-left transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.98] cursor-pointer ${
-                      isSelected()
-                        ? 'bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                        : 'bg-transparent hover:bg-[var(--bg-hover)]'
-                    }`}
-                    style={
-                      idx() > 5
+                    class="dc-row-card block w-full min-w-0 text-left cursor-pointer"
+                    style={{
+                      padding: '8px 10px',
+                      background: isSelected() ? undefined : 'transparent',
+                      ...(idx() > 5
                         ? {
                             'content-visibility': 'auto',
                             'contain-intrinsic-size': 'auto 54px',
                           }
-                        : undefined
-                    }
+                        : {}),
+                    }}
                   >
                     <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">{s.title}</div>
                     <div class="text-[11.5px] text-[var(--text-muted)] tabular-nums">
@@ -159,25 +158,25 @@ export function StudyNotebooksView(props: StudyNotebooksViewProps) {
               onInput={(e) => setNewStudyTitle(e.currentTarget.value)}
               onKeyDown={(e) => e.key === 'Enter' && void createStudy()}
               placeholder={tr('New study…', 'Nuevo estudio…')}
-              class="flex-1 h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+              class="style-2 flex-1"
             />
             <button
               type="button"
               onClick={() => void createStudy()}
-              class="inline-flex h-9 w-9 items-center justify-center rounded-[9px] cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.96]"
-              style={{
-                background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                color: 'var(--md-sys-color-on-primary)',
-              }}
+              class="style-7 slim rounded primary-container on-primary-container-text shrink-0"
+              style={{ 'min-inline-size': '34px', padding: '0 9px' }}
               aria-label={tr('Create study', 'Crear estudio')}
             >
               <Plus class="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-        </div>
+        </section>
       </div>
 
-      <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5 lg:col-span-8">
+      <section
+        class="content-box surface-container-low lg:col-span-8"
+        style={{ padding: '16px', gap: '14px' }}
+      >
         <div class="flex flex-wrap items-center justify-between gap-2.5">
           <div class="flex flex-wrap items-center gap-1.5">
             <For each={chapters()}>
@@ -186,15 +185,12 @@ export function StudyNotebooksView(props: StudyNotebooksViewProps) {
                 return (
                   <button
                     type="button"
+                    aria-pressed={isSelected() ? 'true' : 'false'}
                     onClick={() => {
                       setActiveChapter(ch);
                       setChapNotes(ch.notes);
                     }}
-                    class={`h-8 rounded-[8px] px-3 text-[12.5px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                      isSelected()
-                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                    }`}
+                    class="dc-filter-pill"
                   >
                     {ch.chapterOrder}. {ch.title}
                   </button>
@@ -212,7 +208,8 @@ export function StudyNotebooksView(props: StudyNotebooksViewProps) {
                 value={newChapTitle()}
                 onInput={(e) => setNewChapTitle(e.currentTarget.value)}
                 placeholder={tr('Chapter title…', 'Título del capítulo…')}
-                class="h-8 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+                class="style-2"
+                style={{ 'min-block-size': '30px', padding: '4px 10px' }}
               />
               <button
                 type="button"
@@ -225,11 +222,7 @@ export function StudyNotebooksView(props: StudyNotebooksViewProps) {
                   setNewChapTitle('');
                   await loadStudyDetail(selectedStudyId());
                 }}
-                class="inline-flex h-8 items-center rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
-                style={{
-                  background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                  color: 'var(--md-sys-color-on-primary)',
-                }}
+                class="style-7 slim rounded primary-container on-primary-container-text"
               >
                 {tr('Add', 'Añadir')}
               </button>
@@ -262,11 +255,7 @@ export function StudyNotebooksView(props: StudyNotebooksViewProps) {
                       newTab: true,
                     })
                   }
-                  class="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
-                  style={{
-                    background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                    color: 'var(--md-sys-color-on-primary)',
-                  }}
+                  class="style-7 slim rounded primary-container on-primary-container-text"
                 >
                   <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
@@ -281,7 +270,7 @@ export function StudyNotebooksView(props: StudyNotebooksViewProps) {
                   'Write strategic plans, key ideas, or takeaways…',
                   'Anota planes estratégicos, ideas clave o conclusiones…'
                 )}
-                class="w-full rounded-[10px] bg-[var(--bg-elevated)] p-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none resize-y"
+                class="style-2 full-width resize-y"
               />
               <button
                 type="button"
@@ -290,14 +279,14 @@ export function StudyNotebooksView(props: StudyNotebooksViewProps) {
                   showToast(tr('Chapter notes saved.', 'Notas guardadas.'), 'ok');
                   await loadStudyDetail(selectedStudyId());
                 }}
-                class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                class="dc-tool-btn dc-tool-btn--tonal"
               >
                 {tr('Save Notes', 'Guardar notas')}
               </button>
             </div>
           )}
         </Show>
-      </div>
+      </section>
     </div>
   );
 }

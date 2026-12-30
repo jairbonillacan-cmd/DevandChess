@@ -10,7 +10,7 @@ import {
   uciToSan,
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { CheckCircle2, ChevronDown, HelpCircle, Microscope, RefreshCw, XCircle } from 'lucide-solid';
+import { CheckCircle2, HelpCircle, Microscope, RefreshCw, XCircle } from 'lucide-solid';
 import { createEffect, createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { DuRollingNumber, DuSwitch } from '../../components/devand/DevandPrimitives';
@@ -31,6 +31,7 @@ type StatsCompat = Partial<PuzzleStats> & {
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const THEME_ENTRIES = Object.entries(TACTIC_THEMES_ES);
+const SIDE_DOT_BORDER = '1.5px solid color-mix(in oklab, var(--md-sys-color-on-surface) 38%, transparent)';
 
 const QUICK_MOTIFS = [
   { id: 'all', labelEn: 'All', labelEs: 'Todos' },
@@ -91,6 +92,7 @@ export function TacticsModule() {
   const [failedOnce, setFailedOnce] = createSignal(false);
   const [hintArrow, setHintArrow] = createSignal<BoardArrow[]>([]);
   const [ratingDelta, setRatingDelta] = createSignal<number | null>(null);
+  const [sessionStreak, setSessionStreak] = createSignal(0);
 
   const [stormActive, setStormActive] = createSignal(false);
   const [stormSeconds, setStormSeconds] = createSignal(180);
@@ -289,6 +291,7 @@ export function TacticsModule() {
 
     if (!matchesExpected) {
       setFailedOnce(true);
+      setSessionStreak(0);
       setStatus('wrong');
       playChessSound('wrong', soundOn());
       if (tab() === 'storm' && stormActive()) {
@@ -371,6 +374,7 @@ export function TacticsModule() {
       });
       if (disposed) return;
       setRatingDelta(res.delta);
+      setSessionStreak((s) => (failedOnce() ? 0 : s + 1));
       await loadStats();
       await loadProfile();
       return;
@@ -457,21 +461,18 @@ export function TacticsModule() {
 
   return (
     <div class="space-y-3">
-      {/* Whisper-quiet 28px inline mode pills — ZERO double-nested DuPrettyTabs! */}
+      {/* Sleek borderless underline sub-tabs (eliminates stacked dark pill tower) */}
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <fieldset
-          aria-label={tr('Puzzle modes', 'Modos de táctica')}
-          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
+        <div role="tablist" aria-label={tr('Puzzle modes', 'Modos de táctica')} class="dc-subtabs">
           <For each={MODE_OPTIONS}>
             {(opt) => {
               const active = () => tab() === opt.id;
               return (
                 <button
                   type="button"
-                  class="dc-toggle-pill shrink-0 whitespace-nowrap"
-                  data-active={active() ? 'true' : 'false'}
-                  aria-pressed={active() ? 'true' : 'false'}
+                  role="tab"
+                  class="dc-subtab"
+                  aria-selected={active() ? 'true' : 'false'}
                   onPointerOver={() => {
                     if (opt.id === 'woodpecker') void WoodpeckerView.preload();
                   }}
@@ -482,7 +483,7 @@ export function TacticsModule() {
                 >
                   <span>{lang() === 'es' ? opt.labelEs : opt.labelEn}</span>
                   <Show when={opt.id === 'fsrs' && dueFsrsCount() > 0}>
-                    <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-surface)] text-[var(--text-secondary)] tabular-nums">
+                    <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] tabular-nums">
                       {dueFsrsCount()}
                     </span>
                   </Show>
@@ -490,12 +491,15 @@ export function TacticsModule() {
               );
             }}
           </For>
-        </fieldset>
+        </div>
 
         <Show when={stats()}>
           {(st) => (
             <div class="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
-              <span class="rounded-[7px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-2.5 py-0.5 font-medium text-[var(--text-primary)]">
+              <span
+                class="rounded-[7px] bg-[var(--bg-surface)] px-2.5 py-0.5 font-medium text-[var(--text-primary)]"
+                style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
+              >
                 {tr('Tactical Elo', 'Elo táctico')}{' '}
                 <strong class="ml-0.5 text-[var(--accent)]">
                   <DuRollingNumber value={st().tacticalRating ?? 1000} />
@@ -530,9 +534,12 @@ export function TacticsModule() {
 
             <div class="space-y-3 lg:col-span-5">
               {/* Primary Puzzle Companion Card */}
-              <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5">
+              <section class="content-box surface-container-low" style={{ padding: '16px', gap: '14px' }}>
                 <Show when={tab() === 'storm'}>
-                  <div class="flex items-center justify-between gap-3 rounded-[10px] bg-[var(--bg-elevated)] px-3.5 py-2.5">
+                  <div
+                    class="dc-row-card flex items-center justify-between gap-3"
+                    style={{ padding: '10px 14px' }}
+                  >
                     <div class="flex items-center gap-3.5 tabular-nums">
                       <span
                         class="text-[22px] font-semibold text-[var(--accent)] leading-none"
@@ -563,11 +570,7 @@ export function TacticsModule() {
                         setStormActive(true);
                         void fetchNextPuzzle('storm');
                       }}
-                      class="inline-flex h-8 items-center rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
-                      style={{
-                        background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                        color: 'var(--md-sys-color-on-primary)',
-                      }}
+                      class="style-7 slim rounded primary-container on-primary-container-text"
                     >
                       {stormActive() ? tr('Restart', 'Reiniciar') : tr('Start Storm', 'Iniciar Storm')}
                     </button>
@@ -576,7 +579,10 @@ export function TacticsModule() {
 
                 <Show when={tab() === 'woodpecker' && activeWp()}>
                   {(wp) => (
-                    <div class="flex items-center justify-between gap-2 rounded-[10px] bg-[var(--bg-elevated)] px-3.5 py-2.5">
+                    <div
+                      class="dc-row-card flex items-center justify-between gap-2"
+                      style={{ padding: '10px 14px' }}
+                    >
                       <div class="min-w-0">
                         <div class="truncate text-[13px] font-semibold text-[var(--text-primary)]">
                           {wp().set.name}
@@ -589,7 +595,7 @@ export function TacticsModule() {
                       <button
                         type="button"
                         onClick={() => setActiveWp(null)}
-                        class="inline-flex h-7 items-center rounded-[7px] bg-[var(--bg-surface)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
                       >
                         {tr('Exit cycle', 'Salir')}
                       </button>
@@ -604,8 +610,11 @@ export function TacticsModule() {
                       <div class="flex items-center justify-between gap-2">
                         <div class="flex items-center gap-2">
                           <span
-                            class="inline-block h-2.5 w-2.5 rounded-full ring-1 ring-[var(--border-strong)]"
-                            style={{ background: orientation() === 'white' ? '#f4f2ec' : '#23262c' }}
+                            class="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+                            style={{
+                              background: orientation() === 'white' ? '#f4f2ec' : '#1e2127',
+                              border: SIDE_DOT_BORDER,
+                            }}
                             aria-hidden="true"
                           />
                           <span class="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
@@ -677,12 +686,8 @@ export function TacticsModule() {
                       </div>
 
                       <div class="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={showHint}
-                          class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
-                        >
-                          <HelpCircle class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                        <button type="button" onClick={showHint} class="dc-tool-btn dc-tool-btn--tonal">
+                          <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{tr('Hint', 'Pista')}</span>
                         </button>
                         <Show when={puzzle() && status() !== 'solved'}>
@@ -704,7 +709,7 @@ export function TacticsModule() {
                                 ]);
                               }
                             }}
-                            class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                            class="dc-tool-btn dc-tool-btn--tonal"
                           >
                             {tr('Solution', 'Ver solución')}
                           </button>
@@ -717,19 +722,15 @@ export function TacticsModule() {
                               title: `${tr('Puzzle', 'Ejercicio')} #${puzzle()?.id ?? ''}`,
                             })
                           }
-                          class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                          class="dc-tool-btn dc-tool-btn--tonal"
                         >
-                          <Microscope class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                          <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{tr('Analyze', 'Analizar')}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => void fetchNextPuzzle()}
-                          class="ml-auto inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
-                          style={{
-                            background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                            color: 'var(--md-sys-color-on-primary)',
-                          }}
+                          class="ml-auto style-7 slim rounded primary-container on-primary-container-text"
                         >
                           <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{tr('Next', 'Siguiente')}</span>
@@ -747,6 +748,38 @@ export function TacticsModule() {
                           </For>
                         </div>
                       </Show>
+
+                      {/* Quiet Session Stats Footer — balances right rail next to 560px board */}
+                      <div
+                        class="grid grid-cols-3 gap-2 pt-3 tabular-nums"
+                        style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                      >
+                        <div>
+                          <div class="text-[11px] text-[var(--text-muted)]">
+                            {tr('Solved today', 'Resueltos hoy')}
+                          </div>
+                          <div class="text-[13px] font-semibold text-[var(--text-primary)]">
+                            <DuRollingNumber value={stats()?.solvedToday ?? 0} />
+                          </div>
+                        </div>
+                        <div>
+                          <div class="text-[11px] text-[var(--text-muted)]">{tr('Streak', 'Racha')}</div>
+                          <div class="text-[13px] font-semibold text-[var(--text-primary)]">
+                            <DuRollingNumber value={sessionStreak()} />
+                          </div>
+                        </div>
+                        <div class="text-right">
+                          <div class="text-[11px] text-[var(--text-muted)]">
+                            {tr('Puzzle ID', 'ID puzzle')}
+                          </div>
+                          <div
+                            class="text-[12.5px] font-medium text-[var(--text-secondary)] truncate"
+                            style={{ 'font-family': 'var(--app-mono-font)' }}
+                          >
+                            {puzzle()?.id ? `#${puzzle()!.id}` : '—'}
+                          </div>
+                        </div>
+                      </div>
                     </>
                   }
                 >
@@ -788,7 +821,7 @@ export function TacticsModule() {
                               <button
                                 type="button"
                                 onClick={() => void gradeFsrs(1)}
-                                class="h-8 rounded-[8px] px-2 text-[12px] font-medium cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
+                                class="dc-tool-btn justify-center"
                                 style={{
                                   background:
                                     'color-mix(in oklab, var(--state-danger) 15%, var(--bg-elevated))',
@@ -800,25 +833,21 @@ export function TacticsModule() {
                               <button
                                 type="button"
                                 onClick={() => void gradeFsrs(2)}
-                                class="h-8 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
+                                class="dc-tool-btn dc-tool-btn--tonal justify-center"
                               >
                                 {tr('Hard', 'Difícil')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void gradeFsrs(3)}
-                                class="h-8 rounded-[8px] px-2 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
-                                style={{
-                                  background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                                  color: 'var(--md-sys-color-on-primary)',
-                                }}
+                                class="style-7 slim rounded primary-container on-primary-container-text justify-center"
                               >
                                 {tr('Good', 'Bien')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void gradeFsrs(4)}
-                                class="h-8 rounded-[8px] px-2 text-[12px] font-medium cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
+                                class="dc-tool-btn justify-center"
                                 style={{
                                   background:
                                     'color-mix(in oklab, var(--state-good) 15%, var(--bg-elevated))',
@@ -834,20 +863,20 @@ export function TacticsModule() {
                     )}
                   </Show>
                 </Show>
-              </div>
+              </section>
 
-              {/* Motif Filter & Elo Range Card */}
+              {/* Motif Filter & Elo Range Card — ONE clean row + hairline divider */}
               <Show when={tab() === 'adaptive' || tab() === 'blindfold'}>
-                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3">
+                <section
+                  class="content-box surface-container-low"
+                  style={{ padding: '14px 16px', gap: '12px' }}
+                >
                   <div class="space-y-2">
                     <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
                       {tr('Tactical motif', 'Motivo táctico')}
                     </span>
 
-                    <fieldset
-                      aria-label={tr('Quick tactical motifs', 'Motivos tácticos rápidos')}
-                      class="flex flex-wrap gap-1.5 border-0 m-0 p-0 min-w-0"
-                    >
+                    <div class="flex flex-wrap items-center gap-1.5">
                       <For each={QUICK_MOTIFS}>
                         {(m) => {
                           const isSelected = () => themeFilter() === m.id;
@@ -856,80 +885,70 @@ export function TacticsModule() {
                               type="button"
                               aria-pressed={isSelected() ? 'true' : 'false'}
                               onClick={() => applyThemeFilter(m.id)}
-                              class={`h-7 rounded-[8px] px-2.5 text-[12px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                                isSelected()
-                                  ? 'bg-[var(--dc-active-soft)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent)]'
-                                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                              }`}
+                              class="dc-filter-pill"
                             >
                               {lang() === 'es' ? m.labelEs : m.labelEn}
                             </button>
                           );
                         }}
                       </For>
-                    </fieldset>
 
-                    <div class="relative">
                       <select
                         id="tactics-theme-select"
-                        aria-label={tr('All tactical motifs', 'Todos los motivos tácticos')}
+                        aria-label={tr('More tactical motifs', 'Más motivos tácticos')}
                         value={themeFilter()}
                         onChange={(e) => applyThemeFilter(e.currentTarget.value)}
-                        class="w-full h-9 appearance-none rounded-[9px] bg-[var(--bg-elevated)] pl-3 pr-8 text-[12.5px] font-medium text-[var(--text-primary)] border-0 ring-1 ring-inset ring-transparent hover:bg-[var(--bg-hover)] focus:ring-[var(--accent)] focus:outline-none transition-[background-color,box-shadow] cursor-pointer"
+                        class="du-custom-select"
+                        style={{
+                          'min-block-size': '27px',
+                          padding: '3px 26px 3px 9px',
+                          'font-size': '12px',
+                        }}
                       >
-                        <option
-                          value="all"
-                          style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-                        >
-                          {tr('All motifs (adaptive)', 'Todos los motivos (adaptativo)')}
-                        </option>
+                        <option value="all">{tr('More motifs…', 'Más motivos…')}</option>
                         <For each={THEME_ENTRIES}>
                           {([k, v]) => (
-                            <option
-                              value={k}
-                              style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-                            >
-                              {lang() === 'es' ? v.label : formatThemeLabel(k)}
-                            </option>
+                            <option value={k}>{lang() === 'es' ? v.label : formatThemeLabel(k)}</option>
                           )}
                         </For>
                       </select>
-                      <ChevronDown
-                        class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-secondary)]"
-                        aria-hidden="true"
-                      />
                     </div>
                   </div>
 
-                  <DuSwitch
-                    checked={customRange()}
-                    onChange={setCustomRange}
-                    label={tr('Custom Elo range', 'Rango manual de ELO')}
-                  />
+                  <div
+                    class="space-y-2.5 pt-2.5"
+                    style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                  >
+                    <DuSwitch
+                      checked={customRange()}
+                      onChange={setCustomRange}
+                      label={tr('Custom Elo range', 'Rango manual de Elo')}
+                    />
 
-                  <Show when={customRange()}>
-                    <div class="grid grid-cols-2 gap-2">
-                      <input
-                        type="number"
-                        step={50}
-                        aria-label={tr('Minimum Elo', 'ELO mínimo')}
-                        value={minRating()}
-                        onInput={(e) => setMinRating(Number(e.currentTarget.value))}
-                        class="h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[12.5px] text-[var(--text-primary)] tabular-nums border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
-                        placeholder={tr('Min', 'Mín.')}
-                      />
-                      <input
-                        type="number"
-                        step={50}
-                        aria-label={tr('Maximum Elo', 'ELO máximo')}
-                        value={maxRating()}
-                        onInput={(e) => setMaxRating(Number(e.currentTarget.value))}
-                        class="h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[12.5px] text-[var(--text-primary)] tabular-nums border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
-                        placeholder={tr('Max', 'Máx.')}
-                      />
-                    </div>
-                  </Show>
-                </div>
+                    <Show when={customRange()}>
+                      <div class="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          step={50}
+                          aria-label={tr('Minimum Elo', 'Elo mínimo')}
+                          value={minRating()}
+                          onInput={(e) => setMinRating(Number(e.currentTarget.value))}
+                          class="style-2 full-width tabular-nums"
+                          placeholder={tr('Min', 'Mín.')}
+                        />
+                        <input
+                          type="number"
+                          step={50}
+                          aria-label={tr('Maximum Elo', 'Elo máximo')}
+                          value={maxRating()}
+                          onInput={(e) => setMaxRating(Number(e.currentTarget.value))}
+                          class="style-2 full-width tabular-nums"
+                          placeholder={tr('Max', 'Máx.')}
+                        />
+                      </div>
+                    </Show>
+                  </div>
+                </section>
               </Show>
             </div>
           </div>
@@ -943,8 +962,8 @@ export function TacticsModule() {
               class="grid grid-cols-1 gap-4 lg:grid-cols-12"
               aria-label={tr('Loading Woodpecker sets…', 'Cargando sets Woodpecker…')}
             >
-              <div class="rounded-[14px] bg-[var(--bg-surface)] h-60 opacity-70 lg:col-span-5" />
-              <div class="rounded-[14px] bg-[var(--bg-surface)] h-60 opacity-55 lg:col-span-7" />
+              <div class="content-box surface-container-low h-60 opacity-70 lg:col-span-5" />
+              <div class="content-box surface-container-low h-60 opacity-55 lg:col-span-7" />
             </div>
           }
         >

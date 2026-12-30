@@ -33,7 +33,7 @@ export interface BoardStudioProps {
 const PREVIEW_FEN = 'r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w KQ - 4 8';
 
 const PIECE_SET_TAGS: Record<PieceSet, { en: string; es: string }> = {
-  inkbit: { en: '1-Bit Ink', es: 'Tinta 1-Bit' },
+  inkbit: { en: 'Dither Ink', es: 'Tinta Dither' },
   pixel: { en: '8-Bit Retro', es: 'Retro 8-Bit' },
   bauhaus: { en: '1923 Modern', es: 'Bauhaus' },
   icpieces: { en: 'Book Print', es: 'Libro' },
@@ -178,9 +178,6 @@ export function BoardStudio(props: BoardStudioProps) {
               </button>
             </fieldset>
           </div>
-          <span class="body-small outline-text">
-            {tr('Board · Pieces · Theme', 'Tablero · Piezas · Tema')}
-          </span>
         </div>
 
         <div
@@ -253,14 +250,19 @@ export function BoardStudio(props: BoardStudioProps) {
         <div
           class={
             props.compact
-              ? 'grid grid-cols-1 items-start gap-3 md:grid-cols-2'
+              ? 'grid grid-cols-1 items-start gap-2.5 md:grid-cols-2'
               : 'space-y-2.5 lg:col-span-5 lg:sticky lg:top-[52px]'
           }
         >
-          <div class="content-box surface-container-low gap-6 items-center" style={{ padding: '10px 12px' }}>
+          <div
+            class="content-box surface-container-low gap-6 items-center"
+            style={{ padding: props.compact ? '8px 10px' : '10px 12px' }}
+          >
             <div class="flex w-full items-center justify-between gap-2">
               <div class="min-w-0 flex items-center gap-2">
-                <div class="title-small on-surface-text">{tr('Live Preview', 'Vista previa')}</div>
+                <div class="title-small on-surface-text whitespace-nowrap shrink-0">
+                  {tr('Live Preview', 'Vista previa')}
+                </div>
                 <span class="body-small outline-text truncate">
                   {activePieceMeta().label} · {getBoardThemeLabel(activeBoardMeta())}
                 </span>
@@ -283,11 +285,14 @@ export function BoardStudio(props: BoardStudioProps) {
               lastMove={previewLast()}
               arrows={[{ from: 'f3', to: 'e5', brush: 'green' }]}
               onMove={handlePreviewMove}
-              maxWidth={props.compact ? 236 : 256}
+              maxWidth={props.compact ? 188 : 256}
             />
           </div>
 
-          <div class="content-box surface-container-low gap-6" style={{ padding: '10px 12px' }}>
+          <div
+            class="content-box surface-container-low gap-6"
+            style={{ padding: props.compact ? '8px 10px' : '10px 12px' }}
+          >
             <div class="flex items-center justify-between gap-2">
               <div class="title-small on-surface-text">{tr('Board Feel', 'Comportamiento')}</div>
               <button
@@ -372,23 +377,26 @@ export function BoardStudio(props: BoardStudioProps) {
             </div>
 
             <div
-              class="grid grid-cols-1 gap-x-4 gap-y-1.5 pt-1.5 sm:grid-cols-2"
+              class="grid grid-cols-1 gap-x-3 gap-y-2 pt-1.5 sm:grid-cols-2"
               style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
             >
               <DuSwitch
                 checked={boardPrefs().showDestinations}
                 onChange={(checked) => void updateBoardPrefs({ showDestinations: checked })}
                 label={tr('Legal dots', 'Destinos legales')}
+                class="whitespace-nowrap"
               />
               <DuSwitch
                 checked={boardPrefs().showLastMove}
                 onChange={(checked) => void updateBoardPrefs({ showLastMove: checked })}
                 label={tr('Last move', 'Última jugada')}
+                class="whitespace-nowrap"
               />
               <DuSwitch
                 checked={boardPrefs().soundEnabled}
                 onChange={(checked) => void updateBoardPrefs({ soundEnabled: checked })}
                 label={tr('Board audio', 'Sonido')}
+                class="whitespace-nowrap"
               />
               <div class="flex items-center justify-end">
                 <DuHoldConfirmButton
@@ -396,7 +404,7 @@ export function BoardStudio(props: BoardStudioProps) {
                   confirmedLabel={tr('Reset', 'Listo')}
                   icon={() => <RotateCcw class="h-3 w-3" />}
                   onConfirm={() => void resetBoardPrefs()}
-                  class="py-1 px-2.5 text-[11.5px]"
+                  class="py-1 px-2.5 text-[11.5px] whitespace-nowrap"
                 />
               </div>
             </div>
@@ -464,8 +472,8 @@ export function BoardStudio(props: BoardStudioProps) {
             <div
               class={
                 props.compact
-                  ? 'grid max-h-[340px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3'
-                  : 'grid max-h-[412px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 xl:grid-cols-4'
+                  ? 'dc-scroll-fade grid max-h-[244px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3'
+                  : 'dc-scroll-fade grid max-h-[356px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 xl:grid-cols-4'
               }
             >
               <For each={visiblePieces()}>
@@ -578,7 +586,13 @@ export function BoardStudio(props: BoardStudioProps) {
               </For>
             </fieldset>
 
-            <div class="grid max-h-[452px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 md:grid-cols-4">
+            <div
+              class={
+                props.compact
+                  ? 'dc-scroll-fade grid max-h-[244px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 md:grid-cols-4'
+                  : 'dc-scroll-fade grid max-h-[376px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 md:grid-cols-4'
+              }
+            >
               <For each={visibleBoards()}>
                 {(theme) => {
                   const selected = () => boardPrefs().boardTheme === theme.id;

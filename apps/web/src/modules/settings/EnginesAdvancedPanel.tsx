@@ -20,7 +20,7 @@ import {
   DuRollingNumber,
 } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
-import { localeTag, t, tr } from '../../lib/i18n';
+import { formatPlayerDisplayName, lang, localeTag, t, tr } from '../../lib/i18n';
 import { bloodStatus, loadBloodStatus, profile, showToast, updateProfile } from '../../store/appStore';
 
 type EngineRowItem = EngineConfig & {
@@ -569,7 +569,7 @@ export function EnginesAdvancedPanel() {
             <User class="h-4 w-4 primary-text" aria-hidden="true" />
             <span>{tr('Profile & Linked Accounts', 'Perfil y cuentas en línea')}</span>
             <span class="body-small outline-text tabular-nums">
-              · {displayName()} ({estimatedElo()})
+              · {formatPlayerDisplayName(displayName(), lang())} ({estimatedElo()})
             </span>
           </span>
         }
@@ -591,7 +591,7 @@ export function EnginesAdvancedPanel() {
             </div>
             <div class="du-field-group">
               <label class="du-field-label" for="prof-elo">
-                {tr('Estimated Elo', 'ELO estimado')}
+                {tr('Estimated Elo', 'Elo estimado')}
               </label>
               <input
                 id="prof-elo"

@@ -164,14 +164,18 @@ export function LiveBroadcastsSection() {
                     aria-pressed={isSelected() ? 'true' : 'false'}
                     class="dc-row-card dc-cv-item flex w-full flex-col items-start gap-1 text-left cursor-pointer"
                   >
-                    <div class="flex w-full items-center justify-between gap-2">
-                      <span class="min-w-0 flex-1 truncate label-medium on-surface-text leading-[1.35]">
+                    <div class="flex w-full items-start justify-between gap-2">
+                      <span class="min-w-0 flex-1 line-clamp-2 label-medium on-surface-text leading-[1.35]">
                         {b.name}
                       </span>
                       <Show when={b.ongoing}>
-                        <span class="status-chip shrink-0" data-tone="success">
-                          {tr('Ongoing', 'En curso')}
-                        </span>
+                        <span
+                          class="mt-1.5 h-1.5 w-1.5 rounded-full shrink-0"
+                          style={{ background: 'var(--md-sys-color-success)' }}
+                          title={tr('Ongoing', 'En curso')}
+                          aria-hidden="true"
+                        />
+                        <span class="sr-only">{tr('Ongoing', 'En curso')}</span>
                       </Show>
                     </div>
                     <span class="w-full truncate body-small outline-text leading-[1.35]">
@@ -248,7 +252,7 @@ export function LiveBroadcastsSection() {
                         <div class="lg:col-span-6">
                           <Show when={previewGame()}>
                             {(pg) => (
-                              <div class="content-box background gap-8" style={{ padding: '12px' }}>
+                              <div class="mx-auto w-full max-w-[340px] space-y-2.5">
                                 <div class="simple-container justify-between align-center gap-8 body-small">
                                   <span class="label-medium on-surface-text truncate">
                                     {pg().black}{' '}
@@ -262,7 +266,7 @@ export function LiveBroadcastsSection() {
                                 </div>
 
                                 <div class="flex justify-center">
-                                  <ChessboardSolid fen={pg().lastFen} interactive={false} maxWidth={312} />
+                                  <ChessboardSolid fen={pg().lastFen} interactive={false} maxWidth={340} />
                                 </div>
 
                                 <div class="simple-container justify-between align-center gap-8 body-small">
@@ -289,7 +293,8 @@ export function LiveBroadcastsSection() {
                                 <button
                                   type="button"
                                   onClick={() => openGameInAnalysisTab(pg())}
-                                  class="style-7 slim rounded primary-container on-primary-container-text full-width"
+                                  class="style-7 slim rounded primary-container on-primary-container-text full-width justify-center"
+                                  style={{ 'min-block-size': '34px' }}
                                 >
                                   <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                                   <span>{tr('Analyze in new tab', 'Analizar en pestaña')}</span>
@@ -304,44 +309,44 @@ export function LiveBroadcastsSection() {
                             {(g) => {
                               const active = () => previewGame()?.id === g.id;
                               return (
-                                <div class="dc-row-card dc-cv-item" data-active={active() ? 'true' : 'false'}>
-                                  <div class="space-y-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() => setPreviewGame(g)}
-                                      class="w-full space-y-1 text-left cursor-pointer"
-                                      style={{ border: 'none', background: 'transparent', padding: 0 }}
-                                      aria-pressed={active() ? 'true' : 'false'}
-                                    >
-                                      <div class="flex items-center justify-between gap-2">
-                                        <span class="truncate label-medium on-surface-text">
-                                          {g.white} {g.whiteElo ? `(${g.whiteElo})` : ''}
-                                        </span>
-                                        <span class="status-chip shrink-0 tabular-nums" data-tone="primary">
-                                          {g.result}
-                                        </span>
-                                      </div>
-                                      <div class="flex items-center justify-between gap-2">
-                                        <span class="truncate label-medium on-surface-variant-text">
-                                          {g.black} {g.blackElo ? `(${g.blackElo})` : ''}
-                                        </span>
-                                        <span class="body-small outline-text tabular-nums shrink-0">
-                                          {g.eco ? `${g.eco} · ` : ''}
-                                          {g.moveCount} {tr('moves', 'jug.')}
-                                        </span>
-                                      </div>
-                                    </button>
-                                    <div class="pt-0.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => openGameInAnalysisTab(g)}
-                                        class="dc-tool-btn dc-tool-btn--compact"
-                                      >
-                                        <Microscope class="h-3 w-3" />
-                                        <span>{tr('Analyze in tab', 'Analizar en pestaña')}</span>
-                                      </button>
+                                <div
+                                  class="dc-row-card dc-cv-item group relative flex items-center gap-2"
+                                  data-active={active() ? 'true' : 'false'}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewGame(g)}
+                                    class="min-w-0 flex-1 space-y-1 text-left cursor-pointer"
+                                    style={{ border: 'none', background: 'transparent', padding: 0 }}
+                                    aria-pressed={active() ? 'true' : 'false'}
+                                  >
+                                    <div class="flex items-center justify-between gap-2">
+                                      <span class="truncate label-medium on-surface-text">
+                                        {g.white} {g.whiteElo ? `(${g.whiteElo})` : ''}
+                                      </span>
+                                      <span class="status-chip shrink-0 tabular-nums" data-tone="primary">
+                                        {g.result}
+                                      </span>
                                     </div>
-                                  </div>
+                                    <div class="flex items-center justify-between gap-2">
+                                      <span class="truncate label-medium on-surface-variant-text">
+                                        {g.black} {g.blackElo ? `(${g.blackElo})` : ''}
+                                      </span>
+                                      <span class="body-small outline-text tabular-nums shrink-0">
+                                        {g.eco ? `${g.eco} · ` : ''}
+                                        {g.moveCount} {tr('moves', 'jug.')}
+                                      </span>
+                                    </div>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openGameInAnalysisTab(g)}
+                                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
+                                    title={tr('Analyze in new tab', 'Analizar en pestaña')}
+                                    aria-label={`${tr('Analyze in new tab', 'Analizar en pestaña')}: ${g.white} vs ${g.black}`}
+                                  >
+                                    <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
                                 </div>
                               );
                             }}

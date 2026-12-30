@@ -907,9 +907,7 @@ export function DuPrettyDetails(props: DuPrettyDetailsProps) {
     <details class={`pretty-details ${props.class ?? ''}`} open={props.open}>
       <summary>
         <span>{props.summary}</span>
-        <span class="pretty-details__chevron" aria-hidden="true">
-          ▾
-        </span>
+        <ChevronDown class="pretty-details__chevron" aria-hidden="true" />
       </summary>
       <div class="pretty-details__panel">{props.children}</div>
     </details>

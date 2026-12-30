@@ -1,11 +1,21 @@
 import { type ClassicGame, type ClassicGameSummary, formatSan } from '@escaque/shared';
 import { Chess } from 'chess.js';
 import { ChevronLeft, ChevronRight, HelpCircle, Microscope } from 'lucide-solid';
-import { createMemo, createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { DuRollingNumber, DuSwitch } from '../../components/devand/DevandPrimitives';
 import { apiRequest, isAbortError } from '../../lib/api';
-import { tr } from '../../lib/i18n';
+import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
 
@@ -37,24 +47,31 @@ export function StudiesModule() {
   const [classicFeedback, setClassicFeedback] = createSignal('');
   const [classicArrows, setClassicArrows] = createSignal<BoardArrow[]>([]);
 
-  const selectClassic = async (id: string) => {
+  const selectClassic = async (id: string, currentLang = lang(), preservePly = false) => {
     classicDetailAbort?.abort();
     const ac = new AbortController();
     classicDetailAbort = ac;
     try {
-      const raw = await apiRequest<{ game?: ClassicGame } & Partial<ClassicGame>>(`/api/classics/${id}`, {
-        signal: ac.signal,
-      });
+      const raw = await apiRequest<{ game?: ClassicGame } & Partial<ClassicGame>>(
+        `/api/classics/${id}?lang=${currentLang}`,
+        { signal: ac.signal }
+      );
       if (disposed || ac.signal.aborted) return;
       const game = raw.game ?? (raw as ClassicGame);
       setActiveClassic(game);
-      setClassicPly(0);
-      setClassicFen(START_FEN);
-      setClassicLastMove(null);
-      setGuessHits(0);
-      setGuessTries(0);
-      setClassicFeedback(game.intro);
-      setClassicArrows([]);
+      if (preservePly) {
+        const ply = classicPly();
+        const comment = ply > 0 ? game.moves[ply - 1]?.comment : game.intro;
+        setClassicFeedback(comment ?? game.intro);
+      } else {
+        setClassicPly(0);
+        setClassicFen(START_FEN);
+        setClassicLastMove(null);
+        setGuessHits(0);
+        setGuessTries(0);
+        setClassicFeedback(game.intro);
+        setClassicArrows([]);
+      }
     } catch (err) {
       if (!isAbortError(err)) {
         // ignore transient error
@@ -62,18 +79,21 @@ export function StudiesModule() {
     }
   };
 
-  const loadClassics = async () => {
+  const loadClassics = async (currentLang = lang()) => {
     classicsAbort?.abort();
     const ac = new AbortController();
     classicsAbort = ac;
     try {
-      const res = await apiRequest<{ classics: ClassicGameSummary[] }>('/api/classics', {
+      const res = await apiRequest<{ classics: ClassicGameSummary[] }>(`/api/classics?lang=${currentLang}`, {
         signal: ac.signal,
       });
       if (disposed || ac.signal.aborted) return;
       setClassics(res.classics);
-      if (!activeClassic() && res.classics[0]) {
-        void selectClassic(res.classics[0].id);
+      const current = activeClassic();
+      if (!current && res.classics[0]) {
+        void selectClassic(res.classics[0].id, currentLang, false);
+      } else if (current) {
+        void selectClassic(current.id, currentLang, true);
       }
     } catch (err) {
       if (!isAbortError(err)) {
@@ -101,8 +121,6 @@ export function StudiesModule() {
   };
 
   onMount(() => {
-    void loadClassics();
-
     const onKeyDown = (e: KeyboardEvent) => {
       if (tab() !== 'classics') return;
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -124,6 +142,11 @@ export function StudiesModule() {
       classicsAbort?.abort();
       classicDetailAbort?.abort();
     });
+  });
+
+  createEffect(() => {
+    const currentLang = lang();
+    void loadClassics(currentLang);
   });
 
   const jumpToNextKeyMove = () => {
@@ -193,43 +216,40 @@ export function StudiesModule() {
 
   return (
     <div class="space-y-3">
-      {/* Whisper-quiet 28px inline mode pills — ZERO double-nested DuPrettyTabs! */}
+      {/* Sleek borderless underline sub-tabs */}
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <fieldset
-          aria-label={tr('Studies and classics', 'Estudios y clásicas')}
-          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
+        <div role="tablist" aria-label={tr('Studies and classics', 'Estudios y clásicas')} class="dc-subtabs">
           <button
             type="button"
-            class="dc-toggle-pill shrink-0 whitespace-nowrap"
-            data-active={tab() === 'classics' ? 'true' : 'false'}
-            aria-pressed={tab() === 'classics' ? 'true' : 'false'}
+            role="tab"
+            class="dc-subtab"
+            aria-selected={tab() === 'classics' ? 'true' : 'false'}
             onClick={() => setTab('classics')}
           >
             <span>{tr('Classics', 'Clásicas')}</span>
             <Show when={classics().length > 0}>
-              <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-surface)] text-[var(--text-secondary)] tabular-nums">
+              <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] tabular-nums">
                 {classics().length}
               </span>
             </Show>
           </button>
           <button
             type="button"
-            class="dc-toggle-pill shrink-0 whitespace-nowrap"
-            data-active={tab() === 'studies' ? 'true' : 'false'}
-            aria-pressed={tab() === 'studies' ? 'true' : 'false'}
+            role="tab"
+            class="dc-subtab"
+            aria-selected={tab() === 'studies' ? 'true' : 'false'}
             onPointerOver={() => void StudyNotebooksView.preload()}
             onFocus={() => void StudyNotebooksView.preload()}
             onClick={() => setTab('studies')}
           >
             <span>{tr('My Studies', 'Mis estudios')}</span>
             <Show when={studiesCount() > 0}>
-              <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-surface)] text-[var(--text-secondary)] tabular-nums">
+              <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] tabular-nums">
                 {studiesCount()}
               </span>
             </Show>
           </button>
-        </fieldset>
+        </div>
 
         <Show when={tab() === 'classics'}>
           <span class="text-[12px] text-[var(--text-muted)]">
@@ -240,7 +260,10 @@ export function StudiesModule() {
 
       <Show when={tab() === 'classics'}>
         <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-2 max-h-[600px] overflow-y-auto space-y-0.5 xl:col-span-3">
+          <div
+            class="block max-h-[600px] overflow-y-auto space-y-1 rounded-[13px] bg-[var(--bg-surface)] p-2 xl:col-span-3"
+            style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
+          >
             <For each={classics()}>
               {(c) => {
                 const isActive = () => activeClassic()?.id === c.id;
@@ -248,14 +271,15 @@ export function StudiesModule() {
                   <button
                     type="button"
                     onClick={() => void selectClassic(c.id)}
+                    data-active={isActive() ? 'true' : 'false'}
                     aria-pressed={isActive() ? 'true' : 'false'}
-                    class={`flex h-auto w-full flex-col items-start gap-0.5 rounded-[9px] border-0 px-3 py-2 text-left transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] cursor-pointer ${
-                      isActive()
-                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                        : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                    }`}
+                    class="dc-row-card flex h-auto w-full flex-col items-start gap-0.5 text-left cursor-pointer"
+                    style={{
+                      padding: '8px 10px',
+                      background: isActive() ? undefined : 'transparent',
+                    }}
                   >
-                    <span class="block w-full truncate text-[13px] font-medium leading-[1.35]">
+                    <span class="block w-full truncate text-[13px] font-medium leading-[1.35] text-[var(--text-primary)]">
                       {c.title}
                     </span>
                     <span class="block w-full truncate text-[11px] leading-[1.35] text-[var(--text-muted)] tabular-nums">
@@ -285,12 +309,22 @@ export function StudiesModule() {
                     onMove={handleClassicMove}
                     maxWidth={550}
                   />
-                  <div class="flex w-full flex-wrap items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-3 py-2">
+                  <div
+                    class="content-box surface-container-low w-full"
+                    style={{
+                      padding: '8px 12px',
+                      'flex-direction': 'row',
+                      'flex-wrap': 'wrap',
+                      'align-items': 'center',
+                      'justify-content': 'space-between',
+                      gap: '8px',
+                    }}
+                  >
                     <div class="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => goClassicPly(classicPly() - 1)}
-                        class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[background-color,color,transform] duration-150 active:scale-[0.95] cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--icon"
                         aria-label={tr('Previous move', 'Jugada anterior')}
                       >
                         <ChevronLeft class="h-4 w-4" aria-hidden="true" />
@@ -301,7 +335,7 @@ export function StudiesModule() {
                       <button
                         type="button"
                         onClick={() => goClassicPly(classicPly() + 1)}
-                        class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[background-color,color,transform] duration-150 active:scale-[0.95] cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--icon"
                         aria-label={tr('Next move', 'Jugada siguiente')}
                       >
                         <ChevronRight class="h-4 w-4" aria-hidden="true" />
@@ -311,11 +345,7 @@ export function StudiesModule() {
                     <button
                       type="button"
                       onClick={jumpToNextKeyMove}
-                      class="inline-flex h-8 items-center rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
-                      style={{
-                        background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                        color: 'var(--md-sys-color-on-primary)',
-                      }}
+                      class="style-7 slim rounded primary-container on-primary-container-text"
                     >
                       {tr('Next Key Moment', 'Siguiente momento clave')}
                     </button>
@@ -328,7 +358,7 @@ export function StudiesModule() {
           <div class="space-y-3 xl:col-span-4">
             <Show when={activeClassic()}>
               {(game) => (
-                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3">
+                <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
                   <div class="flex items-center justify-between gap-2">
                     <span class="rounded-[7px] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)] tabular-nums">
                       {game().year} · {game().eco}
@@ -349,11 +379,12 @@ export function StudiesModule() {
                   />
 
                   <div
-                    class={`rounded-[10px] p-3.5 text-[12.5px] leading-relaxed ${
-                      awaitingGuess()
-                        ? 'bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--dc-active-border)] text-[var(--text-primary)]'
-                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                    }`}
+                    class="dc-row-card text-[12.5px] leading-relaxed"
+                    data-active={awaitingGuess() ? 'true' : 'false'}
+                    style={{
+                      padding: '12px 14px',
+                      color: awaitingGuess() ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
                     aria-live="polite"
                   >
                     {classicFeedback() || game().intro}
@@ -367,15 +398,15 @@ export function StudiesModule() {
                           const h = nextExpected()?.hint;
                           if (h) setClassicFeedback(`${tr('Hint:', 'Pista:')} ${h}`);
                         }}
-                        class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--tonal"
                       >
-                        <HelpCircle class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                        <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Hint', 'Pista')}</span>
                       </button>
                       <button
                         type="button"
                         onClick={revealClassicMove}
-                        class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--tonal"
                       >
                         {tr('Reveal move', 'Revelar jugada')}
                       </button>
@@ -390,12 +421,13 @@ export function StudiesModule() {
                         .join(' ');
                       openInAnalysis({ pgn, title: game().title, newTab: true });
                     }}
-                    class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.98] cursor-pointer"
+                    class="dc-tool-btn dc-tool-btn--tonal full-width justify-center"
+                    style={{ 'block-size': '34px' }}
                   >
-                    <Microscope class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                    <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
                   </button>
-                </div>
+                </section>
               )}
             </Show>
           </div>
@@ -411,8 +443,8 @@ export function StudiesModule() {
               class="grid grid-cols-1 gap-4 lg:grid-cols-12"
               aria-label={tr('Loading study notebooks…', 'Cargando cuadernos de estudio…')}
             >
-              <div class="rounded-[14px] bg-[var(--bg-surface)] h-64 opacity-70 lg:col-span-4" />
-              <div class="rounded-[14px] bg-[var(--bg-surface)] h-64 opacity-55 lg:col-span-8" />
+              <div class="content-box surface-container-low h-64 opacity-70 lg:col-span-4" />
+              <div class="content-box surface-container-low h-64 opacity-55 lg:col-span-8" />
             </div>
           }
         >

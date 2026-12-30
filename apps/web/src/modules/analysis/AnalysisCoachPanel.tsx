@@ -108,12 +108,7 @@ export function AnalysisCoachPanel(props: AnalysisCoachPanelProps) {
       >
         {(cd) => (
           <div class="space-y-2">
-            <div class="simple-container justify-between align-center gap-8">
-              <span class="label-large on-surface-text">{cd().deterministic.headline}</span>
-              <span class="status-chip" data-tone="primary">
-                Coach
-              </span>
-            </div>
+            <div class="label-large on-surface-text">{cd().deterministic.headline}</div>
             <p class="body-small on-surface-variant-text leading-relaxed" style={{ margin: 0 }}>
               {cd().deterministic.explanation}
             </p>

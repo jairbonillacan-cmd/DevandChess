@@ -27,7 +27,14 @@ import {
   THEME_SWATCH_MAP,
   VALID_NAV_STYLE_IDS,
 } from '../lib/devandRuntime';
-import { applyDocumentLanguage, hasStoredLanguagePreference, lang, setLangLocal, tr } from '../lib/i18n';
+import {
+  applyDocumentLanguage,
+  formatPlayerDisplayName,
+  hasStoredLanguagePreference,
+  lang,
+  setLangLocal,
+  tr,
+} from '../lib/i18n';
 import { prefetchDestination } from '../lib/routeLoaders';
 
 /** Calm 6-destination top-level navigation. */
@@ -110,7 +117,7 @@ const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 export const FEATURED_CLASSIC_GAMES: readonly FeaturedClassicGame[] = [
   {
     id: 'kasparov-topalov-1999',
-    title: 'Kasparov – Topalov · 1999',
+    title: 'Kasparov vs Topalov · 1999',
     white: 'Garry Kasparov',
     black: 'Veselin Topalov',
     year: 1999,
@@ -126,7 +133,7 @@ export const FEATURED_CLASSIC_GAMES: readonly FeaturedClassicGame[] = [
   },
   {
     id: 'torre-lasker-1925',
-    title: 'Torre Repetto – Lasker · 1925',
+    title: 'Torre Repetto vs Lasker · 1925',
     white: 'Carlos Torre Repetto',
     black: 'Emanuel Lasker',
     year: 1925,
@@ -142,7 +149,7 @@ export const FEATURED_CLASSIC_GAMES: readonly FeaturedClassicGame[] = [
   },
   {
     id: 'fischer-spassky-1972-g6',
-    title: 'Fischer – Spassky · 1972 (G6)',
+    title: 'Fischer vs Spassky · 1972 (G6)',
     white: 'Bobby Fischer',
     black: 'Boris Spassky',
     year: 1972,
@@ -158,7 +165,7 @@ export const FEATURED_CLASSIC_GAMES: readonly FeaturedClassicGame[] = [
   },
   {
     id: 'morphy-opera-1858',
-    title: 'Morphy – Allies · Paris 1858',
+    title: 'Morphy vs Allies · 1858',
     white: 'Paul Morphy',
     black: 'Duke Karl / Count Isouard',
     year: 1858,
@@ -171,6 +178,22 @@ export const FEATURED_CLASSIC_GAMES: readonly FeaturedClassicGame[] = [
     lastMove: ['b3', 'b8'],
     lastMoveSan: 'Qb8+',
     previewPly: 31,
+  },
+  {
+    id: 'anderssen-kieseritzky-1851',
+    title: 'Anderssen vs Kieseritzky · 1851',
+    white: 'Adolf Anderssen',
+    black: 'Lionel Kieseritzky',
+    year: 1851,
+    eco: 'C33',
+    openingEn: "King's Gambit · The Immortal Game",
+    openingEs: 'Gambito de Rey · La Partida Inmortal',
+    result: '1-0',
+    pgn: '[Event "London Casual"]\n[Site "London"]\n[Date "1851.06.21"]\n[White "Anderssen, Adolf"]\n[Black "Kieseritzky, Lionel"]\n[Result "1-0"]\n[ECO "C33"]\n\n1. e4 e5 2. f4 exf4 3. Bc4 Qh4+ 4. Kf1 b5 5. Bxb5 Nf6 6. Nf3 Qh6 7. d3 Nh5 8. Nh4 Qg5 9. Nf5 c6 10. g4 Nf6 11. Rg1 cxb5 12. h4 Qg6 13. h5 Qg5 14. Qf3 Ng8 15. Bxf4 Qf6 16. Nc3 Bc5 17. Nd5 Qxb2 18. Bd6 Bxg1 19. e5 Qxa1+ 20. Ke2 Na6 21. Nxg7+ Kd8 22. Qf6+ Nxf6 23. Be7# 1-0',
+    previewFen: 'r1bk2nr/p2p1pNp/n2B1Q2/1p1NP2P/6P1/3P4/P1P1K3/q5b1 b - - 2 22',
+    lastMove: ['f3', 'f6'],
+    lastMoveSan: 'Qf6+',
+    previewPly: 43,
   },
 ] as const;
 
@@ -289,6 +312,23 @@ const VALID_NAV_IDS = VALID_NAV_STYLE_IDS;
 const THEME_STORAGE_KEY = 'escaque-devand-theme';
 const NAV_STORAGE_KEY = 'escaque-devand-nav';
 const MOTION_STORAGE_KEY = 'escaque-devand-motion-scale';
+const NOTATION_EXPLICIT_STORAGE_KEY = 'devandchess-notation-explicit';
+
+function hasExplicitNotationPreference(): boolean {
+  try {
+    return localStorage.getItem(NOTATION_EXPLICIT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markExplicitNotationPreference(): void {
+  try {
+    localStorage.setItem(NOTATION_EXPLICIT_STORAGE_KEY, '1');
+  } catch {
+    // ignore storage restriction
+  }
+}
 
 function readInitialNavStyle(): NavStyleId {
   try {
@@ -588,8 +628,19 @@ export async function loadProfile(): Promise<UserProfile | null> {
     writeStoredBoardPrefs(normalized);
     void preloadPieceSet(normalized.pieceSet);
 
+    const currentLang =
+      !hasStoredLanguagePreference() && res.language ? normalizeLanguage(res.language) : lang();
     if (!hasStoredLanguagePreference() && res.language) {
-      setLangLocal(normalizeLanguage(res.language));
+      setLangLocal(currentLang);
+    }
+
+    if (!hasExplicitNotationPreference() && res.notation !== currentLang) {
+      const aligned: UserProfile = { ...res, notation: currentLang };
+      setProfile(aligned);
+      void api
+        .patch<UserProfile>('/api/profile', { notation: currentLang })
+        .then(setProfile)
+        .catch(() => {});
     }
 
     try {
@@ -650,8 +701,15 @@ export async function switchLanguage(next: AppLanguage): Promise<void> {
   setBoardPrefsSignal(nextPrefs);
   writeStoredBoardPrefs(nextPrefs);
   void preloadPieceSet(nextPrefs.pieceSet);
+  const alignNotation = !hasExplicitNotationPreference();
+  const patch: Partial<UserProfile> = alignNotation
+    ? { language: normalized, notation: normalized }
+    : { language: normalized };
+  if (alignNotation) {
+    setProfile((prev) => (prev ? { ...prev, language: normalized, notation: normalized } : prev));
+  }
   try {
-    const updated = await api.patch<UserProfile>('/api/profile', { language: normalized });
+    const updated = await api.patch<UserProfile>('/api/profile', patch);
     setProfile(updated);
   } catch {
     // Applied locally even if backend is offline
@@ -722,9 +780,15 @@ export async function resetBoardPrefs(): Promise<void> {
   );
 }
 
+export async function setNotationPreference(next: 'en' | 'es'): Promise<void> {
+  markExplicitNotationPreference();
+  await updateProfile({ notation: next });
+}
+
 export async function toggleNotation(): Promise<void> {
   const cur = profile();
   const next = cur?.notation === 'es' ? 'en' : 'es';
+  markExplicitNotationPreference();
   await updateProfile({ notation: next });
   showToast(
     next === 'es'
@@ -750,6 +814,7 @@ export {
   devandNavStyle,
   devandScheme,
   devandTheme,
+  formatPlayerDisplayName,
   getThemeSwatch,
   libraryTab,
   motionScale,

@@ -4,7 +4,7 @@ import { Compass, Search } from 'lucide-solid';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { WdlBar } from '../../components/board/WdlBar';
-import { DuPrettyChoice, DuPrettyDetails } from '../../components/devand/DevandPrimitives';
+import { DuPrettyDetails } from '../../components/devand/DevandPrimitives';
 import { apiRequest, fetchExplorerCached, getCachedExplorer, isAbortError } from '../../lib/api';
 import { lang, localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
@@ -94,27 +94,34 @@ export function EcoExplorerView() {
           />
         </div>
         <div class="mx-auto flex w-full max-w-[500px] flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setExpFen(START_FEN)}
-            class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
-          >
+          <button type="button" onClick={() => setExpFen(START_FEN)} class="dc-tool-btn dc-tool-btn--tonal">
             {tr('Starting position', 'Posición inicial')}
           </button>
-          <DuPrettyChoice
-            ariaLabel={tr('Explorer source', 'Fuente del explorador')}
-            value={expSource()}
-            onChange={setExpSource}
-            options={[
-              { id: 'lichess', label: 'Lichess' },
-              { id: 'masters', label: tr('Masters', 'Maestros') },
-            ]}
-          />
+          <fieldset aria-label={tr('Explorer source', 'Fuente del explorador')} class="dc-toggle-group">
+            <button
+              type="button"
+              class="dc-toggle-chip"
+              data-active={expSource() === 'lichess' ? 'true' : 'false'}
+              aria-pressed={expSource() === 'lichess' ? 'true' : 'false'}
+              onClick={() => setExpSource('lichess')}
+            >
+              Lichess
+            </button>
+            <button
+              type="button"
+              class="dc-toggle-chip"
+              data-active={expSource() === 'masters' ? 'true' : 'false'}
+              aria-pressed={expSource() === 'masters' ? 'true' : 'false'}
+              onClick={() => setExpSource('masters')}
+            >
+              {tr('Masters', 'Maestros')}
+            </button>
+          </fieldset>
         </div>
       </div>
 
       <div class="space-y-3 xl:col-span-7">
-        <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3">
+        <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-2 m-0">
               <Compass class="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
@@ -151,7 +158,7 @@ export function EcoExplorerView() {
                         const c = new Chess(expFen());
                         if (c.move(m.san)) setExpFen(c.fen());
                       }}
-                      class="flex w-full items-center gap-2.5 rounded-[8px] bg-transparent hover:bg-[var(--bg-hover)] px-2.5 py-1.5 text-left transition-colors cursor-pointer"
+                      class="flex w-full items-center gap-2.5 rounded-[8px] bg-transparent hover:bg-[var(--dc-row-hover)] px-2.5 py-1.5 text-left transition-colors cursor-pointer border-0"
                     >
                       <span
                         class="w-12 text-[12.5px] font-semibold text-[var(--text-primary)]"
@@ -196,7 +203,7 @@ export function EcoExplorerView() {
                               newTab: true,
                             })
                           }
-                          class="inline-flex h-6 items-center rounded-[6px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2 text-[11px] font-medium text-[var(--text-primary)] shrink-0 transition-colors cursor-pointer"
+                          class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0"
                         >
                           {tr('Analyze', 'Analizar')}
                         </button>
@@ -207,9 +214,9 @@ export function EcoExplorerView() {
               </DuPrettyDetails>
             </Show>
           </Show>
-        </div>
+        </section>
 
-        <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-2.5">
+        <section class="content-box surface-container-low" style={{ padding: '16px', gap: '10px' }}>
           <div class="relative">
             <Search
               class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]"
@@ -225,7 +232,8 @@ export function EcoExplorerView() {
                 'Search 3,865 offline ECO openings (e.g. Sicilian, C50)…',
                 'Buscar en 3,865 aperturas ECO offline (ej. Siciliana, C50)…'
               )}
-              class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] pl-9 pr-3 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+              class="style-2 full-width"
+              style={{ 'padding-inline-start': '34px' }}
             />
           </div>
           <div class="max-h-56 overflow-y-auto space-y-0.5">
@@ -242,7 +250,7 @@ export function EcoExplorerView() {
                       // ignore
                     }
                   }}
-                  class="flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer border-0"
+                  class="flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--dc-row-hover)] cursor-pointer border-0"
                 >
                   <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent)] shrink-0 tabular-nums">
                     {op.eco}
@@ -257,7 +265,7 @@ export function EcoExplorerView() {
               )}
             </For>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );

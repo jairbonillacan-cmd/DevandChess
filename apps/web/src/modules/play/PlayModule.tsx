@@ -31,11 +31,10 @@ import {
   DuMagneticSlider,
   DuMatrixThinking,
   DuModal,
-  DuPrettyChoice,
   DuSwitch,
 } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
-import { lang, tr } from '../../lib/i18n';
+import { formatPlayerDisplayName, lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
 
@@ -232,13 +231,7 @@ function formatClock(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
-function localizedPlayerName(raw: string | null | undefined): string {
-  const trimmed = raw?.trim();
-  if (!trimmed || trimmed === 'Jugador' || trimmed === 'Player') {
-    return tr('Player', 'Jugador');
-  }
-  return trimmed;
-}
+const SIDE_DOT_BORDER = '1.5px solid color-mix(in oklab, var(--md-sys-color-on-surface) 38%, transparent)';
 
 export function PlayModule() {
   const notation = () => profile()?.notation ?? 'en';
@@ -359,7 +352,7 @@ export function PlayModule() {
     }
     const pgn = chess.pgn();
     const eloDesc = engineKind() === 'lc0' ? `Lc0 GPU (${lc0Nodes()}n)` : `${botLabel()} (${botElo()} Elo)`;
-    const humanName = localizedPlayerName(profile()?.displayName);
+    const humanName = formatPlayerDisplayName(profile()?.displayName, lang());
     const whiteName = playerColor() === 'white' ? humanName : eloDesc;
     const blackName = playerColor() === 'black' ? humanName : eloDesc;
 
@@ -696,39 +689,36 @@ export function PlayModule() {
   ]);
 
   return (
-    <div class="space-y-2.5">
-      {/* Whisper-quiet 28px segmented mode strip (ZERO bulky double-deck tab bar!) */}
+    <div class="space-y-3">
+      {/* Sleek borderless underline sub-tabs */}
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <fieldset
-          aria-label={tr('Play modes', 'Modos de juego')}
-          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
+        <div role="tablist" aria-label={tr('Play modes', 'Modos de juego')} class="dc-subtabs">
           <button
             type="button"
-            class="dc-toggle-pill shrink-0 whitespace-nowrap"
-            data-active={tab() === 'sparring' ? 'true' : 'false'}
-            aria-pressed={tab() === 'sparring' ? 'true' : 'false'}
+            role="tab"
+            class="dc-subtab"
+            aria-selected={tab() === 'sparring' ? 'true' : 'false'}
             onClick={() => setTab('sparring')}
           >
             {tr('Quick Game', 'Partida rápida')}
           </button>
           <button
             type="button"
-            class="dc-toggle-pill shrink-0 whitespace-nowrap"
-            data-active={tab() === 'tournaments' ? 'true' : 'false'}
-            aria-pressed={tab() === 'tournaments' ? 'true' : 'false'}
+            role="tab"
+            class="dc-subtab"
+            aria-selected={tab() === 'tournaments' ? 'true' : 'false'}
             onPointerOver={() => void LocalTournamentsView.preload()}
             onFocus={() => void LocalTournamentsView.preload()}
             onClick={() => setTab('tournaments')}
           >
             <span>{tr('Local Tournaments', 'Torneos locales')}</span>
             <Show when={tournamentsCount() > 0}>
-              <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-surface)] text-[var(--text-secondary)] tabular-nums">
+              <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] tabular-nums">
                 {tournamentsCount()}
               </span>
             </Show>
           </button>
-        </fieldset>
+        </div>
 
         <Show when={tab() === 'sparring' && hasLiveSession()}>
           <span class="text-[12px] text-[var(--text-muted)] tabular-nums">
@@ -749,8 +739,8 @@ export function PlayModule() {
                 class="grid grid-cols-1 gap-4 lg:grid-cols-12"
                 aria-label={tr('Loading tournaments…', 'Cargando torneos…')}
               >
-                <div class="rounded-[14px] bg-[var(--bg-surface)] h-64 opacity-70 lg:col-span-4" />
-                <div class="rounded-[14px] bg-[var(--bg-surface)] h-64 opacity-55 lg:col-span-8" />
+                <div class="content-box surface-container-low h-64 opacity-70 lg:col-span-4" />
+                <div class="content-box surface-container-low h-64 opacity-55 lg:col-span-8" />
               </div>
             }
           >
@@ -762,7 +752,7 @@ export function PlayModule() {
           </Suspense>
         }
       >
-        {/* QUICK GAME — LUSH 600px BOARD + USEFUL RIGHT RAIL (ZERO EMPTY BLACK PLACEHOLDER!) */}
+        {/* QUICK GAME — LUSH 600px BOARD + UNIFIED TONAL STUDIO RAIL */}
         <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
           {/* Left column: Opponent strip + Lush Chessboard + Player strip */}
           <div class="flex flex-col items-center xl:col-span-7">
@@ -771,11 +761,23 @@ export function PlayModule() {
               style={{ 'max-width': 'min(calc(100dvh - 180px), 600px)' }}
             >
               {/* Top Opponent Bar */}
-              <div class="flex w-full items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-3.5 py-2">
+              <div
+                class="content-box surface-container-low w-full"
+                style={{
+                  padding: '8px 14px',
+                  'flex-direction': 'row',
+                  'align-items': 'center',
+                  'justify-content': 'space-between',
+                  gap: '8px',
+                }}
+              >
                 <div class="flex min-w-0 items-center gap-2">
                   <span
-                    class="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[var(--border-strong)]"
-                    style={{ background: topIsWhite() ? '#f4f2ec' : '#23262c' }}
+                    class="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{
+                      background: topIsWhite() ? '#f4f2ec' : '#1e2127',
+                      border: SIDE_DOT_BORDER,
+                    }}
                     aria-hidden="true"
                   />
                   <span class="truncate text-[13px] font-semibold text-[var(--text-primary)]">
@@ -805,10 +807,13 @@ export function PlayModule() {
                   <span
                     class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
                       topTurn()
-                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)]'
                         : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                     }`}
-                    style={{ 'font-family': 'var(--app-mono-font)' }}
+                    style={{
+                      'font-family': 'var(--app-mono-font)',
+                      'box-shadow': topTurn() ? '0 0 0 1px var(--dc-active-border) inset' : undefined,
+                    }}
                   >
                     {formatClock(topClock())}
                   </span>
@@ -827,17 +832,29 @@ export function PlayModule() {
               />
 
               {/* Bottom Player Bar */}
-              <div class="flex w-full items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-3.5 py-2">
+              <div
+                class="content-box surface-container-low w-full"
+                style={{
+                  padding: '8px 14px',
+                  'flex-direction': 'row',
+                  'align-items': 'center',
+                  'justify-content': 'space-between',
+                  gap: '8px',
+                }}
+              >
                 <div class="flex min-w-0 items-center gap-2">
                   <span
-                    class="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[var(--border-strong)]"
-                    style={{ background: topIsWhite() ? '#23262c' : '#f4f2ec' }}
+                    class="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{
+                      background: topIsWhite() ? '#1e2127' : '#f4f2ec',
+                      border: SIDE_DOT_BORDER,
+                    }}
                     aria-hidden="true"
                   />
                   <span class="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                    {localizedPlayerName(profile()?.displayName)}
+                    {formatPlayerDisplayName(profile()?.displayName, lang())}
                   </span>
-                  <Show when={coachMode()}>
+                  <Show when={active() && coachMode()}>
                     <span
                       class="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium shrink-0"
                       style={{
@@ -867,10 +884,13 @@ export function PlayModule() {
                   <span
                     class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
                       bottomTurn()
-                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)]'
                         : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                     }`}
-                    style={{ 'font-family': 'var(--app-mono-font)' }}
+                    style={{
+                      'font-family': 'var(--app-mono-font)',
+                      'box-shadow': bottomTurn() ? '0 0 0 1px var(--dc-active-border) inset' : undefined,
+                    }}
                   >
                     {formatClock(bottomClock())}
                   </span>
@@ -886,7 +906,10 @@ export function PlayModule() {
             }`}
           >
             {/* Collapsible Match Setup Surface */}
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5 space-y-3 shrink-0">
+            <section
+              class="content-box surface-container-low shrink-0"
+              style={{ padding: '14px', gap: '12px' }}
+            >
               <div class="flex items-center justify-between gap-2">
                 <span class="text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] truncate">
                   {active() && !setupOpen()
@@ -900,11 +923,18 @@ export function PlayModule() {
                       type="button"
                       aria-pressed={skillPreset() === 'custom' ? 'true' : 'false'}
                       onClick={() => selectSkillPreset(skillPreset() === 'custom' ? 'club' : 'custom')}
-                      class={`inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[11.5px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                        skillPreset() === 'custom'
-                          ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                          : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                      class={`dc-tool-btn dc-tool-btn--compact ${
+                        skillPreset() === 'custom' ? 'dc-tool-btn--tonal' : ''
                       }`}
+                      style={
+                        skillPreset() === 'custom'
+                          ? {
+                              background: 'var(--dc-active-soft)',
+                              'border-color': 'var(--dc-active-border)',
+                              color: 'var(--text-primary)',
+                            }
+                          : undefined
+                      }
                     >
                       <SlidersHorizontal class="h-3 w-3" aria-hidden="true" />
                       <span>{tr('Custom', 'A medida')}</span>
@@ -914,7 +944,7 @@ export function PlayModule() {
                     <button
                       type="button"
                       onClick={() => setSetupOpen((open) => !open)}
-                      class="inline-flex h-7 items-center gap-1 rounded-[7px] bg-transparent px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[background-color,color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                      class="dc-tool-btn dc-tool-btn--compact"
                       aria-expanded={setupOpen() ? 'true' : 'false'}
                     >
                       <span>{setupOpen() ? tr('Hide', 'Ocultar') : tr('Setup', 'Ajustes')}</span>
@@ -937,7 +967,7 @@ export function PlayModule() {
                     <button
                       type="button"
                       onClick={() => startSparring()}
-                      class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                      class="dc-tool-btn dc-tool-btn--tonal"
                     >
                       <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{tr('New Game', 'Nueva partida')}</span>
@@ -949,7 +979,7 @@ export function PlayModule() {
                           setResignOriginEl(e.currentTarget);
                           setResignModalOpen(true);
                         }}
-                        class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-medium transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                        class="dc-tool-btn"
                         style={{
                           background: 'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
                           color: 'var(--state-danger)',
@@ -965,7 +995,7 @@ export function PlayModule() {
                   </div>
                 }
               >
-                {/* Opponent Skill Tiers — Smooth Tonal Tiles */}
+                {/* Opponent Skill Tiers — Unified Tonal Row Cards */}
                 <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                   <For each={SKILL_TIERS}>
                     {(preset) => {
@@ -973,13 +1003,11 @@ export function PlayModule() {
                       return (
                         <button
                           type="button"
+                          data-active={selected() ? 'true' : 'false'}
                           aria-pressed={selected() ? 'true' : 'false'}
                           onClick={() => selectSkillPreset(preset.id)}
-                          class={`flex flex-col items-start gap-0.5 rounded-[10px] border-0 px-2.5 py-2 text-left cursor-pointer transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                            selected()
-                              ? 'bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--accent)]'
-                              : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)]'
-                          }`}
+                          class="dc-row-card flex flex-col items-start gap-0.5 text-left cursor-pointer"
+                          style={{ padding: '8px 10px' }}
                         >
                           <span class="text-[12.5px] font-semibold text-[var(--text-primary)] leading-tight">
                             {lang() === 'es' ? preset.labelEs : preset.labelEn}
@@ -995,20 +1023,34 @@ export function PlayModule() {
 
                 {/* Optional Custom Engine & Strength */}
                 <Show when={skillPreset() === 'custom'}>
-                  <div class="space-y-2.5 rounded-[10px] bg-[var(--bg-elevated)] p-3">
-                    <DuPrettyChoice
-                      ariaLabel={tr('Opponent engine', 'Motor rival')}
-                      value={engineKind()}
-                      onChange={(val) => {
-                        setEngineKind(val);
-                        if (val === 'stockfish' && botElo() < 1320) setBotElo(1400);
-                      }}
-                      options={[
-                        { id: 'maia3', label: 'Maia-3', accent: 'var(--engine-maia)' },
-                        { id: 'stockfish', label: 'Stockfish 19', accent: 'var(--engine-sf)' },
-                        { id: 'lc0', label: 'Lc0 GPU', accent: 'var(--engine-lc0)' },
-                      ]}
-                    />
+                  <div class="dc-row-card space-y-2.5" style={{ padding: '12px' }}>
+                    <fieldset
+                      aria-label={tr('Opponent engine', 'Motor rival')}
+                      class="dc-toggle-group w-full grid grid-cols-3"
+                    >
+                      <For
+                        each={[
+                          { id: 'maia3' as const, label: 'Maia-3' },
+                          { id: 'stockfish' as const, label: 'Stockfish 19' },
+                          { id: 'lc0' as const, label: 'Lc0 GPU' },
+                        ]}
+                      >
+                        {(opt) => (
+                          <button
+                            type="button"
+                            class="dc-toggle-chip"
+                            data-active={engineKind() === opt.id ? 'true' : 'false'}
+                            aria-pressed={engineKind() === opt.id ? 'true' : 'false'}
+                            onClick={() => {
+                              setEngineKind(opt.id);
+                              if (opt.id === 'stockfish' && botElo() < 1320) setBotElo(1400);
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        )}
+                      </For>
+                    </fieldset>
 
                     <Show
                       when={engineKind() !== 'lc0'}
@@ -1038,14 +1080,14 @@ export function PlayModule() {
                   </div>
                 </Show>
 
-                {/* Time Control Segmented Chips */}
+                {/* Time Control Segmented Chips — 5-col single row on BOTH desktop and mobile */}
                 <div class="space-y-1.5">
                   <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
                     {tr('Time control', 'Ritmo de juego')}
                   </span>
                   <fieldset
                     aria-label={tr('Time control', 'Ritmo de juego')}
-                    class="grid grid-cols-3 gap-1.5 sm:grid-cols-5 border-0 m-0 p-0 min-w-0"
+                    class="grid grid-cols-5 gap-1 border-0 m-0 p-0 min-w-0"
                   >
                     <For each={TIME_CONTROLS}>
                       {(tc) => {
@@ -1053,20 +1095,18 @@ export function PlayModule() {
                         return (
                           <button
                             type="button"
+                            data-active={selected() ? 'true' : 'false'}
                             aria-pressed={selected() ? 'true' : 'false'}
                             onClick={() => setTimeControlId(tc.id)}
-                            class={`flex flex-col items-center justify-center gap-0.5 rounded-[9px] border-0 px-1.5 py-1.5 cursor-pointer transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                              selected()
-                                ? 'bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--accent)]'
-                                : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)]'
-                            }`}
+                            class="dc-row-card flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                            style={{ padding: '6px 4px' }}
                           >
-                            <span class="text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums leading-tight flex items-center">
+                            <span class="text-[12px] font-semibold text-[var(--text-primary)] tabular-nums leading-tight flex items-center">
                               <Show when={tc.id !== 'none'} fallback={<InfinityIcon class="h-3.5 w-3.5" />}>
                                 {tc.code}
                               </Show>
                             </span>
-                            <span class="text-[10.5px] text-[var(--text-muted)] leading-tight truncate max-w-full">
+                            <span class="text-[10px] text-[var(--text-muted)] leading-tight truncate max-w-full">
                               {lang() === 'es' ? tc.tagEs : tc.tagEn}
                             </span>
                           </button>
@@ -1082,27 +1122,24 @@ export function PlayModule() {
                     <span class="text-[11.5px] font-medium text-[var(--text-secondary)]">
                       {tr('Side', 'Color')}
                     </span>
-                    <fieldset
-                      aria-label={tr('Your piece color', 'Tu color')}
-                      class="inline-flex items-center gap-0.5 rounded-[8px] bg-[var(--bg-elevated)] p-0.5 border-0 m-0 min-w-0"
-                    >
+                    <fieldset aria-label={tr('Your piece color', 'Tu color')} class="dc-toggle-group">
                       <For each={sideOptions()}>
                         {(opt) => {
                           const selected = () => playerColor() === opt.id;
                           return (
                             <button
                               type="button"
+                              class="dc-toggle-chip"
+                              data-active={selected() ? 'true' : 'false'}
                               aria-pressed={selected() ? 'true' : 'false'}
                               onClick={() => setPlayerColor(opt.id)}
-                              class={`inline-flex h-7 items-center gap-1.5 rounded-[6px] px-2.5 text-[12px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                                selected()
-                                  ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                                  : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                              }`}
                             >
                               <span
-                                class="inline-block h-2 w-2 rounded-full ring-1 ring-[var(--border-strong)]"
-                                style={{ background: opt.id === 'white' ? '#f4f2ec' : '#23262c' }}
+                                class="inline-block h-2 w-2 rounded-full shrink-0"
+                                style={{
+                                  background: opt.id === 'white' ? '#f4f2ec' : '#1e2127',
+                                  border: SIDE_DOT_BORDER,
+                                }}
                                 aria-hidden="true"
                               />
                               <span>{opt.label}</span>
@@ -1120,16 +1157,13 @@ export function PlayModule() {
                   />
                 </div>
 
-                {/* Calm Primary Action Row */}
+                {/* Balanced Full-Width Primary CTA Row */}
                 <div class="flex items-center gap-2 pt-0.5">
                   <button
                     type="button"
                     onClick={() => startSparring()}
-                    class="inline-flex h-9 items-center justify-center gap-1.5 rounded-[9px] px-4 text-[13px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
-                    style={{
-                      background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                      color: 'var(--md-sys-color-on-primary)',
-                    }}
+                    class="style-7 slim rounded primary-container on-primary-container-text flex-1 justify-center"
+                    style={{ 'min-block-size': '36px' }}
                   >
                     <Play class="h-3.5 w-3.5" aria-hidden="true" />
                     <span>
@@ -1143,8 +1177,10 @@ export function PlayModule() {
                         setResignOriginEl(e.currentTarget);
                         setResignModalOpen(true);
                       }}
-                      class="inline-flex h-9 items-center justify-center gap-1.5 rounded-[9px] px-3.5 text-[12.5px] font-medium transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                      class="dc-tool-btn"
                       style={{
+                        'block-size': '36px',
+                        padding: '0 12px',
                         background: 'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
                         color: 'var(--state-danger)',
                       }}
@@ -1155,14 +1191,20 @@ export function PlayModule() {
                   </Show>
                 </div>
               </Show>
-            </div>
+            </section>
 
-            {/* BEFORE GAME STARTS -> Calm 1-Click Quick Opening Starter (ZERO empty placeholder box!) */}
+            {/* BEFORE GAME STARTS -> Calm 1-Click Quick Opening Starter (clean .dc-list-row, zero repeated buttons) */}
             <Show
               when={hasLiveSession()}
               fallback={
-                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] overflow-hidden">
-                  <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[var(--border-subtle)]">
+                <section
+                  class="content-box surface-container-low"
+                  style={{ padding: 0, gap: 0, overflow: 'hidden' }}
+                >
+                  <div
+                    class="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                    style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
+                  >
                     <span class="text-[12.5px] font-semibold text-[var(--text-primary)]">
                       {tr('Quick Opening Starter', 'Inicio rápido por apertura')}
                     </span>
@@ -1170,13 +1212,13 @@ export function PlayModule() {
                       {tr('1-click play', '1 clic para jugar')}
                     </span>
                   </div>
-                  <div class="divide-y divide-[var(--border-subtle)]">
+                  <div>
                     <For each={QUICK_OPENINGS}>
                       {(opening) => (
                         <button
                           type="button"
                           onClick={() => startSparring({ presetId: opening.id })}
-                          class="group flex w-full items-center justify-between gap-3 bg-transparent px-3.5 py-2.5 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--dc-row-hover)] active:scale-[0.99] cursor-pointer border-0"
+                          class="dc-list-row group w-full bg-transparent text-left cursor-pointer border-x-0 border-b-0"
                         >
                           <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-2">
@@ -1198,15 +1240,20 @@ export function PlayModule() {
                               {lang() === 'es' ? opening.movesEs : opening.movesEn}
                             </div>
                           </div>
-                          <span class="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--bg-elevated)] px-2 text-[11.5px] font-medium text-[var(--text-secondary)] group-hover:bg-[var(--dc-active-bg)] group-hover:text-[var(--text-primary)] transition-colors shrink-0">
-                            <span>{tr('Play', 'Jugar')}</span>
-                            <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
+                          <span class="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--text-muted)] group-hover:text-[var(--text-primary)] transition-colors shrink-0">
+                            <span class="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
+                              {tr('Play', 'Jugar')}
+                            </span>
+                            <ChevronRight
+                              class="h-4 w-4 transition-transform group-hover:translate-x-0.5"
+                              aria-hidden="true"
+                            />
                           </span>
                         </button>
                       )}
                     </For>
                   </div>
-                </div>
+                </section>
               }
             >
               {/* ONCE GAME STARTS -> Coach Feed + Result + Captured Material + Live Move List */}
@@ -1240,11 +1287,7 @@ export function PlayModule() {
                           setCoachAlert(null);
                           setHintArrows([]);
                         }}
-                        class="inline-flex h-7 items-center rounded-[7px] px-2.5 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
-                        style={{
-                          background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                          color: 'var(--md-sys-color-on-primary)',
-                        }}
+                        class="style-7 slim rounded primary-container on-primary-container-text"
                       >
                         {tr('Take back', 'Reconsiderar')}
                       </button>
@@ -1263,14 +1306,14 @@ export function PlayModule() {
                             'info'
                           );
                         }}
-                        class="inline-flex h-7 items-center rounded-[7px] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
+                        class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
                       >
                         {tr('Show hint', 'Ver pista')}
                       </button>
                       <button
                         type="button"
                         onClick={() => void commitPlayerMove(alert().from, alert().to, alert().promotion)}
-                        class="inline-flex h-7 items-center rounded-[7px] bg-transparent px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-[background-color,color]"
+                        class="dc-tool-btn dc-tool-btn--compact"
                       >
                         {tr('Play anyway', 'Jugar igual')}
                       </button>
@@ -1282,7 +1325,12 @@ export function PlayModule() {
               <Show when={result()}>
                 {(res) => (
                   <div
-                    class="rounded-[12px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--dc-active-border)] p-3.5 space-y-2.5 shrink-0"
+                    class="content-box surface-container-low shrink-0"
+                    style={{
+                      padding: '14px',
+                      gap: '10px',
+                      'box-shadow': '0 0 0 1px var(--dc-active-border) inset',
+                    }}
                     aria-live="polite"
                   >
                     <div class="text-[13px] font-semibold text-[var(--text-primary)] tabular-nums">
@@ -1299,11 +1347,7 @@ export function PlayModule() {
                             autoReview: true,
                           })
                         }
-                        class="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
-                        style={{
-                          background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                          color: 'var(--md-sys-color-on-primary)',
-                        }}
+                        class="style-7 slim rounded primary-container on-primary-container-text"
                       >
                         <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Analyze Game', 'Analizar partida')}</span>
@@ -1311,7 +1355,7 @@ export function PlayModule() {
                       <button
                         type="button"
                         onClick={() => startSparring()}
-                        class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
+                        class="dc-tool-btn dc-tool-btn--tonal"
                       >
                         <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Rematch', 'Revancha')}</span>
@@ -1322,8 +1366,14 @@ export function PlayModule() {
               </Show>
 
               {/* Unified Live Move List + Captured Material + Quiet Coach Feed */}
-              <div class="flex flex-1 min-h-[200px] flex-col overflow-hidden rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)]">
-                <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[var(--border-subtle)] shrink-0">
+              <section
+                class="content-box surface-container-low flex-1 min-h-[200px]"
+                style={{ padding: 0, gap: 0, overflow: 'hidden' }}
+              >
+                <div
+                  class="flex items-center justify-between gap-2 px-3.5 py-2.5 shrink-0"
+                  style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
+                >
                   <div class="flex items-center gap-2">
                     <span class="text-[12.5px] font-semibold text-[var(--text-primary)]">
                       {tr('Move List', 'Planilla de jugadas')}
@@ -1342,7 +1392,7 @@ export function PlayModule() {
                         label="PGN"
                         swappedLabel={tr('Copied', 'Copiado')}
                         title={tr('Copy PGN', 'Copiar PGN')}
-                        class="inline-flex h-7 items-center gap-1 rounded-[7px] bg-transparent px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--compact"
                         onClick={async () => {
                           try {
                             await navigator.clipboard.writeText(currentPgn());
@@ -1361,7 +1411,7 @@ export function PlayModule() {
                             newTab: true,
                           })
                         }
-                        class="inline-flex h-7 items-center gap-1 rounded-[7px] bg-transparent px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--compact"
                       >
                         <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Analyze', 'Analizar')}</span>
@@ -1372,11 +1422,14 @@ export function PlayModule() {
 
                 {/* Captured Material Summary Bar (appears as soon as pieces are traded) */}
                 <Show when={material().capturedByWhite || material().capturedByBlack}>
-                  <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 text-[12px] text-[var(--text-secondary)] shrink-0">
+                  <div
+                    class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-[var(--bg-elevated)]/40 text-[12px] text-[var(--text-secondary)] shrink-0"
+                    style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
+                  >
                     <div class="flex items-center gap-1.5 min-w-0">
                       <span
-                        class="inline-block h-2 w-2 rounded-full ring-1 ring-[var(--border-strong)] shrink-0"
-                        style={{ background: '#f4f2ec' }}
+                        class="inline-block h-2 w-2 rounded-full shrink-0"
+                        style={{ background: '#f4f2ec', border: SIDE_DOT_BORDER }}
                         aria-hidden="true"
                       />
                       <span class="tracking-[-0.06em] truncate">{material().capturedByWhite || '—'}</span>
@@ -1388,8 +1441,8 @@ export function PlayModule() {
                     </div>
                     <div class="flex items-center gap-1.5 min-w-0">
                       <span
-                        class="inline-block h-2 w-2 rounded-full ring-1 ring-[var(--border-strong)] shrink-0"
-                        style={{ background: '#23262c' }}
+                        class="inline-block h-2 w-2 rounded-full shrink-0"
+                        style={{ background: '#1e2127', border: SIDE_DOT_BORDER }}
                         aria-hidden="true"
                       />
                       <span class="tracking-[-0.06em] truncate">{material().capturedByBlack || '—'}</span>
@@ -1457,7 +1510,10 @@ export function PlayModule() {
 
                 {/* Quiet Coach Status Footer */}
                 <Show when={coachMode() && !result()}>
-                  <div class="flex items-center gap-2 px-3.5 py-2 border-t border-[var(--border-subtle)] text-[11.5px] text-[var(--text-muted)] shrink-0">
+                  <div
+                    class="flex items-center gap-2 px-3.5 py-2 text-[11.5px] text-[var(--text-muted)] shrink-0"
+                    style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                  >
                     <ShieldCheck
                       class="h-3.5 w-3.5 shrink-0"
                       style={{ color: 'var(--state-good)' }}
@@ -1476,7 +1532,7 @@ export function PlayModule() {
                     </span>
                   </div>
                 </Show>
-              </div>
+              </section>
             </Show>
           </div>
         </div>

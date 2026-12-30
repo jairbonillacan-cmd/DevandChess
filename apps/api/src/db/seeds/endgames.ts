@@ -534,3 +534,348 @@ ENDGAME_LESSONS[4] = {
     'Una vez con dama de ventaja, encierra al rey negro sin ahogarlo.',
   ],
 };
+
+export interface EndgameLessonLocale {
+  title: string;
+  summary: string;
+  keyIdea: string;
+  hints: string[];
+}
+
+export const ENDGAME_LESSONS_EN: Record<string, EndgameLessonLocale> = {
+  // ==================== BASIC CHECKMATES ====================
+  'mate-dama': {
+    title: 'Queen and King Checkmate',
+    summary:
+      'Herd the enemy king to the edge by keeping your Queen a knight’s jump away, then bring your king in without stalemating.',
+    keyIdea:
+      'Place the Queen a knight’s move away from the enemy king until it reaches the edge, always leave at least two escape squares while marching your king in, and deliver mate.',
+    hints: [
+      'Play Qc4 or Qf2 to immediately shrink the enemy king’s available ranks and files.',
+      'Once the Black king hits the edge, park the Queen on the adjacent rank or file leaving at least 2 squares to avoid stalemate.',
+      'Bring your King directly opposite the enemy king and deliver mate with the Queen supported by your King.',
+    ],
+  },
+  'mate-torre': {
+    title: 'Rook and King Checkmate',
+    summary:
+      'Use the box method: cut off the king with the rook, bring your king into opposition, and drive it back rank by rank.',
+    keyIdea:
+      'Cut off the king with the rook and aim to face the kings directly on your move so a rank check forces the enemy king backward.',
+    hints: [
+      'Play Rb4 or Rd2 to shrink the rectangle available to the Black king.',
+      'Use a rook waiting move along the same rank to force the Black king into opposition facing yours.',
+      'When the kings stand face to face, deliver a side check with the rook to push the king toward the edge.',
+    ],
+  },
+  'mate-escalera': {
+    title: 'Ladder Checkmate (Two Rooks)',
+    summary: 'Alternate checks with both rooks on consecutive ranks without needing your king.',
+    keyIdea:
+      'One rook seals the current rank while the other checks on the next rank; if the king approaches a rook, swing it to the opposite side of the board.',
+    hints: [
+      'Start with Ra5 or Rb6+ cutting off ranks upward.',
+      'If the Black king threatens to capture a rook, slide it across to the g- or h-file while maintaining rank control.',
+    ],
+  },
+  'mate-dos-alfiles': {
+    title: 'Two Bishops Checkmate',
+    summary:
+      'Place both bishops on adjacent diagonals to build an impenetrable wall and herd the enemy king into a corner.',
+    keyIdea:
+      'Side-by-side bishops slice an entire diagonal barrier across the board while your king helps drive the enemy king into the corner.',
+    hints: [
+      'Bring your king toward the center (Ke2–Ke3) while keeping both bishops on parallel diagonals.',
+      'Once on the edge, place your king a knight’s jump from the corner to take away the escape square and deliver consecutive bishop checks.',
+    ],
+  },
+  'mate-pasillo-final': {
+    title: 'Back-Rank Endgame Finish',
+    summary: 'Exploit Black’s weak eighth rank to win the rook or force a back-rank checkmate.',
+    keyIdea:
+      'Rxd8+ eliminates the defending rook because the White queen covers c8 and supports the finish, winning decisive material.',
+    hints: [
+      'Begin by capturing the Black rook on d8 with check.',
+      'Once a full queen ahead, box in the Black king carefully without allowing stalemate.',
+    ],
+  },
+  'mate-alfil-caballo': {
+    title: 'Bishop and Knight Checkmate (Right Corner)',
+    summary:
+      'The most technical basic mate in chess: checkmate is only possible in a corner matching your bishop’s color (here h8 is light, matching the g5 bishop).',
+    keyIdea:
+      'Confine the king to the corner matching your bishop’s color (h8/a1 for a light-squared bishop), cover g8/h7 with knight and bishop, and deliver mate on h8.',
+    hints: [
+      'Keep the White king on f7/f6 so the Black king cannot escape via g7.',
+      'Coordinate the knight toward g6 or f6 to cover g8 and set up Bf6# or Bg7#.',
+    ],
+  },
+
+  // ==================== PAWN ENDGAMES ====================
+  'peon-oposicion-ganar': {
+    title: 'Direct Opposition: Winning with King Ahead of the Pawn',
+    summary:
+      'When your king stands in front of your pawn on the 6th rank, you win regardless of whose turn it is.',
+    keyIdea:
+      'Do not push e6 prematurely; step the king to d6 or f6 to outflank the enemy king and control e7 and e8.',
+    hints: [
+      'Play Kd6 or Kf6 (avoid pushing e6 early while Black can take the opposition).',
+      'Once your king reaches d7 or f7, the pawn promotes smoothly.',
+    ],
+  },
+  'peon-oposicion-defender': {
+    title: 'Defensive Opposition: Holding the Draw',
+    summary:
+      'Learn to defend a pawn-down endgame by staying directly in front of the pawn and taking the opposition.',
+    keyIdea:
+      'Retreat straight back (Ke2–Ke1), and whenever the Black king steps to d4 or f4, meet it directly opposite on d2 or f2.',
+    hints: [
+      'Play Ke3 or Kd2 to stay squarely in front of the pawn.',
+      'If the pawn checks you, step directly in front of it; if the Black king steps aside, take direct opposition.',
+    ],
+  },
+  'peon-regla-cuadrado': {
+    title: 'The Rule of the Square',
+    summary:
+      'Visually check whether your king can step inside the passed pawn’s square to catch it before promotion.',
+    keyIdea:
+      'Draw an imaginary square from the pawn to its queening square (a4–a1–d1–d4). If your king enters on its turn, it catches the pawn.',
+    hints: [
+      'Play Kd2! stepping straight inside the square of the a4 pawn.',
+      'Keep closing diagonally toward c3/b4 to capture the pawn.',
+    ],
+  },
+  'peon-casillas-clave': {
+    title: 'Key Squares with a 4th-Rank Pawn',
+    summary:
+      'To win with a pawn on the 4th rank, your king must conquer one of the three key squares two ranks ahead (d6, e6, or f6).',
+    keyIdea:
+      'Advance your king first (Kf4–Ke5) without pushing the pawn until your king has won the opposition on the 5th or 6th rank.',
+    hints: [
+      'Play Kf4 or Kd4 to gain space and fight for opposition on e5/d5/f5.',
+      'If Black plays Ke7, seize the opposition with Ke5.',
+    ],
+  },
+  'peon-torre-tablas': {
+    title: 'Rook Pawn: The Corner Fortress',
+    summary:
+      'Against an a- or h-file pawn, simply reaching the corner (a1/b1 or h1/g1) guarantees a draw by stalemate.',
+    keyIdea:
+      'Do not fight for central opposition: run straight to a1/b1 and shuttle between those two squares.',
+    hints: [
+      'Play Ka2 or Ka1 and stay glued to the corner.',
+      'If Black traps your king on a1 with Kb3 and a3, simply play Kb1 and wait for stalemate.',
+    ],
+  },
+  'peon-triangulacion': {
+    title: 'Triangulation to Win the Tempo (Zugzwang)',
+    summary:
+      'Lose a move by tracing a triangle with your king to put the opponent in zugzwang and win their pawn.',
+    keyIdea:
+      'Avoid moving straight where Black can mirror you; use three squares (e.g. Kd3–Kc3–Kd2–Kc2) to reach the exact same position with Black to move.',
+    hints: [
+      'Identify the squares defending both pawns and aim to invade via c5 or e5.',
+      'Use a king triangle to force the Black king off the defense of d5.',
+    ],
+  },
+  'peon-pasado-alejado': {
+    title: 'The Outside Passed Pawn Decoy',
+    summary: 'Use your distant a-pawn to pull the enemy king away while your king raids the kingside pawns.',
+    keyIdea:
+      'Push the a-pawn to force Black’s king across the entire board, then invade on the kingside with your own king.',
+    hints: [
+      'Push a5–a6 to force the Black king to chase toward the queenside.',
+      'As soon as the Black king leaves f7 and g7 behind, march your king to f5/g6.',
+    ],
+  },
+  'peon-ruptura-3v3': {
+    title: 'Classic 3-vs-3 Pawn Breakthrough',
+    summary: 'Sacrifice two pawns so the third promotes unstoppably outside the enemy king’s square.',
+    keyIdea:
+      'g6! cracks the chain; after fxg6 play f6!, and after hxg6 play h6!, guaranteeing an unstoppable passer.',
+    hints: [
+      'The center pawn of the trio (g5) is the key: play g6!.',
+      'After Black captures, sacrifice the opposite wing pawn to clear the promotion path for the third.',
+    ],
+  },
+
+  // ==================== ROOK ENDGAMES ====================
+  'torre-lucena': {
+    title: 'Lucena Position (Building the Bridge)',
+    summary:
+      'The single most important winning rook endgame in chess. Step your king out and shield vertical checks from the 4th rank.',
+    keyIdea:
+      '1. Rd1+ (cuts the Black king off) 2. Rc4! (prepares the 4th-rank bridge), then shield checks by swinging the rook to b4.',
+    hints: [
+      'First cut the Black king one file further away with Rd1+, or play Rc4 directly if it is already cut off.',
+      'Bring your rook to the 4th rank (Rc4) to prepare the shield when your king steps out via a7–a6–b5.',
+    ],
+  },
+  'torre-philidor': {
+    title: 'Philidor Position (3rd-Rank Defense)',
+    summary: 'The essential defensive technique that saves countless pawn-down rook endgames.',
+    keyIdea:
+      'Keep your rook on the 6th rank (Black’s 3rd: Ra6!) until the pawn pushes to e7; the instant it advances, drop to a1 for checking from behind.',
+    hints: [
+      'Play Ra6! cutting off the White king from entering d6 or f6.',
+      'Wait calmly on the 6th rank (Rb6, Rc6) until White pushes e7, then drop to Ra1! for perpetual checks from behind.',
+    ],
+  },
+  'torre-detras-peon': {
+    title: 'Tarrasch Rule: Rook Behind the Passed Pawn',
+    summary:
+      'Rooks belong behind passed pawns (yours or your opponent’s) so their mobility grows with every step forward.',
+    keyIdea: 'Place your rook behind the pawn or cut off the enemy king while activating your own king.',
+    hints: [
+      'Never leave your rook passive in front of the pawn; seek immediate activity and support with your king.',
+    ],
+  },
+  'torre-corte-columna': {
+    title: 'Cutting Off the Enemy King Along a File',
+    summary:
+      'Keep the opposing king away from your passed pawn by cutting it off two files away with your rook.',
+    keyIdea:
+      'With Rd1 or Rc1 you prevent the Black king from stepping in front of the e5 pawn, paving an easy road to Lucena.',
+    hints: ['Keep the Black king stranded on the queenside before pushing your pawn.'],
+  },
+  'torre-vancura': {
+    title: 'Vancura Defense (Rook Pawn on the 6th)',
+    summary:
+      'Against an a6 rook pawn with a distant king, harass the pawn laterally from the 6th rank with your rook.',
+    keyIdea:
+      'Station your rook on f6 (constant side attack on a6) with your king on g7/h7. If the White king approaches the pawn, deliver side checks.',
+    hints: [
+      'Swing the Black rook to f6 via Ra5–Rf5–Rf6 or Ra3–Rf3–Rf6 to pressure a6 laterally.',
+      'Keep your king safe on g7/h7 without blocking the 6th rank.',
+    ],
+  },
+  'torre-activa-peones': {
+    title: 'Rook and King Activity in a Balanced Endgame',
+    summary:
+      'Learn to keep the initiative in symmetrical rook endgames by centralizing your king and avoiding passive structures.',
+    keyIdea: 'After Rxb4 the draw is effortless, or keep your rook active on open files.',
+    hints: ['Compare whether simplifying right away or activating your king first is safer.'],
+  },
+  'torre-peon-7a-tablas': {
+    title: 'Passive Defense Against a 7th-Rank Rook Pawn',
+    summary:
+      'When White’s rook is trapped in front of its own pawn on a8, simply keep your rook on the a-file so the White king cannot approach.',
+    keyIdea:
+      'Shuttle your rook along a2–a3 while keeping your king on g7–h7; if the White king walks over, check it from behind.',
+    hints: [
+      'Do not leave the a-file with your rook unless checking the White king as it approaches the b-file.',
+    ],
+  },
+  'torre-rey-cortado-fila': {
+    title: 'Cutting Off Along a Rank to Advance the Pawn',
+    summary: 'Use a rook trade or tactical cut-off to shepherd a central passed pawn home.',
+    keyIdea: 'Keep your rook active and shield the march of king and pawn against annoying side checks.',
+    hints: ['Ensure your rook’s safety first before pushing d4.'],
+  },
+
+  // ==================== MINOR PIECES ====================
+  'menor-alfil-bueno-malo': {
+    title: 'Good Bishop vs. Bad Bishop',
+    summary:
+      'When the opponent’s pawns are fixed on their bishop’s color, yours dominates the weak squares and your king breaks through decisively.',
+    keyIdea:
+      'Target the pawns frozen on dark squares (such as b7 or e6) and invade with your king via d4–c5 or f3–g4.',
+    hints: [
+      'Protect b4 and activate your king toward the center (Kf3–Ke4).',
+      'Fix Black’s targets on your bishop’s color to force zugzwang.',
+    ],
+  },
+  'menor-alfiles-distinto-color': {
+    title: 'Opposite-Colored Bishops: Fortress Draw',
+    summary:
+      'Even a pawn down, opposite-colored bishops build unbreakable blockades when king and bishop control squares the enemy bishop can never touch.',
+    keyIdea:
+      'Blockade on your bishop’s square color and hold the key diagonals without conceding entry squares.',
+    hints: ['Hold the light squares firmly with your bishop while keeping your king centralized.'],
+  },
+  'menor-alfil-incorrecto-torre': {
+    title: 'Wrong-Colored Bishop and Rook Pawn (Draw)',
+    summary:
+      'When the enemy bishop does not control the rook pawn’s queening square (h8 is light; White’s bishop is dark-squared), reaching the corner draws instantly.',
+    keyIdea: 'Play Kh8/Kh7 and stay in the corner: White can never drive you out without stalemating you.',
+    hints: ['Head to h8 or g7–h8 and never leave the corner.'],
+  },
+  'menor-caballo-puesto-avanzado': {
+    title: 'Outpost Knight vs. Bad Bishop',
+    summary:
+      'A centralized knight in a locked pawn structure paralyzes a bishop entombed behind its own pawns.',
+    keyIdea: 'Use the knight to pressure f7/e6 while your king infiltrates via h4–g5 or f3–e3–d4.',
+    hints: ['Anchor your knight on d4/f4 or reroute toward c6/b4 if the bishop wanders off.'],
+  },
+  'menor-caballo-contra-peon': {
+    title: 'Knight Stopping a Passed Pawn',
+    summary:
+      'Learn to halt a 7th-rank pawn with coordinated knight and king (except specific rook-pawn geometries).',
+    keyIdea: 'Bring the knight close to control the promotion square or check the king to scoop up the pawn.',
+    hints: [
+      'Play Nh3–Nf2 or Nxc2 if the king drifts away; look for checks that force the Black king off the pawn.',
+    ],
+  },
+
+  // ==================== QUEEN & PRACTICAL ENDGAMES ====================
+  'dama-vs-peon-central': {
+    title: 'Queen vs. 7th-Rank Pawn (Central Pawn: Winning)',
+    summary:
+      'Against a central (d/e) or knight (b/g) pawn, the Queen wins by forcing the enemy king in front of its own pawn to gain a tempo and march your king closer.',
+    keyIdea:
+      'Use checks and pins to force the Black king onto d1; every time it steps to d1, bring your king one square closer from h1.',
+    hints: [
+      'Check with Qd5 or Qe4+ to bring the queen in and pin or attack d2.',
+      'When the Black king is forced onto d1, do NOT check — walk your king closer toward g2–f3–e3.',
+    ],
+  },
+  'dama-vs-peon-alfil-tablas': {
+    title: 'Queen vs. 7th-Rank Bishop Pawn (Theoretical Draw)',
+    summary:
+      'With a bishop (c/f) or rook (a/h) pawn on the 7th and the enemy king far away, the defender saves a draw via a corner stalemate motif.',
+    keyIdea:
+      'When checked on d2/d1, tuck your king into the a1/b1 corner leaving the pawn undefended: if the queen takes c2, it is stalemate.',
+    hints: [
+      'Step your king toward b2/a1 (avoid blocking c1 when doing so forfeits the stalemate resource).',
+      'From a1/b1 with the pawn on c2, threaten promotion and offer the pawn for stalemate.',
+    ],
+  },
+  'practico-peon-mas': {
+    title: 'Technical Conversion Up a Pawn',
+    summary:
+      'Create a passed pawn with your 4-on-3 pawn majority and centralize your king before committing the pawns.',
+    keyIdea: 'Centralize the king (Kf1–Ke1–Kd2) and prepare the majority break along the e/f-files.',
+    hints: [
+      'Activate your king toward the center before pushing your pawns.',
+      'Create a passed pawn on the wing where you hold the majority and use it to tie down the Black king.',
+    ],
+  },
+  'practico-simplificacion': {
+    title: 'Winning Simplification into a Pawn Endgame',
+    summary:
+      'Spot when trading the last piece immediately wins a pawn or enters a trivially won pawn endgame.',
+    keyIdea:
+      'Here Rxd1 captures an undefended rook; in technical positions always check forcing captures first before moving the king.',
+    hints: ['Check every direct capture first before making a quiet king move.'],
+  },
+  'practico-perpetuo': {
+    title: 'Saving Perpetual & Simplification in a Queen Endgame',
+    summary:
+      'Even in sharp queen endgames, look for timely trades or central queen activity to neutralize enemy passed pawns.',
+    keyIdea: 'A well-timed Qxb3 trade or central queen control shuts down any counterplay.',
+    hints: ['Evaluate Qxb3 to enter a completely symmetrical, risk-free pawn endgame.'],
+  },
+};
+
+export function localizeEndgameLesson(lesson: EndgameLesson, lang: 'en' | 'es'): EndgameLesson {
+  if (lang !== 'en') return lesson;
+  const en = ENDGAME_LESSONS_EN[lesson.id];
+  if (!en) return lesson;
+  return {
+    ...lesson,
+    title: en.title,
+    summary: en.summary,
+    keyIdea: en.keyIdea,
+    hints: en.hints,
+  };
+}

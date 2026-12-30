@@ -6,13 +6,12 @@ import {
   ChevronRight,
   Circle,
   Compass,
+  Gauge,
   Microscope,
   Play,
   Plus,
   Radio,
   RotateCcw,
-  Sparkles,
-  Swords,
   Target,
 } from 'lucide-solid';
 import {
@@ -224,14 +223,17 @@ export function DashboardModule() {
         pgn: g.pgn,
       }));
     }
-    return FEATURED_CLASSIC_GAMES.map((c) => ({
-      id: c.id,
-      title: c.title,
-      subtitle: lang() === 'es' ? c.openingEs : c.openingEn,
-      eco: c.eco,
-      result: c.result,
-      pgn: c.pgn,
-    }));
+    const heroTitle = snapshot().title;
+    return FEATURED_CLASSIC_GAMES.filter((c) => c.title !== heroTitle)
+      .slice(0, 4)
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        subtitle: lang() === 'es' ? c.openingEs : c.openingEn,
+        eco: c.eco,
+        result: c.result,
+        pgn: c.pgn,
+      }));
   });
 
   const showingSavedGames = () => savedGames().length > 0;
@@ -335,7 +337,7 @@ export function DashboardModule() {
       showToast(
         tr(
           `Level check complete: ~${result.estimatedElo} Elo`,
-          `Evaluación completada: ~${result.estimatedElo} ELO`
+          `Evaluación completada: ~${result.estimatedElo} Elo`
         ),
         'ok'
       );
@@ -425,41 +427,27 @@ export function DashboardModule() {
           <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
             {/* LEFT (7 cols): Continue Analyzing Hero + Recent / Classic Games */}
             <div class="space-y-4 lg:col-span-7">
-              <section class="content-box surface-container-low" style={{ padding: '16px', gap: '0' }}>
-                <div class="grid grid-cols-1 items-center gap-5 sm:grid-cols-[260px_1fr]">
+              <section class="content-box surface-container-low" style={{ padding: '14px', gap: '0' }}>
+                <div class="grid grid-cols-1 items-center gap-5 sm:grid-cols-[284px_1fr]">
                   <div class="flex justify-center">
                     <ChessboardSolid
                       fen={previewFen()}
                       orientation={snapshot().orientation}
                       lastMove={previewLast()}
                       onMove={handleMiniBoardMove}
-                      maxWidth={260}
+                      maxWidth={284}
                     />
                   </div>
 
-                  <div class="flex min-w-0 flex-col justify-between gap-4 self-stretch py-0.5">
+                  <div class="flex min-w-0 flex-col justify-center gap-3.5 py-0.5">
                     <div class="space-y-2">
-                      <div class="flex items-center justify-between gap-2">
-                        <div class="flex items-center gap-2 min-w-0">
-                          <span class="text-[12px] font-medium text-[var(--text-secondary)]">
-                            {snapshot().fromSavedTab
-                              ? tr('Continue Analyzing', 'Continuar análisis')
-                              : tr('Featured Classic Study', 'Estudio clásico destacado')}
-                          </span>
-                          <Show when={snapshot().eco}>
-                            {(ecoCode) => (
-                              <span
-                                class="rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--text-secondary)]"
-                                style={{
-                                  background: 'var(--bg-elevated)',
-                                  'font-family': 'var(--app-mono-font)',
-                                }}
-                              >
-                                {ecoCode()}
-                              </span>
-                            )}
-                          </Show>
-                        </div>
+                      <div class="flex items-start justify-between gap-2">
+                        <h2
+                          class="text-[20px] font-semibold tracking-[-0.02em] leading-snug text-[var(--text-primary)] truncate"
+                          style={{ margin: 0 }}
+                        >
+                          {snapshot().title}
+                        </h2>
                         <Show when={previewDirty()}>
                           <button
                             type="button"
@@ -470,7 +458,7 @@ export function DashboardModule() {
                               setPreviewLastSan(info.lastMoveSan);
                               setPreviewDirty(false);
                             }}
-                            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+                            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
                             aria-label={tr('Reset preview position', 'Restaurar posición')}
                             title={tr('Reset position', 'Restaurar posición')}
                           >
@@ -479,14 +467,20 @@ export function DashboardModule() {
                         </Show>
                       </div>
 
-                      <h2
-                        class="text-[20px] font-semibold tracking-[-0.02em] leading-snug text-[var(--text-primary)] truncate"
-                        style={{ margin: 0 }}
-                      >
-                        {snapshot().title}
-                      </h2>
-
-                      <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-[var(--text-secondary)] tabular-nums">
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-[var(--text-secondary)] tabular-nums">
+                        <Show when={snapshot().eco}>
+                          {(ecoCode) => (
+                            <span
+                              class="rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--text-secondary)]"
+                              style={{
+                                background: 'var(--bg-elevated)',
+                                'font-family': 'var(--app-mono-font)',
+                              }}
+                            >
+                              {ecoCode()}
+                            </span>
+                          )}
+                        </Show>
                         <span>{sideToMoveLabel()}</span>
                         <Show when={previewLastSan()}>
                           {(san) => (
@@ -516,26 +510,25 @@ export function DashboardModule() {
                         </Show>
                       </div>
 
-                      <p class="text-[12.5px] text-[var(--text-muted)] leading-relaxed" style={{ margin: 0 }}>
-                        {snapshot().openingName
-                          ? `${snapshot().openingName} — ${tr(
-                              'Move any piece here or launch Stockfish 19, Lc0 & Maia-3.',
-                              'Mueve una pieza aquí o abre Stockfish 19, Lc0 y Maia-3.'
-                            )}`
-                          : tr(
-                              'Play directly on the board, or launch Stockfish 19, Lc0 and Maia-3 in Analyze.',
-                              'Mueve piezas directamente o abre el estudio multi-motor con Stockfish 19, Lc0 y Maia-3.'
-                            )}
+                      <p
+                        class="text-[12.5px] text-[var(--text-muted)] leading-relaxed truncate"
+                        style={{ margin: 0 }}
+                      >
+                        {snapshot().openingName ||
+                          tr(
+                            'Interactive board · move any piece or open Analyze.',
+                            'Tablero interactivo · mueve piezas o abre Analizar.'
+                          )}
                       </p>
                     </div>
 
-                    <div class="flex flex-wrap items-center gap-2 pt-1">
+                    <div class="flex flex-nowrap items-center gap-2 pt-1">
                       <button
                         type="button"
                         onPointerEnter={() => prefetchDestination('analyze')}
                         onFocus={() => prefetchDestination('analyze')}
                         onClick={resumeInAnalyze}
-                        class="style-7 slim rounded primary-container on-primary-container-text"
+                        class="style-7 slim rounded primary-container on-primary-container-text whitespace-nowrap"
                       >
                         <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
@@ -545,20 +538,10 @@ export function DashboardModule() {
                         type="button"
                         onPointerEnter={() => prefetchDestination('analyze')}
                         onClick={startFreshAnalysis}
-                        class="dc-tool-btn dc-tool-btn--tonal"
+                        class="dc-tool-btn dc-tool-btn--tonal whitespace-nowrap"
                       >
                         <Plus class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('New Analysis', 'Nuevo Análisis')}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onPointerEnter={() => prefetchDestination('play')}
-                        onClick={() => setModule('play')}
-                        class="dc-tool-btn dc-tool-btn--tonal"
-                      >
-                        <Swords class="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{tr('Play Maia-3', 'Jugar Maia-3')}</span>
                       </button>
                     </div>
                   </div>
@@ -712,9 +695,14 @@ export function DashboardModule() {
                                   {Math.min(item.progress, item.target)}/{item.target} · {item.minutes}m
                                 </span>
                               </div>
-                              <div class="du-linear-progress" style={{ 'block-size': '3px' }}>
-                                <div class="du-linear-progress__bar" style={{ 'inline-size': `${pct()}%` }} />
-                              </div>
+                              <Show when={item.progress > 0}>
+                                <div class="du-linear-progress" style={{ 'block-size': '2px' }}>
+                                  <div
+                                    class="du-linear-progress__bar"
+                                    style={{ 'inline-size': `${pct()}%` }}
+                                  />
+                                </div>
+                              </Show>
                             </div>
                           </div>
 
@@ -827,7 +815,7 @@ export function DashboardModule() {
                     class="dc-list-row w-full cursor-pointer border-0 bg-transparent text-left"
                   >
                     <div class="flex min-w-0 items-center gap-3">
-                      <Sparkles class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                      <Gauge class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
                       <div class="min-w-0">
                         <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
                           {tr('Level Check', 'Evaluación de nivel')}

@@ -1,0 +1,61 @@
+/* Lazy-loaded Install Modal, Icon-Swap & Toast primitives (imported by modal-runtime.ts) */
+
+@layer atomic {
+  .du-icon { inline-size: var(--md-icon-size, 20px); block-size: var(--md-icon-size, 20px); min-inline-size: var(--md-icon-size, 20px); flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; display: inline-block; vertical-align: middle; }
+  .du-icon .du-fill { fill: transparent; transition: fill calc(125ms * var(--motion-scale, 1)) var(--ease-icon-fill); }
+  .du-icon.filled .du-fill { fill: color-mix(in oklab, currentColor 28%, transparent); }
+  .primary-container { background: var(--pc); color: var(--opc); }
+  .on-primary-container-text { color: var(--opc); }
+}
+
+@layer presets {
+  .btn-icon-swap { position: relative; }
+  .btn-icon-swap .swap-icon { transition: transform var(--t2) var(--ease-out), opacity var(--t1) ease, filter var(--t1) ease; }
+  .btn-icon-swap.is-swapping .swap-icon { transform: scale(0.75); opacity: 0; filter: blur(2px); }
+}
+
+@layer components {
+  .liquid-goo-defs { position: absolute; inline-size: 0; block-size: 0; pointer-events: none; }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
+  .modal-window-container { position: relative; display: flex; align-items: stretch; justify-content: center; border-radius: 20px; overflow: hidden; max-inline-size: 100%; max-block-size: 100%; }
+  .modal-window { display: flex; flex-direction: column; gap: 14px; inline-size: min(92dvw, 640px); max-block-size: min(88dvh, 660px); overflow-y: auto; scrollbar-gutter: stable; padding: 22px 24px; border-radius: 20px; background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--s3) inset, 0 20px 60px rgba(0, 0, 0, 0.3); overscroll-behavior: contain; }
+
+  .dut-layer { position: fixed; inset: 0; margin: 0; padding: 0; inline-size: 100%; block-size: 100%; max-inline-size: none; max-block-size: none; border: 0; background: transparent; pointer-events: none; overflow: visible; z-index: 2000; }
+  .dut-stack { position: fixed; inset-inline-end: var(--dut-edge-offset); inset-block-end: var(--dut-edge-offset); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; max-inline-size: var(--dut-max-width); }
+  .dut-toast { pointer-events: auto; transform-origin: bottom right; }
+  .dut-shell { display: flex; align-items: center; background: var(--dut-toast-bg, var(--dut-bg)); color: var(--dut-toast-fg, var(--dut-fg)); border-radius: var(--dut-radius); box-shadow: var(--dut-shadow); max-inline-size: var(--dut-max-width); overflow: clip; font: var(--dut-font-weight) var(--fs-sm)/var(--dut-line-height) var(--dut-font-family); transition: transform calc(220ms * var(--motion-scale, 1)) var(--ease-out); }
+  .dut-variant-success { --dut-toast-bg: var(--dut-success-bg); --dut-toast-fg: var(--dut-success-fg); }
+  .dut-variant-error { --dut-toast-bg: var(--dut-error-bg); --dut-toast-fg: var(--dut-error-fg); }
+  .dut-variant-info { --dut-toast-bg: var(--md-sys-color-inverse-surface); --dut-toast-fg: var(--md-sys-color-inverse-on-surface); }
+  .dut-body { display: flex; align-items: center; inline-size: 100%; padding: var(--dut-padding); gap: var(--dut-gap); }
+  .dut-content { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+  .dut-close { flex: none; display: inline-flex; align-items: center; justify-content: center; inline-size: 24px; block-size: 24px; margin-inline-start: auto; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; opacity: 0.75; }
+
+  @media (hover: hover) and (pointer: fine) {
+    button:hover > .du-icon .du-fill { fill: color-mix(in oklab, currentColor 28%, transparent); }
+    .dut-shell:hover { transform: scale(1.02); }
+    .dut-close:hover { opacity: 1; background: color-mix(in oklab, currentColor 14%, transparent); }
+  }
+}
+
+@layer showcase {
+  .dc-modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+  .dc-modal-title { margin: 0; font-size: var(--fs-heading); font-weight: 500; letter-spacing: -0.025em; line-height: 1.15; color: var(--fg); }
+  .dc-modal-subtitle { margin: 6px 0 0; color: var(--mut); max-inline-size: 52ch; }
+  .dc-modal-req { margin: 0; font-size: var(--fs-sm); color: var(--mut); }
+  .dc-modal-req strong { color: var(--fg); font-weight: 600; }
+  .dc-cmd-block { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--s2); border: 1px solid var(--hl); }
+  .dc-cmd-block__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .dc-cmd-block__label { font: 500 var(--fs-sm)/1.2 var(--app-mono-font); color: var(--mut); white-space: nowrap; }
+  .dc-copy-wrap { display: inline-flex; align-items: center; gap: 6px; }
+  .dc-cmd-block__code { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--s0); border: 1px solid var(--hl); color: var(--fg); font-size: var(--fs-sm); line-height: 1.5; overflow-x: auto; white-space: pre; scrollbar-width: thin; scrollbar-color: var(--sb) transparent; }
+  .dc-modal-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-block-start: 12px; border-block-start: 1px solid var(--hl); }
+
+  @media only screen and (max-width: 760px) {
+    .modal-window { inline-size: min(94dvw, 520px); max-block-size: 92dvh; padding: 14px; gap: 10px; }
+    .dc-cmd-block { padding: 9px; gap: 6px; }
+    .dc-cmd-block__code { padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.42; }
+    .dc-modal-footer { padding-block-start: 10px; }
+  }
+}

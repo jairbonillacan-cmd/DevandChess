@@ -9,8 +9,29 @@ import { Chess } from 'chess.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { duckdb } from '../db/duckdb.js';
 import { getMasterTheoryFallback, normalizeExplorerFenKey } from '../db/seeds/explorer-fallback.js';
+import {
+  localizeRepertoireFsrsCard,
+  localizeRepertoireMeta,
+  localizeRepertoireNodeText,
+} from '../db/seeds/repertoires.js';
 import { getDb } from '../db/sqlite.js';
 import { sendApiError } from '../utils/http.js';
+
+function resolveRequestLang(rawLang?: string): 'en' | 'es' {
+  if (rawLang === 'en' || rawLang === 'es') return rawLang;
+  try {
+    const row = getDb().prepare('SELECT board_prefs_json FROM user_profile WHERE id = 1').get() as
+      | { board_prefs_json?: string }
+      | undefined;
+    if (row?.board_prefs_json) {
+      const parsed = JSON.parse(row.board_prefs_json) as { language?: string };
+      if (parsed.language === 'es' || parsed.language === 'en') return parsed.language;
+    }
+  } catch {
+    // fallback to default English
+  }
+  return 'en';
+}
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const EXPLORER_CACHE_TTL_MS = 5 * 60_000;
@@ -174,8 +195,10 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
   app.get('/api/explorer', handleExplorerRequest);
   app.get('/api/openings/explorer', handleExplorerRequest);
 
-  app.get('/api/repertoires', async () => {
+  app.get('/api/repertoires', async (req) => {
     const db = getDb();
+    const { lang: rawLang } = (req.query ?? {}) as { lang?: string };
+    const lang = resolveRequestLang(rawLang);
     const nowIso = new Date().toISOString();
     const reps = db.prepare('SELECT * FROM repertoires ORDER BY color DESC, created_at ASC').all();
     const countNodes = db.prepare('SELECT COUNT(*) AS cnt FROM repertoire_nodes WHERE repertoire_id = ?');
@@ -184,16 +207,20 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
     );
 
     return {
-      repertoires: reps.map((r) => ({
-        id: String(r.id),
-        name: String(r.name),
-        color: String(r.color),
-        description: String(r.description ?? ''),
-        stageMin: Number(r.stage_min ?? 1),
-        createdAt: String(r.created_at),
-        nodeCount: Number((countNodes.get(String(r.id)) as { cnt: number }).cnt),
-        dueCount: Number((countDue.get(String(r.id), nowIso) as { cnt: number }).cnt),
-      })),
+      repertoires: reps.map((r) => {
+        const id = String(r.id);
+        const loc = localizeRepertoireMeta(id, String(r.name), String(r.description ?? ''), lang);
+        return {
+          id,
+          name: loc.name,
+          color: String(r.color),
+          description: loc.description,
+          stageMin: Number(r.stage_min ?? 1),
+          createdAt: String(r.created_at),
+          nodeCount: Number((countNodes.get(id) as { cnt: number }).cnt),
+          dueCount: Number((countDue.get(id, nowIso) as { cnt: number }).cnt),
+        };
+      }),
     };
   });
 
@@ -240,6 +267,8 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
   app.get('/api/repertoires/:id', async (req, reply) => {
     const db = getDb();
     const { id } = req.params as { id: string };
+    const { lang: rawLang } = (req.query ?? {}) as { lang?: string };
+    const lang = resolveRequestLang(rawLang);
     const rep = db.prepare('SELECT * FROM repertoires WHERE id = ?').get(id);
     if (!rep) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Repertorio no encontrado.');
@@ -248,28 +277,34 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
     const nodes = db
       .prepare('SELECT * FROM repertoire_nodes WHERE repertoire_id = ? ORDER BY ply ASC, id ASC')
       .all(id);
+    const repId = String(rep.id);
+    const locMeta = localizeRepertoireMeta(repId, String(rep.name), String(rep.description ?? ''), lang);
 
     return {
       repertoire: {
-        id: String(rep.id),
-        name: String(rep.name),
+        id: repId,
+        name: locMeta.name,
         color: String(rep.color),
-        description: String(rep.description ?? ''),
+        description: locMeta.description,
         stageMin: Number(rep.stage_min ?? 1),
         createdAt: String(rep.created_at),
       },
-      nodes: nodes.map((n) => ({
-        id: String(n.id),
-        repertoireId: String(n.repertoire_id),
-        parentId: n.parent_id ? String(n.parent_id) : null,
-        fen: String(n.fen),
-        moveUci: n.move_uci ? String(n.move_uci) : null,
-        moveSan: n.move_san ? String(n.move_san) : null,
-        ply: Number(n.ply),
-        comment: String(n.comment ?? ''),
-        planTags: JSON.parse(String(n.plan_tags || '[]')) as string[],
-        isMainline: Boolean(n.is_mainline),
-      })),
+      nodes: nodes.map((n) => {
+        const rawTags = JSON.parse(String(n.plan_tags || '[]')) as string[];
+        const locNode = localizeRepertoireNodeText(repId, String(n.comment ?? ''), rawTags, lang);
+        return {
+          id: String(n.id),
+          repertoireId: String(n.repertoire_id),
+          parentId: n.parent_id ? String(n.parent_id) : null,
+          fen: String(n.fen),
+          moveUci: n.move_uci ? String(n.move_uci) : null,
+          moveSan: n.move_san ? String(n.move_san) : null,
+          ply: Number(n.ply),
+          comment: locNode.comment,
+          planTags: locNode.planTags,
+          isMainline: Boolean(n.is_mainline),
+        };
+      }),
     };
   });
 
@@ -429,7 +464,8 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
   app.get('/api/repertoires/:id/drill', async (req) => {
     const db = getDb();
     const { id } = req.params as { id: string };
-    const { all } = (req.query ?? {}) as { all?: string };
+    const { all, lang: rawLang } = (req.query ?? {}) as { all?: string; lang?: string };
+    const lang = resolveRequestLang(rawLang);
     const nowIso = new Date().toISOString();
 
     const rows =
@@ -448,38 +484,50 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
     const nodes = db
       .prepare('SELECT * FROM repertoire_nodes WHERE repertoire_id = ? ORDER BY ply ASC')
       .all(id)
-      .map((n) => ({
-        id: String(n.id),
-        repertoireId: String(n.repertoire_id),
-        parentId: n.parent_id ? String(n.parent_id) : null,
-        fen: String(n.fen),
-        moveUci: n.move_uci ? String(n.move_uci) : null,
-        moveSan: n.move_san ? String(n.move_san) : null,
-        ply: Number(n.ply),
-        comment: String(n.comment ?? ''),
-        planTags: JSON.parse(String(n.plan_tags || '[]')) as string[],
-        isMainline: Boolean(n.is_mainline),
-      }));
+      .map((n) => {
+        const rawTags = JSON.parse(String(n.plan_tags || '[]')) as string[];
+        const locNode = localizeRepertoireNodeText(id, String(n.comment ?? ''), rawTags, lang);
+        return {
+          id: String(n.id),
+          repertoireId: String(n.repertoire_id),
+          parentId: n.parent_id ? String(n.parent_id) : null,
+          fen: String(n.fen),
+          moveUci: n.move_uci ? String(n.move_uci) : null,
+          moveSan: n.move_san ? String(n.move_san) : null,
+          ply: Number(n.ply),
+          comment: locNode.comment,
+          planTags: locNode.planTags,
+          isMainline: Boolean(n.is_mainline),
+        };
+      });
 
     return {
-      cards: rows.map((row) => ({
-        id: String(row.id),
-        cardType: String(row.card_type),
-        refId: String(row.ref_id),
-        title: String(row.title),
-        fen: String(row.fen),
-        solutionUci: JSON.parse(String(row.solution_uci || '[]')) as string[],
-        promptNote: String(row.prompt_note ?? ''),
-        due: String(row.due),
-        stability: Number(row.stability),
-        difficulty: Number(row.difficulty),
-        elapsedDays: Number(row.elapsed_days),
-        scheduledDays: Number(row.scheduled_days),
-        reps: Number(row.reps),
-        lapses: Number(row.lapses),
-        state: Number(row.state),
-        lastReview: row.last_review ? String(row.last_review) : null,
-      })),
+      cards: rows.map((row) => {
+        const locCard = localizeRepertoireFsrsCard(
+          id,
+          String(row.title),
+          String(row.prompt_note ?? ''),
+          lang
+        );
+        return {
+          id: String(row.id),
+          cardType: String(row.card_type),
+          refId: String(row.ref_id),
+          title: locCard.title,
+          fen: String(row.fen),
+          solutionUci: JSON.parse(String(row.solution_uci || '[]')) as string[],
+          promptNote: locCard.promptNote,
+          due: String(row.due),
+          stability: Number(row.stability),
+          difficulty: Number(row.difficulty),
+          elapsedDays: Number(row.elapsed_days),
+          scheduledDays: Number(row.scheduled_days),
+          reps: Number(row.reps),
+          lapses: Number(row.lapses),
+          state: Number(row.state),
+          lastReview: row.last_review ? String(row.last_review) : null,
+        };
+      }),
       nodes,
     };
   });

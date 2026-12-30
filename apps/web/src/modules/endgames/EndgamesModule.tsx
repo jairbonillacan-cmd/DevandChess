@@ -1,18 +1,18 @@
 import { countPiecesOnBoard, type EndgameLesson, formatSan, type SyzygyResult } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { CheckCircle2, Crown, HelpCircle, Microscope, RotateCcw, Sparkles, Table2 } from 'lucide-solid';
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { CheckCircle2, Crown, HelpCircle, Lightbulb, Microscope, RotateCcw, Table2 } from 'lucide-solid';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { DuMatrixThinking, DuRollingNumber } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
-import { tr } from '../../lib/i18n';
+import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
 
 const STOCKFISH_LEVELS = [
-  { elo: 1500, label: '1500', titleEn: '1500 Elo (Friendly)', titleEs: '1500 ELO (Accesible)' },
-  { elo: 1900, label: '1900', titleEn: '1900 Elo (Club)', titleEs: '1900 ELO (Club)' },
-  { elo: 2400, label: '2400', titleEn: '2400 Elo (Master)', titleEs: '2400 ELO (Maestro)' },
+  { elo: 1500, label: '1500', titleEn: '1500 Elo (Friendly)', titleEs: '1500 Elo (Accesible)' },
+  { elo: 1900, label: '1900', titleEn: '1900 Elo (Club)', titleEs: '1900 Elo (Club)' },
+  { elo: 2400, label: '2400', titleEn: '2400 Elo (Master)', titleEs: '2400 Elo (Maestro)' },
   { elo: 3190, label: 'Max', titleEn: 'Stockfish Max', titleEs: 'Stockfish Máximo' },
 ] as const;
 
@@ -73,18 +73,22 @@ export function EndgamesModule() {
     setSyzygy(null);
   };
 
-  const loadLessons = async () => {
+  const loadLessons = async (currentLang = lang()) => {
     lessonsAbort?.abort();
     const ac = new AbortController();
     lessonsAbort = ac;
     try {
-      const res = await apiRequest<{ lessons: EndgameLesson[] }>('/api/endgames', {
+      const res = await apiRequest<{ lessons: EndgameLesson[] }>(`/api/endgames?lang=${currentLang}`, {
         signal: ac.signal,
       });
       if (disposed || ac.signal.aborted) return;
       setLessons(res.lessons);
-      if (!selected() && res.lessons[0]) {
+      const cur = selected();
+      if (!cur && res.lessons[0]) {
         selectLesson(res.lessons[0]);
+      } else if (cur) {
+        const refreshed = res.lessons.find((l) => l.id === cur.id);
+        if (refreshed) setSelected(refreshed);
       }
     } catch (err) {
       if (!isAbortError(err)) {
@@ -94,7 +98,6 @@ export function EndgamesModule() {
   };
 
   onMount(() => {
-    void loadLessons();
     onCleanup(() => {
       disposed = true;
       lessonSessionId++;
@@ -102,6 +105,11 @@ export function EndgamesModule() {
       moveAbort?.abort();
       syzygyAbort?.abort();
     });
+  });
+
+  createEffect(() => {
+    const currentLang = lang();
+    void loadLessons(currentLang);
   });
 
   const checkLessonOutcome = async (chess: Chess, totalPlayerMoves: number) => {
@@ -252,7 +260,7 @@ export function EndgamesModule() {
         offline?: boolean;
         reason?: string;
         data?: SyzygyResult | null;
-      }>(`/api/endgames/syzygy?fen=${encodeURIComponent(fen())}`, { signal: ac.signal });
+      }>(`/api/endgames/syzygy?fen=${encodeURIComponent(fen())}&lang=${lang()}`, { signal: ac.signal });
       if (disposed || ac.signal.aborted || session !== lessonSessionId) return;
       setSyzygy(res);
       if (res.data?.moves?.[0]) {
@@ -276,21 +284,18 @@ export function EndgamesModule() {
 
   return (
     <div class="space-y-3">
-      {/* Whisper-quiet 28px inline category filter pills — ZERO double-nested DuPrettyTabs! */}
+      {/* Sleek borderless underline sub-tabs (eliminates double stacked dark pill bar) */}
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <fieldset
-          aria-label={tr('Endgame categories', 'Categorías de finales')}
-          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
+        <div role="tablist" aria-label={tr('Endgame categories', 'Categorías de finales')} class="dc-subtabs">
           <For each={categories()}>
             {(cat) => {
               const active = () => category() === cat.id;
               return (
                 <button
                   type="button"
-                  class="dc-toggle-pill shrink-0 whitespace-nowrap"
-                  data-active={active() ? 'true' : 'false'}
-                  aria-pressed={active() ? 'true' : 'false'}
+                  role="tab"
+                  class="dc-subtab"
+                  aria-selected={active() ? 'true' : 'false'}
                   onClick={() => setCategory(cat.id)}
                 >
                   {cat.label}
@@ -298,9 +303,12 @@ export function EndgamesModule() {
               );
             }}
           </For>
-        </fieldset>
+        </div>
 
-        <span class="rounded-[7px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-secondary)] tabular-nums">
+        <span
+          class="rounded-[7px] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-secondary)] tabular-nums"
+          style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
+        >
           {tr('Mastered', 'Dominados')}{' '}
           <strong class="ml-0.5 text-[var(--accent)]">
             <DuRollingNumber value={completedCount()} /> / {lessons().length}
@@ -309,8 +317,11 @@ export function EndgamesModule() {
       </div>
 
       <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-        {/* Lesson List Sidebar — Tonal Elevation, Zero Wireframe */}
-        <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-2 max-h-[590px] overflow-y-auto space-y-0.5 xl:col-span-3">
+        {/* Lesson List Sidebar — Unified Tonal Row Cards */}
+        <div
+          class="block max-h-[590px] overflow-y-auto space-y-1 rounded-[13px] bg-[var(--bg-surface)] p-2 xl:col-span-3"
+          style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
+        >
           <For each={filtered()}>
             {(lesson) => {
               const isActive = () => selected()?.id === lesson.id;
@@ -318,15 +329,16 @@ export function EndgamesModule() {
                 <button
                   type="button"
                   onClick={() => selectLesson(lesson)}
+                  data-active={isActive() ? 'true' : 'false'}
                   aria-pressed={isActive() ? 'true' : 'false'}
-                  class={`flex h-auto w-full flex-col items-start gap-0.5 rounded-[9px] border-0 px-3 py-2 text-left transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] cursor-pointer ${
-                    isActive()
-                      ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                      : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                  }`}
+                  class="dc-row-card flex h-auto w-full flex-col items-start gap-0.5 text-left cursor-pointer"
+                  style={{
+                    padding: '8px 10px',
+                    background: isActive() ? undefined : 'transparent',
+                  }}
                 >
                   <div class="flex w-full min-w-0 items-center justify-between gap-2">
-                    <span class="block min-w-0 flex-1 truncate text-[13px] font-medium leading-[1.35]">
+                    <span class="block min-w-0 flex-1 truncate text-[13px] font-medium leading-[1.35] text-[var(--text-primary)]">
                       {lesson.title}
                     </span>
                     <Show when={lesson.completed}>
@@ -367,12 +379,22 @@ export function EndgamesModule() {
               )}
             </Show>
 
-            <div class="flex w-full flex-wrap items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-3 py-2">
+            <div
+              class="content-box surface-container-low w-full"
+              style={{
+                padding: '8px 12px',
+                'flex-direction': 'row',
+                'flex-wrap': 'wrap',
+                'align-items': 'center',
+                'justify-content': 'space-between',
+                gap: '8px',
+              }}
+            >
               <div class="flex items-center gap-2">
                 <span class="text-[11.5px] font-medium text-[var(--text-secondary)]">Stockfish</span>
                 <fieldset
                   aria-label={tr('Stockfish endgame strength', 'Fuerza de Stockfish')}
-                  class="inline-flex items-center gap-0.5 rounded-[8px] bg-[var(--bg-elevated)] p-0.5 border-0 m-0 min-w-0"
+                  class="dc-toggle-group"
                 >
                   <For each={STOCKFISH_LEVELS}>
                     {(lvl) => {
@@ -381,13 +403,10 @@ export function EndgamesModule() {
                         <button
                           type="button"
                           title={tr(lvl.titleEn, lvl.titleEs)}
+                          class="dc-toggle-chip tabular-nums"
+                          data-active={isSelected() ? 'true' : 'false'}
                           aria-pressed={isSelected() ? 'true' : 'false'}
                           onClick={() => setBotElo(lvl.elo)}
-                          class={`h-7 rounded-[6px] px-2 text-[11.5px] font-medium tabular-nums cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                            isSelected()
-                              ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                              : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
                         >
                           {lvl.label}
                         </button>
@@ -404,9 +423,9 @@ export function EndgamesModule() {
                     const s = selected();
                     if (s) selectLesson(s);
                   }}
-                  class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
                 >
-                  <RotateCcw class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                  <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{tr('Reset', 'Reiniciar')}</span>
                 </button>
                 <button
@@ -415,9 +434,9 @@ export function EndgamesModule() {
                     const s = selected();
                     if (s) openInAnalysis({ fen: fen(), title: s.title });
                   }}
-                  class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
                 >
-                  <Microscope class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                  <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{tr('Analyze', 'Analizar')}</span>
                 </button>
               </div>
@@ -430,7 +449,7 @@ export function EndgamesModule() {
           <Show when={selected()}>
             {(lesson) => (
               <>
-                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3">
+                <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
                   <div class="flex items-center justify-between gap-2">
                     <span class="inline-flex items-center gap-1.5 rounded-[7px] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent)]">
                       <Crown class="h-3.5 w-3.5" aria-hidden="true" />
@@ -452,9 +471,9 @@ export function EndgamesModule() {
                     {lesson().summary}
                   </p>
 
-                  <div class="rounded-[10px] bg-[var(--bg-elevated)] p-3 space-y-1">
+                  <div class="dc-row-card space-y-1">
                     <div class="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--accent)]">
-                      <Sparkles class="h-3.5 w-3.5" aria-hidden="true" />
+                      <Lightbulb class="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{tr('Key technique', 'Idea técnica clave')}</span>
                     </div>
                     <p class="text-[12.5px] text-[var(--text-primary)] m-0 leading-relaxed">
@@ -464,7 +483,7 @@ export function EndgamesModule() {
 
                   <div aria-live="polite">
                     <Show when={statusMsg()}>
-                      <div class="rounded-[10px] bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--dc-active-border)] px-3 py-2.5 text-[12.5px] text-[var(--text-primary)]">
+                      <div class="dc-row-card text-[12.5px] text-[var(--text-primary)]" data-active="true">
                         {statusMsg()}
                       </div>
                     </Show>
@@ -474,9 +493,9 @@ export function EndgamesModule() {
                     <button
                       type="button"
                       onClick={() => setHintIdx((i) => Math.min(lesson().hints.length - 1, i + 1))}
-                      class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                      class="dc-tool-btn dc-tool-btn--tonal"
                     >
-                      <HelpCircle class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                      <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
                         {hintIdx() < 0
                           ? tr('Show hint 1', 'Ver pista 1')
@@ -488,13 +507,9 @@ export function EndgamesModule() {
                       type="button"
                       disabled={loadingSyzygy()}
                       onClick={() => void querySyzygy()}
-                      class={`inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97] disabled:opacity-50 ${
+                      class={`style-7 slim rounded primary-container on-primary-container-text disabled:opacity-50 ${
                         loadingSyzygy() ? 'anim-shimmer-sweep' : ''
                       }`}
-                      style={{
-                        background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                        color: 'var(--md-sys-color-on-primary)',
-                      }}
                     >
                       <Table2 class="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
@@ -506,7 +521,7 @@ export function EndgamesModule() {
                   </div>
 
                   <Show when={hintIdx() >= 0}>
-                    <div class="rounded-[10px] bg-[var(--bg-elevated)] p-3 space-y-1.5">
+                    <div class="dc-row-card space-y-1.5">
                       <For each={lesson().hints.slice(0, hintIdx() + 1)}>
                         {(h, idx) => (
                           <div class="text-[12px] text-[var(--text-secondary)] leading-relaxed">
@@ -519,17 +534,20 @@ export function EndgamesModule() {
                       </For>
                     </div>
                   </Show>
-                </div>
+                </section>
 
                 <Show when={loadingSyzygy()}>
-                  <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5">
+                  <div class="content-box surface-container-low" style={{ padding: '14px' }}>
                     <DuMatrixThinking label={tr('Querying Syzygy tablebase…', 'Consultando Syzygy…')} />
                   </div>
                 </Show>
 
                 <Show when={syzygy()}>
                   {(syz) => (
-                    <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-2.5">
+                    <section
+                      class="content-box surface-container-low"
+                      style={{ padding: '16px', gap: '10px' }}
+                    >
                       <h4 class="text-[13px] font-semibold text-[var(--text-primary)] m-0">
                         {tr('Syzygy Tablebase (up to 7 pieces)', 'Tablebase Syzygy (hasta 7 piezas)')}
                       </h4>
@@ -575,7 +593,8 @@ export function EndgamesModule() {
                                         },
                                       ])
                                     }
-                                    class="flex w-full items-center justify-between rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 py-1.5 transition-colors cursor-pointer"
+                                    class="dc-row-card flex w-full items-center justify-between cursor-pointer"
+                                    style={{ padding: '7px 10px' }}
                                   >
                                     <span
                                       class="text-[12.5px] font-semibold text-[var(--text-primary)]"
@@ -594,7 +613,7 @@ export function EndgamesModule() {
                           </div>
                         )}
                       </Show>
-                    </div>
+                    </section>
                   )}
                 </Show>
               </>

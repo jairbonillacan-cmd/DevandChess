@@ -56,8 +56,8 @@ export const PIECE_SET_CATALOG: readonly PieceSetMeta[] = [
     id: 'inkbit',
     label: '1-Bit Ink',
     group: 'original',
-    subtitleEn: 'High-contrast dither ink',
-    subtitleEs: 'Tinta 1-bit alto contraste',
+    subtitleEn: 'Dither ink',
+    subtitleEs: 'Tinta dither',
   },
   {
     id: 'pixel',

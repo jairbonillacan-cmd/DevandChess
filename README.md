@@ -5,7 +5,7 @@
 <h1 align="center">DevandChess</h1>
 
 <p align="center">
-  A calm, local-first desktop chess analysis and training studio.
+  Local-first desktop chess analysis and training studio for Windows.
 </p>
 
 <p align="center">
@@ -33,11 +33,11 @@
 
 - **Multi-Tab Analysis Studio** — Open and compare multiple games or positions side by side, import/export PGN and FEN, edit positions visually, inspect Masters & Lichess opening explorer win/draw/loss bars, and annotate moves with NAG glyphs and comments.
 - **Triple Engine Support** — Run **Stockfish 19** (CPU NNUE), **Leela Chess Zero** (DirectML GPU or CPU-DNNL), and **Maia-3** (ONNX human-calibrated predictions across 600–2600 Elo) in parallel over a local WebSocket, or register any custom UCI engine.
-- **Effortless Offline Customization** — Choose from **12 one-click presets** (6 Original graphic editions + 6 Classic looks), **20 offline SVG piece sets** (240 bundled SVGs, including 1-Bit Ink, Pixel, Bauhaus, Monograph, Riohacha, and Spatial), **28 curated board themes** (including 10 textured artisan editions: 1-Bit Mac dither, Print Grain, Pocket LCD, Rose Press, Copper Engraving, Risograph, Blueprint, CRT Phosphor, Bauhaus Grid, and Kyoto Tatami), and **19 Light/Dark UI palettes**, with configurable coordinates, animation speed, highlights, and synthesized audio.
+- **Offline Board & Piece Customization** — Choose from **12 one-click presets** (6 Original graphic editions + 6 Classic looks), **20 offline SVG piece sets** (240 bundled SVGs, including 1-Bit Ink, Pixel, Bauhaus, Monograph, Riohacha, and Spatial), **28 curated board themes** (including 10 textured artisan editions: 1-Bit Mac dither, Print Grain, Pocket LCD, Rose Press, Copper Engraving, Risograph, Blueprint, CRT Phosphor, Bauhaus Grid, and Kyoto Tatami), and **19 Light/Dark UI palettes**, with configurable coordinates, animation speed, highlights, and synthesized audio.
 - **50,000 Offline Puzzles & Training** — Powered locally by DuckDB Parquet (`puzzles.parquet` and 3,865 ECO openings in `eco.parquet`), with adaptive puzzles, Woodpecker cycles, Puzzle Storm, blindfold tactics, FSRS v6 spaced repetition, opening repertoires, 32 endgame drills, and board vision exercises.
 - **Sparring & Live Broadcasts** — Play rated-style sparring games against Maia-3, Stockfish, or Lc0 with optional anti-blunder hints, sync public games from Lichess or Chess.com, and follow live GM/FIDE tournament broadcasts directly into an analysis tab.
 - **PDF Reader & Diagram Scanner** — Read chess books side by side with a synced board and convert cropped or pasted (`Ctrl+V`) diagrams straight to FEN using a local ONNX CNN classifier.
-- **Bilingual `EN | ES` UI** — Instant English and Spanish interface switching plus independent algebraic notation (`K, Q, R, B, N` ↔ `R, D, T, A, C`).
+- **Bilingual `EN | ES` UI & Study Content** — Instant English and Spanish switching across the entire interface, 4 opening repertoires, 32 endgame drills, and 13 classic studies, plus synced algebraic notation (`K, Q, R, B, N` ↔ `R, D, T, A, C`).
 
 ---
 

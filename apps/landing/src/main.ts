@@ -3,25 +3,26 @@ import './styles/landing.css';
 import type { ColorScheme, ThemeId } from 'devand-ui';
 
 import {
+  ANALYSIS_TABS,
+  type AnalysisTabId,
   BOARD_THEMES,
   type BoardCategory,
   CURATED_POSITIONS,
   CURATED_PRESETS,
-  EXPLORER_PREVIEW_MOVES,
   GITHUB_LICENSE_URL,
   GITHUB_REPO_URL,
-  HERO_CAPTURE,
+  HERO_VIEWS,
+  type HeroViewId,
   type Lang,
   LOCALE_EN,
   type LocaleData,
   NAG_SYMBOLS,
   PIECE_SETS,
-  PRODUCT_CAPTURES,
 } from './data/content';
+import type { LegalTarget, Side } from './lib/chess-mini';
 import {
-  createToastHost,
+  initChoiceGroup,
   initLandingTheme,
-  initPrettyChoice,
   type LandingThemeController,
   ORDERED_THEMES,
   positionPopoverFallback,
@@ -29,9 +30,18 @@ import {
 
 const LANG_STORAGE_KEY = 'devandchess-landing-lang';
 const BOARD_CATEGORIES: readonly BoardCategory[] = ['all', 'artisan', 'classic', 'wood', 'modern', 'soft'];
+const INK_SHADOW_BOARDS = new Set([
+  'onebit',
+  'grain',
+  'pocket',
+  'rosedither',
+  'engraving',
+  'risograph',
+  'phosphor',
+]);
+const DARK_PILL_BOARDS = new Set(['onebit', 'pocket', 'rosedither', 'engraving', 'risograph']);
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
-
 const PIECE_MAP: Record<string, string> = {
   K: 'wK',
   Q: 'wQ',
@@ -47,17 +57,53 @@ const PIECE_MAP: Record<string, string> = {
   p: 'bP',
 };
 
+type InspectorTabId = 'presets' | 'boards' | 'pieces';
+
 interface AppState {
   lang: Lang;
+  heroView: HeroViewId;
   boardId: string;
   pieceSetId: string;
   presetId: string | null;
   boardCategory: BoardCategory;
+  activeInspectorTab: InspectorTabId;
+  boardsHydrated: boolean;
+  piecesHydrated: boolean;
   positionId: string;
+  boardPieces: Map<string, string>;
+  boardLastMove: readonly [string, string];
+  boardSideToMove: Side;
+  mainlineIndex: number;
+  boardEval: string;
+  boardLastSan: string;
   boardFlipped: boolean;
   showCoords: boolean;
   selectedSquare: string | null;
+  legalTargets: LegalTarget[];
+  analysisTabId: AnalysisTabId;
+  analysisSelectedMove: string;
   activeNag: string;
+}
+
+function parseFenPlacement(fen: string): Map<string, string> {
+  const squares = new Map<string, string>();
+  const rows = (fen.split(' ')[0] ?? '').split('/');
+  rows.forEach((row, rankIdx) => {
+    let fileIdx = 0;
+    for (const ch of row) {
+      const skip = Number(ch);
+      if (Number.isInteger(skip) && skip >= 1 && skip <= 8) {
+        fileIdx += skip;
+      } else {
+        const piece = PIECE_MAP[ch];
+        const file = FILES[fileIdx];
+        const rank = RANKS[rankIdx];
+        if (piece && file && rank) squares.set(`${file}${rank}`, piece);
+        fileIdx += 1;
+      }
+    }
+  });
+  return squares;
 }
 
 function loadInitialLang(): Lang {
@@ -78,7 +124,7 @@ function saveLang(lang: Lang): void {
   }
 }
 
-function escapeHtml(text: string): string {
+function esc(text: string): string {
   return text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -86,741 +132,343 @@ function escapeHtml(text: string): string {
     .replaceAll('"', '&quot;');
 }
 
-function parseFenPlacement(fen: string): Map<string, string> {
-  const squares = new Map<string, string>();
-  const placement = fen.split(' ')[0] ?? '';
-  const rows = placement.split('/');
-  rows.forEach((row, rankIdx) => {
-    let fileIdx = 0;
-    for (const ch of row) {
-      const skip = Number(ch);
-      if (Number.isInteger(skip) && skip >= 1 && skip <= 8) {
-        fileIdx += skip;
-      } else {
-        const pieceCode = PIECE_MAP[ch];
-        const file = FILES[fileIdx];
-        const rank = RANKS[rankIdx];
-        if (pieceCode && file && rank) {
-          squares.set(`${file}${rank}`, pieceCode);
-        }
-        fileIdx += 1;
-      }
-    }
-  });
-  return squares;
-}
+const GITHUB_SVG =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.16c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.33-1.76-1.33-1.76-1.09-.75.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.25 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z"/></svg>';
 
-function renderGithubSvg(): string {
-  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.16c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.33-1.76-1.33-1.76-1.09-.75.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.25 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.29c0 .32.22.7.82.58A12 12 0 0 0 12 .5Z"/></svg>`;
-}
-
-function renderChevronDownSvg(): string {
-  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
-}
+const CHEVRON_SVG =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 
 function renderSunMoonSvg(resolved: 'light' | 'dark'): string {
-  if (resolved === 'dark') {
-    return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
-  }
-  return `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`;
-}
-
-function renderWindowControlsSvg(): string {
-  return `
-    <svg width="46" height="10" viewBox="0 0 46 10" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
-      <line x1="1" y1="5" x2="9" y2="5" />
-      <rect x="19" y="1" width="8" height="8" rx="1" />
-      <line x1="37" y1="1" x2="45" y2="9" />
-      <line x1="45" y1="1" x2="37" y2="9" />
-    </svg>`;
+  return resolved === 'dark'
+    ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>'
+    : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
 }
 
 function renderBoardSwatchesHtml(state: AppState, loc: LocaleData): string {
-  const visibleBoards =
+  const list =
     state.boardCategory === 'all'
       ? BOARD_THEMES
       : BOARD_THEMES.filter((b) => b.category === state.boardCategory);
-
-  return visibleBoards
-    .map((board) => {
-      const names = loc.boardLabels[board.id] ?? { label: board.id, shortLabel: board.id };
-      return `
-      <button
-        type="button"
-        class="dc-board-swatch"
-        data-board-theme="${escapeHtml(board.id)}"
-        aria-pressed="${board.id === state.boardId ? 'true' : 'false'}"
-        title="${escapeHtml(names.label)}"
-      >
-        <span class="dc-board-swatch__mini dc-bt-${escapeHtml(board.id)}" style="--sw-light: ${board.light}; --sw-dark: ${board.dark}"></span>
-        <span class="dc-board-swatch__name">${escapeHtml(names.shortLabel)}</span>
-      </button>`;
+  return list
+    .map((b) => {
+      const names = loc.boardLabels[b.id] ?? { label: b.id, shortLabel: b.id };
+      return `<button type="button" class="dc-board-swatch" data-board-theme="${esc(b.id)}" aria-pressed="${b.id === state.boardId}" title="${esc(names.label)}"><span class="dc-board-swatch__mini dc-bt-${esc(b.id)}${b.category === 'artisan' ? ' dc-bt-artisan' : ''}" style="--sw-light:${b.light};--sw-dark:${b.dark}"></span><span class="dc-board-swatch__name">${esc(names.shortLabel)}</span></button>`;
     })
     .join('');
+}
+
+function renderPieceSwatchesHtml(activePieceSetId: string): string {
+  return PIECE_SETS.map(
+    (set) =>
+      `<button type="button" class="dc-piece-swatch" data-piece-set="${esc(set.id)}" aria-pressed="${set.id === activePieceSetId}"><span class="dc-piece-swatch__thumb"><img src="/pieces/${esc(set.id)}/wN.svg" alt="" width="22" height="22" loading="lazy" decoding="async"/></span><span translate="no">${esc(set.label)}</span></button>`
+  ).join('');
+}
+
+function renderAnalysisPanelBodyHtml(state: AppState, loc: LocaleData): string {
+  const spec = ANALYSIS_TABS.find((tab) => tab.id === state.analysisTabId) ?? ANALYSIS_TABS[0];
+  const meta = loc.analysisTabMeta[spec.id];
+
+  const enginesHtml = spec.engines
+    .map(
+      (eng) =>
+        `<div class="dc-engine-row"><span class="dc-engine-name"><span class="dc-engine-dot" style="background:var(--dc-engine-${eng.id})"></span><span translate="no">${esc(eng.name)}</span></span><span class="dc-engine-eval" translate="no">${esc(eng.evalLabel)}</span><span class="dc-engine-pv" translate="no">${esc(eng.pv)}</span></div>`
+    )
+    .join('');
+
+  const explorerRowsHtml = spec.explorerRows
+    .map(
+      (row) =>
+        `<button type="button" class="dc-explorer-row" data-explorer-move="${esc(row.san)}" aria-pressed="${state.analysisSelectedMove === row.san}"><span class="dc-explorer-san" translate="no">${esc(row.san)}</span><span class="dc-explorer-games">${esc(row.games)}</span><div class="dc-wdl-bar" aria-label="${row.whitePct}% / ${row.drawPct}% / ${row.blackPct}%"><span class="dc-wdl-bar__w" style="inline-size:${row.whitePct}%">${row.whitePct >= 20 ? `${row.whitePct}%` : ''}</span><span class="dc-wdl-bar__d" style="inline-size:${row.drawPct}%">${row.drawPct >= 20 ? `${row.drawPct}%` : ''}</span><span class="dc-wdl-bar__b" style="inline-size:${row.blackPct}%">${row.blackPct >= 20 ? `${row.blackPct}%` : ''}</span></div><span class="dc-explorer-elo">${row.avgElo}</span></button>`
+    )
+    .join('');
+
+  const nagPillsHtml = NAG_SYMBOLS.map(
+    (sym) =>
+      `<button type="button" class="dc-nag-btn" data-nag="${esc(sym)}" aria-pressed="${state.activeNag === sym}">${esc(sym)}</button>`
+  ).join('');
+
+  return `<div class="dc-engine-strip">${enginesHtml}</div><div class="dc-explorer-head"><strong>${esc(meta.explorerTitle)}</strong><span>${esc(meta.gamesCount)}</span></div><div class="dc-explorer-table">${explorerRowsHtml}</div><div class="dc-nag-bar"><div class="dc-nag-group" id="nag-preview-group" role="group" aria-label="NAG">${nagPillsHtml}</div><span class="dc-nag-status" id="nag-preview-status">${esc(loc.copy.features.nagPrefix)}: <span translate="no">${esc(state.analysisSelectedMove)}${esc(state.activeNag)}</span></span></div>`;
 }
 
 function buildAppHtml(state: AppState, loc: LocaleData, resolvedScheme: 'light' | 'dark'): string {
   const t = loc.copy;
   const lang = state.lang;
-  const darkHeroAttrs =
+  const activeHeroView = HERO_VIEWS.find((v) => v.id === state.heroView) ?? HERO_VIEWS[0];
+  const heroViewMeta = loc.heroViews[activeHeroView.id];
+  const darkAttrs =
     resolvedScheme === 'dark'
       ? 'fetchpriority="high" decoding="sync"'
       : 'fetchpriority="low" loading="lazy" decoding="async"';
-  const lightHeroAttrs =
+  const lightAttrs =
     resolvedScheme === 'light'
       ? 'fetchpriority="high" decoding="sync"'
       : 'fetchpriority="low" loading="lazy" decoding="async"';
 
   const themeSwatchesHtml = ORDERED_THEMES.map(
-    (theme) => `
-      <button
-        type="button"
-        class="color-ball"
-        data-theme-id="${escapeHtml(theme.id)}"
-        aria-label="${escapeHtml(theme.label)}"
-        aria-pressed="false"
-        title="${escapeHtml(theme.label)}"
-        style="background: ${escapeHtml(theme.swatch)}"
-      >
-        <span class="color-ball__dot-check" aria-hidden="true"></span>
-      </button>`
+    (th) =>
+      `<button type="button" class="color-ball" data-theme-id="${esc(th.id)}" aria-label="${esc(th.label)}" aria-pressed="false" title="${esc(th.label)}" style="background:${esc(th.swatch)}"><span class="color-ball__dot-check" aria-hidden="true"></span></button>`
   ).join('');
 
-  const presetsHtml = CURATED_PRESETS.map((preset) => {
-    const board = BOARD_THEMES.find((b) => b.id === preset.boardId) ?? BOARD_THEMES[0];
-    return `
-      <button
-        type="button"
-        class="dc-preset-btn"
-        data-preset-id="${escapeHtml(preset.id)}"
-        aria-pressed="${state.presetId === preset.id ? 'true' : 'false'}"
-      >
-        <span class="dc-preset-btn__preview dc-bt-${escapeHtml(board.id)}" style="--sw-light: ${board.light}; --sw-dark: ${board.dark}">
-          <img src="/pieces/${escapeHtml(preset.pieceSetId)}/wN.svg" alt="" width="28" height="28" loading="lazy" decoding="async" />
-        </span>
-        <span class="dc-preset-btn__name">${escapeHtml(loc.presetLabels[preset.id] ?? preset.id)}</span>
-      </button>`;
+  const heroViewButtonsHtml = HERO_VIEWS.map(
+    (v) =>
+      `<button type="button" class="pretty-choice ${v.id === state.heroView ? 'is-selected' : ''}" data-value="${esc(v.id)}" aria-pressed="${v.id === state.heroView}">${esc(loc.heroViews[v.id].label)}</button>`
+  ).join('');
+
+  const presetsHtml = CURATED_PRESETS.map((p) => {
+    const b = BOARD_THEMES.find((x) => x.id === p.boardId) ?? BOARD_THEMES[0];
+    return `<button type="button" class="dc-preset-btn" data-preset-id="${esc(p.id)}" aria-pressed="${state.presetId === p.id}"><span class="dc-preset-btn__preview dc-bt-${esc(b.id)}${b.category === 'artisan' ? ' dc-bt-artisan' : ''}" style="--sw-light:${b.light};--sw-dark:${b.dark}"><img src="/pieces/${esc(p.pieceSetId)}/wN.svg" alt="" width="26" height="26" loading="lazy" decoding="async"/></span><span class="dc-preset-btn__name">${esc(loc.presetLabels[p.id] ?? p.id)}</span></button>`;
   }).join('');
 
   const categoriesHtml = BOARD_CATEGORIES.map(
-    (cat) => `
-      <button
-        type="button"
-        class="dc-cat-pill"
-        data-board-category="${cat}"
-        aria-pressed="${state.boardCategory === cat ? 'true' : 'false'}"
-      >${escapeHtml(t.customizer.categories[cat])}</button>`
-  ).join('');
-
-  const pieceSwatchesHtml = PIECE_SETS.map(
-    (set) => `
-      <button
-        type="button"
-        class="dc-piece-swatch"
-        data-piece-set="${escapeHtml(set.id)}"
-        aria-pressed="${set.id === state.pieceSetId ? 'true' : 'false'}"
-      >
-        <span class="dc-piece-swatch__thumb">
-          <img src="/pieces/${escapeHtml(set.id)}/wN.svg" alt="" width="24" height="24" loading="lazy" decoding="async" />
-        </span>
-        <span>${escapeHtml(set.label)}</span>
-      </button>`
+    (cat) =>
+      `<button type="button" class="dc-cat-pill" data-board-category="${cat}" aria-pressed="${state.boardCategory === cat}">${esc(t.customizer.categories[cat])}</button>`
   ).join('');
 
   const positionChoicesHtml = CURATED_POSITIONS.map(
-    (pos) => `
-      <button
-        type="button"
-        class="pretty-choice ${pos.id === state.positionId ? 'is-selected' : ''}"
-        data-value="${escapeHtml(pos.id)}"
-        aria-pressed="${pos.id === state.positionId ? 'true' : 'false'}"
-      >${escapeHtml(loc.positionMeta[pos.id]?.label ?? pos.id)}</button>`
+    (pos) =>
+      `<button type="button" class="pretty-choice ${pos.id === state.positionId ? 'is-selected' : ''}" data-value="${esc(pos.id)}" aria-pressed="${pos.id === state.positionId}">${esc(loc.positionMeta[pos.id]?.label ?? pos.id)}</button>`
   ).join('');
 
-  const explorerRowsHtml = EXPLORER_PREVIEW_MOVES.map(
-    (row) => `
-      <div class="dc-explorer-row">
-        <span class="dc-explorer-san">${escapeHtml(row.san)}</span>
-        <span class="dc-explorer-games">${escapeHtml(row.games)}</span>
-        <div class="dc-wdl-bar" aria-label="${row.whitePct}% / ${row.drawPct}% / ${row.blackPct}%">
-          <span class="dc-wdl-bar__w" style="inline-size: ${row.whitePct}%">${row.whitePct}%</span>
-          <span class="dc-wdl-bar__d" style="inline-size: ${row.drawPct}%">${row.drawPct}%</span>
-          <span class="dc-wdl-bar__b" style="inline-size: ${row.blackPct}%">${row.blackPct}%</span>
-        </div>
-        <span class="dc-explorer-elo">${row.avgElo}</span>
-      </div>`
+  const analysisTabsHtml = ANALYSIS_TABS.map(
+    (tab) =>
+      `<button type="button" role="tab" id="analysis-tab-${esc(tab.id)}" class="dc-mini-tab" data-tab="${esc(tab.id)}" aria-selected="${state.analysisTabId === tab.id}">${esc(loc.analysisTabMeta[tab.id].label)}</button>`
   ).join('');
 
-  const nagPillsHtml = NAG_SYMBOLS.map(
-    (sym) => `
-      <button
-        type="button"
-        class="dc-nag-btn"
-        data-nag="${escapeHtml(sym)}"
-        aria-pressed="${state.activeNag === sym ? 'true' : 'false'}"
-      >${escapeHtml(sym)}</button>`
-  ).join('');
+  const analysisPointsHtml = t.features.analysisPoints
+    .map((p) => `<li><strong>${esc(p.lead)}</strong> ${esc(p.text)}</li>`)
+    .join('');
 
   const trainingRowsHtml = loc.trainingItems
     .map(
-      (item) => `
-      <div class="dc-ledger__row">
-        <div class="dc-ledger__top">
-          <span class="dc-ledger__title">${escapeHtml(item.title)}</span>
-          <span class="dc-ledger__meta">${escapeHtml(item.meta)}</span>
-        </div>
-        <p class="dc-ledger__detail">${escapeHtml(item.detail)}</p>
-      </div>`
+      (item) =>
+        `<div class="dc-ledger__row"><div class="dc-ledger__top"><span class="dc-ledger__title">${esc(item.title)}</span><span class="dc-ledger__meta" translate="no">${esc(item.meta)}</span></div><p class="dc-ledger__detail">${esc(item.detail)}</p></div>`
     )
     .join('');
 
   const specRowsHtml = loc.architectureSpecs
-    .map(
-      (row) => `
-      <div class="dc-spec-row">
-        <dt>${escapeHtml(row.label)}</dt>
-        <dd>${escapeHtml(row.value)}</dd>
-      </div>`
-    )
+    .map((row) => `<div class="dc-spec-row"><dt>${esc(row.label)}</dt><dd>${esc(row.value)}</dd></div>`)
     .join('');
 
-  const capturesHtml = PRODUCT_CAPTURES.map((cap, idx) => {
-    const capLoc = loc.captures[idx] ?? LOCALE_EN.captures[idx];
-    return `
-      <figure class="dc-capture-figure">
-        <div class="dc-capture-mat">
-          <picture class="dc-picture dc-img-dark">
-            <source type="image/webp" srcset="${escapeHtml(cap.srcDarkWebp)}" />
-            <img
-              src="${escapeHtml(cap.srcDark)}"
-              alt="${escapeHtml(capLoc.alt)}"
-              width="1440"
-              height="900"
-              loading="lazy"
-              decoding="async"
-            />
-          </picture>
-          <picture class="dc-picture dc-img-light">
-            <source type="image/webp" srcset="${escapeHtml(cap.srcLightWebp)}" />
-            <img
-              src="${escapeHtml(cap.srcLight)}"
-              alt="${escapeHtml(capLoc.alt)}"
-              width="1440"
-              height="900"
-              loading="lazy"
-              decoding="async"
-            />
-          </picture>
-        </div>
-        <figcaption class="dc-capture-caption">
-          <strong>${escapeHtml(capLoc.title)}</strong>
-          <span>${escapeHtml(capLoc.caption)}</span>
-        </figcaption>
-      </figure>`;
-  }).join('');
-
-  const currentAlphaItemsHtml = t.changelog.currentItems
-    .map((item) => `<li>${escapeHtml(item)}</li>`)
-    .join('');
-
+  const currentAlphaItemsHtml = t.changelog.currentItems.map((item) => `<li>${esc(item)}</li>`).join('');
   const roadmapItemsHtml = t.changelog.roadmapItems
     .map(
-      (item) => `
-      <li class="dc-roadmap-item">
-        <strong>${escapeHtml(item.title)}</strong>
-        <span>${escapeHtml(item.detail)}</span>
-      </li>`
+      (item) =>
+        `<li class="dc-roadmap-item"><strong>${esc(item.title)}</strong><span>${esc(item.detail)}</span></li>`
     )
     .join('');
 
-  const c1PointsHtml = t.chapters.c1Points
-    .map((p) => `<li><strong>${escapeHtml(p.lead)}</strong> ${escapeHtml(p.text)}</li>`)
-    .join('');
-
-  const c2PointsHtml = t.chapters.c2Points
-    .map((p) => `<li><strong>${escapeHtml(p.lead)}</strong> ${escapeHtml(p.text)}</li>`)
-    .join('');
-
-  const c3PointsHtml = t.chapters.c3Points
-    .map((p) => `<li><strong>${escapeHtml(p.lead)}</strong> ${escapeHtml(p.text)}</li>`)
-    .join('');
-
-  const sfPv = loc.sfPv;
-  const lc0Pv = loc.lc0Pv;
-  const maiaPv = '4. c3 (44%) · 4. O-O (29%) · 4. d3 (18%)';
+  const activeBoardLabel = loc.boardLabels[state.boardId]?.label ?? state.boardId;
+  const activePieceLabel = PIECE_SETS.find((p) => p.id === state.pieceSetId)?.label ?? state.pieceSetId;
 
   return `
-    <a class="dc-skip-link" href="#content">${escapeHtml(t.skipToContent)}</a>
-
+    <a class="dc-skip-link" href="#content">${esc(t.skipToContent)}</a>
     <header class="dc-header" id="site-header">
       <div class="dc-wrap dc-header__inner">
         <a class="dc-brand" href="#top" aria-label="DevandChess">
-          <picture class="dc-brand__picture">
-            <source type="image/webp" srcset="/media/devandchess-logo-64.webp" />
-            <img
-              class="dc-brand__logo"
-              src="/media/devandchess-logo-64.png"
-              alt=""
-              width="28"
-              height="28"
-              decoding="async"
-            />
-          </picture>
-          <span class="dc-brand__wordmark">DevandChess</span>
-          <span class="dc-alpha-tag">${escapeHtml(t.nav.alphaBadge)}</span>
+          <picture class="dc-brand__picture"><source type="image/webp" srcset="/media/devandchess-logo-64.webp"/><img class="dc-brand__logo" src="/media/devandchess-logo-64.png" alt="" width="24" height="24" decoding="async"/></picture>
+          <span class="dc-brand__wordmark" translate="no">DevandChess</span>
+          <span class="dc-brand__ver" translate="no">v0.1</span>
         </a>
-
-        <nav class="dc-nav" aria-label="${escapeHtml(t.nav.ariaLabel)}">
-          <a class="dc-nav__link" href="#features">${escapeHtml(t.nav.features)}</a>
-          <a class="dc-nav__link" href="#customize">${escapeHtml(t.nav.customize)}</a>
-          <a class="dc-nav__link" href="#changelog">${escapeHtml(t.nav.changelog)}</a>
+        <nav class="dc-nav" aria-label="${esc(t.nav.ariaLabel)}">
+          <a class="dc-nav__link" href="#features">${esc(t.nav.workbench)}</a>
+          <a class="dc-nav__link" href="#customize">${esc(t.nav.atelier)}</a>
+          <a class="dc-nav__link" href="#changelog">${esc(t.nav.alpha)}</a>
         </nav>
-
         <div class="dc-header__actions">
-          <div class="dc-lang-switch" role="group" aria-label="${escapeHtml(t.nav.langLabel)}">
-            <button
-              type="button"
-              class="dc-lang-switch__btn"
-              data-lang-option="en"
-              aria-pressed="${lang === 'en' ? 'true' : 'false'}"
-            >EN</button>
-            <button
-              type="button"
-              class="dc-lang-switch__btn"
-              data-lang-option="es"
-              aria-pressed="${lang === 'es' ? 'true' : 'false'}"
-            >ES</button>
+          <div class="dc-lang-switch" role="group" aria-label="${esc(t.nav.langLabel)}">
+            <button type="button" class="dc-lang-switch__btn" data-lang-option="en" aria-pressed="${lang === 'en'}">EN</button>
+            <button type="button" class="dc-lang-switch__btn" data-lang-option="es" aria-pressed="${lang === 'es'}">ES</button>
           </div>
-
-          <button
-            type="button"
-            id="btn-theme-popover"
-            class="dc-theme-trigger"
-            popovertarget="theme-studio-popover"
-            aria-expanded="false"
-            aria-label="${escapeHtml(t.nav.themeButtonLabel)}"
-          >
+          <button type="button" id="btn-theme-popover" class="dc-theme-trigger" popovertarget="theme-studio-popover" aria-expanded="false" aria-label="${esc(t.nav.themeButtonLabel)}">
             <span class="dc-theme-trigger__dot" id="active-theme-dot" aria-hidden="true"></span>
             <span class="dc-theme-trigger__label" id="active-theme-label">Obsidian</span>
           </button>
-
-          <button
-            type="button"
-            id="btn-toggle-scheme"
-            class="dc-icon-btn"
-            aria-label="${escapeHtml(t.nav.switchToLight)}"
-          ></button>
-
-          <a
-            class="dc-github-link"
-            href="${GITHUB_REPO_URL}"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="DevandChess GitHub"
-          >
-            ${renderGithubSvg()}
-            <span class="dc-github-link__text">${escapeHtml(t.nav.githubLabel)}</span>
-          </a>
+          <button type="button" id="btn-toggle-scheme" class="dc-icon-btn" aria-label="${esc(t.nav.switchToLight)}"></button>
+          <a class="dc-icon-btn" href="${GITHUB_REPO_URL}" target="_blank" rel="noopener noreferrer" aria-label="DevandChess GitHub">${GITHUB_SVG}</a>
         </div>
       </div>
-
       <div id="theme-studio-popover" class="dc-theme-popover" popover="auto">
         <div class="dc-theme-popover__head">
-          <span class="dc-theme-popover__title">${escapeHtml(t.nav.themePopoverTitle)}</span>
+          <span class="dc-theme-popover__title">${esc(t.nav.themePopoverTitle)}</span>
           <span class="dc-theme-popover__active" id="popover-theme-status">Obsidian</span>
         </div>
-
         <div class="dc-theme-popover__scheme">
-          <fieldset
-            id="scheme-choice-group"
-            class="pretty-choice-group"
-            aria-label="${escapeHtml(t.nav.themePopoverTitle)}"
-            style="border: none; margin: 0"
-          >
-            <button type="button" class="pretty-choice" data-value="dark" aria-pressed="true">${escapeHtml(t.nav.schemeDark)}</button>
-            <button type="button" class="pretty-choice" data-value="light" aria-pressed="false">${escapeHtml(t.nav.schemeLight)}</button>
-            <button type="button" class="pretty-choice" data-value="system" aria-pressed="false">${escapeHtml(t.nav.schemeSystem)}</button>
+          <fieldset id="scheme-choice-group" class="pretty-choice-group" aria-label="${esc(t.nav.themePopoverTitle)}" style="border:none;margin:0">
+            <button type="button" class="pretty-choice" data-value="dark" aria-pressed="true">${esc(t.nav.schemeDark)}</button>
+            <button type="button" class="pretty-choice" data-value="light" aria-pressed="false">${esc(t.nav.schemeLight)}</button>
+            <button type="button" class="pretty-choice" data-value="system" aria-pressed="false">${esc(t.nav.schemeSystem)}</button>
           </fieldset>
         </div>
-
-        <fieldset
-          id="header-theme-grid"
-          class="theme-picker-grid"
-          aria-label="${escapeHtml(t.nav.themePopoverTitle)}"
-          style="border: none; padding: 0; margin: 0"
-        >
-          ${themeSwatchesHtml}
-        </fieldset>
+        <fieldset id="header-theme-grid" class="theme-picker-grid" aria-label="${esc(t.nav.themePopoverTitle)}" style="border:none;padding:0;margin:0">${themeSwatchesHtml}</fieldset>
       </div>
     </header>
-
     <main id="content">
       <section id="top" class="dc-hero">
         <div class="dc-wrap">
-          <div class="dc-hero__copy">
-            <p class="dc-hero__meta">${escapeHtml(t.hero.releaseMeta)}</p>
-            <h1 class="dc-hero__title">${escapeHtml(t.hero.title).replace('local-first', '<span class="dc-nowrap">local-first</span>')}</h1>
-            <p class="dc-hero__lead">${escapeHtml(t.hero.lead)}</p>
-            <div class="dc-hero__actions">
-              <div class="btn-split" id="hero-download-split">
-                <button type="button" class="btn-split__main" id="btn-open-quickstart">
-                  <span>${escapeHtml(t.hero.primaryCta)}</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn-split__toggle"
-                  id="btn-split-menu-toggle"
-                  popovertarget="hero-split-menu"
-                  aria-label="${escapeHtml(t.hero.splitToggleLabel)}"
-                  aria-expanded="false"
-                >
-                  ${renderChevronDownSvg()}
-                </button>
-                <div id="hero-split-menu" class="btn-split__menu" popover="auto">
-                  <div focusgroup="menu">
-                    <button type="button" class="btn-split__option" data-split-action="quickstart">
-                      ${escapeHtml(t.hero.splitSetup)}
-                    </button>
-                    <button type="button" class="btn-split__option" data-split-action="source">
-                      ${escapeHtml(t.hero.splitSource)}
-                    </button>
-                    <button type="button" class="btn-split__option" data-split-action="changelog">
-                      ${escapeHtml(t.hero.splitChangelog)}
-                    </button>
+          <div class="dc-hero__head">
+            <h1 class="dc-hero__title">${esc(t.hero.title)}</h1>
+            <div class="dc-hero__aside">
+              <p class="dc-hero__lead">${esc(t.hero.lead)}</p>
+              <div class="dc-hero__cta-row">
+                <div class="btn-split" id="hero-download-split">
+                  <button type="button" class="btn-split__main" id="btn-open-quickstart"><span>${esc(t.hero.primaryCta)}</span></button>
+                  <button type="button" class="btn-split__toggle" id="btn-split-menu-toggle" popovertarget="hero-split-menu" aria-label="${esc(t.hero.splitToggleLabel)}" aria-expanded="false">${CHEVRON_SVG}</button>
+                  <div id="hero-split-menu" class="btn-split__menu" popover="auto">
+                    <div focusgroup="menu">
+                      <button type="button" class="btn-split__option" data-split-action="quickstart">${esc(t.hero.splitSetup)}</button>
+                      <button type="button" class="btn-split__option" data-split-action="changelog">${esc(t.hero.splitChangelog)}</button>
+                    </div>
                   </div>
                 </div>
+                <span class="dc-hero__meta-line">${esc(t.hero.metaLinkPrefix)} <a class="dc-hero__meta-link" href="${GITHUB_REPO_URL}" target="_blank" rel="noopener noreferrer">${esc(t.hero.metaLinkText)}</a></span>
               </div>
-
-              <a
-                class="dc-ghost-btn"
-                href="${GITHUB_REPO_URL}"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                ${renderGithubSvg()}
-                <span>${escapeHtml(t.hero.secondaryCta)}</span>
-              </a>
             </div>
           </div>
-
           <div class="dc-hero__stage">
-            <div class="dc-app-mat">
-              <div class="dc-app-window">
-                <div class="dc-app-window__bar">
-                  <span class="dc-app-window__title">
-                    <picture class="dc-inline-picture">
-                      <source type="image/webp" srcset="/media/devandchess-logo-64.webp" />
-                      <img src="/media/devandchess-logo-64.png" alt="" width="16" height="16" decoding="async" />
-                    </picture>
-                    <span>${escapeHtml(t.hero.windowCaption)}</span>
-                  </span>
-                  <span class="dc-app-window__controls">${renderWindowControlsSvg()}</span>
-                </div>
-                <div class="dc-app-window__screen">
-                  <picture class="dc-picture dc-img-dark">
-                    <source type="image/webp" srcset="${HERO_CAPTURE.srcDarkWebp}" />
-                    <img
-                      class="dc-app-window__img"
-                      src="${HERO_CAPTURE.srcDark}"
-                      alt="${escapeHtml(loc.heroAlt)}"
-                      width="1440"
-                      height="900"
-                      ${darkHeroAttrs}
-                    />
-                  </picture>
-                  <picture class="dc-picture dc-img-light">
-                    <source type="image/webp" srcset="${HERO_CAPTURE.srcLightWebp}" />
-                    <img
-                      class="dc-app-window__img"
-                      src="${HERO_CAPTURE.srcLight}"
-                      alt="${escapeHtml(loc.heroAlt)}"
-                      width="1440"
-                      height="900"
-                      ${lightHeroAttrs}
-                    />
-                  </picture>
-                </div>
+            <div class="dc-stage-frame">
+              <div class="dc-stage-bar">
+                <fieldset id="hero-view-group" class="pretty-choice-group" aria-label="${esc(t.hero.viewSwitcherLabel)}" style="border:none;margin:0">${heroViewButtonsHtml}</fieldset>
+                <span class="dc-stage-caption" id="hero-stage-caption">${esc(heroViewMeta.caption)}</span>
+              </div>
+              <div class="dc-stage-screen">
+                <picture class="dc-picture dc-img-dark"><source id="hero-dark-webp" type="image/webp" srcset="${esc(activeHeroView.srcDarkWebp)}"/><img id="hero-dark-img" class="dc-stage-img" src="${esc(activeHeroView.srcDark)}" alt="${esc(heroViewMeta.alt)}" width="1440" height="900" ${darkAttrs}/></picture>
+                <picture class="dc-picture dc-img-light"><source id="hero-light-webp" type="image/webp" srcset="${esc(activeHeroView.srcLightWebp)}"/><img id="hero-light-img" class="dc-stage-img" src="${esc(activeHeroView.srcLight)}" alt="${esc(heroViewMeta.alt)}" width="1440" height="900" ${lightAttrs}/></picture>
               </div>
             </div>
           </div>
         </div>
       </section>
-
       <section id="customize" class="dc-section dc-section--surface">
         <div class="dc-wrap">
           <div class="dc-section__head">
-            <h2 class="dc-section__title">${escapeHtml(t.customizer.title)}</h2>
-            <p class="dc-section__desc">${escapeHtml(t.customizer.desc)}</p>
+            <h2 class="dc-section__title">${esc(t.customizer.title)}</h2>
+            <p class="dc-section__desc">${esc(t.customizer.desc)}</p>
           </div>
-
-          <div class="dc-presets-block">
-            <div class="dc-block-head">
-              <span class="dc-block-head__label">${escapeHtml(t.customizer.presetsLabel)}</span>
-              <span class="dc-block-head__meta">${escapeHtml(t.customizer.presetsHint)}</span>
-            </div>
-            <div class="dc-presets-grid" id="preset-grid">
-              ${presetsHtml}
-            </div>
-          </div>
-
-          <div class="dc-customizer">
+          <div class="dc-atelier">
             <div class="dc-board-column">
-              <div class="dc-board-mat">
-                <div
-                  id="live-board"
-                  class="dc-board-shell ${state.showCoords ? '' : 'hide-coords'}"
-                  role="grid"
-                  aria-label="DevandChess interactive board"
-                ></div>
-              </div>
-
+              <div class="dc-board-mat"><div id="live-board" class="dc-board-shell ${state.showCoords ? '' : 'hide-coords'}" role="group" aria-label="DevandChess interactive board"></div></div>
               <div class="dc-board-meta">
-                <span><strong id="board-pos-eco"></strong></span>
-                <span id="board-pos-eval"></span>
+                <span class="dc-board-meta__left"><strong id="board-pos-eco" translate="no"></strong><span>·</span><span id="board-move-status"></span></span>
+                <span class="dc-board-meta__eval" id="board-pos-eval" translate="no"></span>
               </div>
-
               <div class="dc-board-controls">
-                <fieldset
-                  id="position-choice-group"
-                  class="pretty-choice-group"
-                  aria-label="${escapeHtml(t.customizer.positionLabel)}"
-                  style="border: none; margin: 0"
-                >
-                  ${positionChoicesHtml}
-                </fieldset>
-
-                <div class="dc-board-actions-row">
-                  <label class="du-switch">
-                    <input
-                      id="toggle-board-coords"
-                      type="checkbox"
-                      switch
-                      ${state.showCoords ? 'checked' : ''}
-                      class="du-switch__input du-switch-fallback"
-                    />
-                    <span>${escapeHtml(t.customizer.coordsLabel)}</span>
-                  </label>
-
-                  <span class="dc-block-head__meta" id="customizer-square-note">
-                    ${escapeHtml(state.selectedSquare ? t.customizer.selectedSquare(state.selectedSquare) : t.customizer.clickSquareHint)}
-                  </span>
-
-                  <button type="button" id="btn-flip-board" class="style-7 slim">
-                    ${escapeHtml(t.customizer.flipLabel)}
-                  </button>
+                <fieldset id="position-choice-group" class="pretty-choice-group" aria-label="${esc(t.customizer.positionLabel)}" style="border:none;margin:0">${positionChoicesHtml}</fieldset>
+                <div class="dc-board-toolbar">
+                  <div class="dc-board-toolbar__btns">
+                    <button type="button" id="btn-step-move" class="style-7 slim">${esc(t.customizer.stepLabel)}</button>
+                    <button type="button" id="btn-reset-board" class="style-7 slim">${esc(t.customizer.resetLabel)}</button>
+                    <button type="button" id="btn-flip-board" class="style-7 slim">${esc(t.customizer.flipLabel)}</button>
+                  </div>
+                  <label class="du-switch" for="toggle-board-coords"><input id="toggle-board-coords" type="checkbox" switch ${state.showCoords ? 'checked' : ''} class="du-switch__input du-switch-fallback"/><span>${esc(t.customizer.coordsLabel)}</span></label>
                 </div>
               </div>
             </div>
-
-            <div class="dc-customizer-panel">
-              <div class="dc-control-group">
-                <div class="dc-block-head">
-                  <span class="dc-block-head__label">${escapeHtml(t.customizer.boardsLabel)}</span>
-                  <span class="dc-block-head__meta" id="active-board-name"></span>
+            <div class="dc-inspector">
+              <div class="dc-inspector__head">
+                <div class="dc-tablist" id="atelier-tablist" role="tablist" aria-label="${esc(t.customizer.tabsLabel)}">
+                  <button type="button" role="tab" id="tab-presets" class="dc-tab" data-tab="presets" aria-selected="${state.activeInspectorTab === 'presets'}">${esc(t.customizer.tabPresets)}</button>
+                  <button type="button" role="tab" id="tab-boards" class="dc-tab" data-tab="boards" aria-selected="${state.activeInspectorTab === 'boards'}">${esc(t.customizer.tabBoards)}</button>
+                  <button type="button" role="tab" id="tab-pieces" class="dc-tab" data-tab="pieces" aria-selected="${state.activeInspectorTab === 'pieces'}">${esc(t.customizer.tabPieces)}</button>
                 </div>
-
-                <div class="dc-cat-bar" id="board-category-bar" role="group" aria-label="${escapeHtml(t.customizer.boardsLabel)}">
-                  ${categoriesHtml}
-                </div>
-
-                <div class="dc-board-swatches" id="board-theme-grid">
-                  ${renderBoardSwatchesHtml(state, loc)}
-                </div>
+                <span class="dc-inspector__summary" id="atelier-active-summary">${esc(activeBoardLabel)} · <span translate="no">${esc(activePieceLabel)}</span></span>
               </div>
-
-              <div class="dc-control-group">
-                <div class="dc-block-head">
-                  <span class="dc-block-head__label">${escapeHtml(t.customizer.piecesLabel)}</span>
-                  <span class="dc-block-head__meta" id="active-piece-name"></span>
-                </div>
-
-                <div class="dc-piece-swatches" id="piece-set-grid">
-                  ${pieceSwatchesHtml}
-                </div>
-              </div>
+              <div id="panel-presets" class="dc-tabpanel" role="tabpanel" aria-labelledby="tab-presets" ${state.activeInspectorTab === 'presets' ? '' : 'hidden'}><div class="dc-presets-grid" id="preset-grid">${presetsHtml}</div></div>
+              <div id="panel-boards" class="dc-tabpanel" role="tabpanel" aria-labelledby="tab-boards" ${state.activeInspectorTab === 'boards' ? '' : 'hidden'}><div class="dc-boards-pane"><div class="dc-cat-bar" id="board-category-bar" role="group" aria-label="${esc(t.customizer.tabBoards)}">${categoriesHtml}</div><div class="dc-board-swatches" id="board-theme-grid">${state.boardsHydrated ? renderBoardSwatchesHtml(state, loc) : ''}</div></div></div>
+              <div id="panel-pieces" class="dc-tabpanel" role="tabpanel" aria-labelledby="tab-pieces" ${state.activeInspectorTab === 'pieces' ? '' : 'hidden'}><div class="dc-piece-swatches" id="piece-set-grid">${state.piecesHydrated ? renderPieceSwatchesHtml(state.pieceSetId) : ''}</div></div>
             </div>
           </div>
         </div>
       </section>
-
       <section id="features" class="dc-section">
         <div class="dc-wrap">
           <div class="dc-section__head">
-            <h2 class="dc-section__title">${escapeHtml(t.chapters.sectionTitle)}</h2>
-            <p class="dc-section__desc">${escapeHtml(t.chapters.sectionDesc)}</p>
+            <h2 class="dc-section__title">${esc(t.features.sectionTitle)}</h2>
+            <p class="dc-section__desc">${esc(t.features.sectionDesc)}</p>
           </div>
-
-          <div class="dc-chapters">
-            <article class="dc-chapter">
-              <div class="dc-chapter__copy">
-                <h3 class="dc-chapter__title">${escapeHtml(t.chapters.c1Title)}</h3>
-                <p class="dc-chapter__body">${escapeHtml(t.chapters.c1Body)}</p>
-                <ul class="dc-chapter__points">${c1PointsHtml}</ul>
-              </div>
-
-              <div class="dc-chapter__visual">
-                <div class="dc-panel-surface">
-                  <div class="dc-tabs-strip">
-                    <span class="dc-mini-tab is-active">${escapeHtml(t.chapters.c1Tabs[0])}</span>
-                    <span class="dc-mini-tab">${escapeHtml(t.chapters.c1Tabs[1])}</span>
-                    <span class="dc-mini-tab">${escapeHtml(t.chapters.c1Tabs[2])}</span>
-                  </div>
-                  <div class="dc-panel-body">
-                    <div class="dc-engine-strip">
-                      <div class="dc-engine-row">
-                        <span class="dc-engine-name">
-                          <span class="dc-engine-dot" style="background: var(--dc-engine-sf)"></span>
-                          Stockfish 19
-                        </span>
-                        <span class="dc-engine-eval">+0.24</span>
-                        <span class="dc-engine-pv">${escapeHtml(sfPv)}</span>
-                      </div>
-                      <div class="dc-engine-row">
-                        <span class="dc-engine-name">
-                          <span class="dc-engine-dot" style="background: var(--dc-engine-lc0)"></span>
-                          Lc0 GPU
-                        </span>
-                        <span class="dc-engine-eval">+0.19</span>
-                        <span class="dc-engine-pv">${escapeHtml(lc0Pv)}</span>
-                      </div>
-                      <div class="dc-engine-row">
-                        <span class="dc-engine-name">
-                          <span class="dc-engine-dot" style="background: var(--dc-engine-maia)"></span>
-                          Maia-3
-                        </span>
-                        <span class="dc-engine-eval">1800</span>
-                        <span class="dc-engine-pv">${escapeHtml(maiaPv)}</span>
-                      </div>
-                    </div>
-
-                    <div class="dc-explorer-head">
-                      <strong>${escapeHtml(t.chapters.c1ExplorerTitle)}</strong>
-                      <span>${escapeHtml(t.chapters.c1GamesCount)}</span>
-                    </div>
-
-                    <div class="dc-explorer-table">${explorerRowsHtml}</div>
-
-                    <div class="dc-nag-bar">
-                      <div class="dc-nag-group" id="nag-preview-group" role="group" aria-label="NAG">
-                        ${nagPillsHtml}
-                      </div>
-                      <span class="dc-nag-status" id="nag-preview-status">
-                        ${escapeHtml(t.chapters.c1NagPrefix)}: 4. c3${escapeHtml(state.activeNag)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </article>
-
-            <article class="dc-chapter dc-chapter--reversed">
-              <div class="dc-chapter__copy">
-                <h3 class="dc-chapter__title">${escapeHtml(t.chapters.c2Title)}</h3>
-                <p class="dc-chapter__body">${escapeHtml(t.chapters.c2Body)}</p>
-                <ul class="dc-chapter__points">${c2PointsHtml}</ul>
-              </div>
-
-              <div class="dc-chapter__visual">
-                <div class="dc-ledger">${trainingRowsHtml}</div>
-              </div>
-            </article>
-
-            <article class="dc-chapter">
-              <div class="dc-chapter__copy">
-                <h3 class="dc-chapter__title">${escapeHtml(t.chapters.c3Title)}</h3>
-                <p class="dc-chapter__body">${escapeHtml(t.chapters.c3Body)}</p>
-                <ul class="dc-chapter__points">${c3PointsHtml}</ul>
-              </div>
-
-              <div class="dc-chapter__visual">
-                <dl class="dc-ledger" style="margin: 0">${specRowsHtml}</dl>
-              </div>
-            </article>
+          <div class="dc-analysis-split">
+            <div class="dc-analysis-copy">
+              <h3 class="dc-subhead">${esc(t.features.analysisTitle)}</h3>
+              <p class="dc-analysis-copy__body">${esc(t.features.analysisBody)}</p>
+              <ul class="dc-chapter__points">${analysisPointsHtml}</ul>
+            </div>
+            <div class="dc-panel-surface">
+              <div class="dc-tabs-strip" id="analysis-tablist" role="tablist" aria-label="${esc(t.features.analysisTabsLabel)}">${analysisTabsHtml}</div>
+              <div class="dc-panel-body" id="analysis-tabpanel" role="tabpanel" aria-labelledby="analysis-tab-${esc(state.analysisTabId)}">${renderAnalysisPanelBodyHtml(state, loc)}</div>
+            </div>
+          </div>
+          <div class="dc-ledger-split">
+            <div class="dc-ledger-col"><h3 class="dc-subhead">${esc(t.features.trainingTitle)}</h3><div class="dc-ledger-list">${trainingRowsHtml}</div></div>
+            <div class="dc-ledger-col"><h3 class="dc-subhead">${esc(t.features.architectureTitle)}</h3><dl class="dc-spec-list">${specRowsHtml}</dl></div>
           </div>
         </div>
       </section>
-
-      <section id="preview" class="dc-section dc-section--surface">
+      <section id="changelog" class="dc-section dc-section--surface">
         <div class="dc-wrap">
           <div class="dc-section__head">
-            <h2 class="dc-section__title">${escapeHtml(t.preview.title)}</h2>
-            <p class="dc-section__desc">${escapeHtml(t.preview.desc)}</p>
+            <h2 class="dc-section__title">${esc(t.changelog.title)}</h2>
+            <p class="dc-section__desc">${esc(t.changelog.desc)}</p>
           </div>
-          <div class="dc-preview-grid">${capturesHtml}</div>
-        </div>
-      </section>
-
-      <section id="changelog" class="dc-section">
-        <div class="dc-wrap">
-          <div class="dc-section__head">
-            <h2 class="dc-section__title">${escapeHtml(t.changelog.title)}</h2>
-            <p class="dc-section__desc">${escapeHtml(t.changelog.desc)}</p>
-          </div>
-
           <div class="dc-changelog-grid">
             <article class="dc-release-col">
-              <div class="dc-release-col__head">
-                <h3 class="dc-release-col__title">${escapeHtml(t.changelog.currentHeading)}</h3>
-                <span class="dc-release-col__meta">${escapeHtml(t.changelog.currentMeta)}</span>
-              </div>
-              <p class="dc-release-col__summary">${escapeHtml(t.changelog.currentSummary)}</p>
+              <div class="dc-release-col__head"><h3 class="dc-subhead" translate="no">${esc(t.changelog.currentHeading)}</h3><span class="dc-release-col__meta">${esc(t.changelog.currentMeta)}</span></div>
+              <p class="dc-release-col__summary">${esc(t.changelog.currentSummary)}</p>
               <ul class="dc-release-list">${currentAlphaItemsHtml}</ul>
             </article>
-
             <article class="dc-release-col">
-              <div class="dc-release-col__head">
-                <h3 class="dc-release-col__title">${escapeHtml(t.changelog.roadmapHeading)}</h3>
-                <span class="dc-release-col__meta">${escapeHtml(t.changelog.roadmapMeta)}</span>
-              </div>
-              <p class="dc-release-col__summary">${escapeHtml(t.changelog.roadmapSummary)}</p>
+              <div class="dc-release-col__head"><h3 class="dc-subhead">${esc(t.changelog.roadmapHeading)}</h3><span class="dc-release-col__meta">${esc(t.changelog.roadmapMeta)}</span></div>
+              <p class="dc-release-col__summary">${esc(t.changelog.roadmapSummary)}</p>
               <ul class="dc-roadmap-list">${roadmapItemsHtml}</ul>
             </article>
           </div>
         </div>
       </section>
     </main>
-
     <footer class="dc-footer">
       <div class="dc-wrap dc-footer__inner">
         <div class="dc-footer__brand">
-          <picture class="dc-inline-picture">
-            <source type="image/webp" srcset="/media/devandchess-logo-64.webp" />
-            <img src="/media/devandchess-logo-64.png" alt="" width="20" height="20" loading="lazy" decoding="async" />
-          </picture>
-          <strong>DevandChess</strong>
-          <span>·</span>
-          <span>${escapeHtml(t.footer.status)}</span>
+          <picture class="dc-inline-picture"><source type="image/webp" srcset="/media/devandchess-logo-64.webp"/><img src="/media/devandchess-logo-64.png" alt="" width="20" height="20" decoding="async"/></picture>
+          <strong translate="no">DevandChess</strong><span>·</span><span>${esc(t.footer.status)}</span>
         </div>
-
         <div class="dc-footer__links">
-          <a href="${GITHUB_LICENSE_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(t.footer.license)}</a>
-          <a href="${GITHUB_REPO_URL}" target="_blank" rel="noopener noreferrer">${escapeHtml(t.footer.github)}</a>
-          <a href="#changelog">${escapeHtml(t.footer.changelog)}</a>
-          <button type="button" id="btn-footer-quickstart" class="dc-footer__btn">${escapeHtml(t.footer.install)}</button>
+          <a href="${GITHUB_LICENSE_URL}" target="_blank" rel="noopener noreferrer">${esc(t.footer.license)}</a>
+          <a href="${GITHUB_REPO_URL}" target="_blank" rel="noopener noreferrer">${esc(t.footer.github)}</a>
+          <a href="#changelog">${esc(t.footer.changelog)}</a>
+          <button type="button" id="btn-footer-quickstart" class="dc-footer__btn">${esc(t.footer.install)}</button>
         </div>
       </div>
-    </footer>
-  `;
+    </footer>`;
 }
 
 function mountApp(): void {
   const root = document.getElementById('app');
   if (!root) return;
 
+  const initialPos = CURATED_POSITIONS[0];
   const state: AppState = {
     lang: loadInitialLang(),
+    heroView: 'triple',
     boardId: 'hielo',
     pieceSetId: 'cburnett',
     presetId: 'nordic-ice',
     boardCategory: 'all',
-    positionId: CURATED_POSITIONS[0].id,
+    activeInspectorTab: 'presets',
+    boardsHydrated: false,
+    piecesHydrated: false,
+    positionId: initialPos.id,
+    boardPieces: parseFenPlacement(initialPos.fen),
+    boardLastMove: initialPos.lastMove,
+    boardSideToMove: 'w',
+    mainlineIndex: 0,
+    boardEval: initialPos.evalLabel,
+    boardLastSan: '',
     boardFlipped: false,
     showCoords: true,
     selectedSquare: null,
-    activeNag: '!',
+    legalTargets: [],
+    analysisTabId: 'italian',
+    analysisSelectedMove: ANALYSIS_TABS[0].defaultMove,
+    activeNag: ANALYSIS_TABS[0].defaultNag,
   };
-
-  const toast = createToastHost({ maxToasts: 3 });
 
   const locales: Partial<Record<Lang, LocaleData>> = { en: LOCALE_EN };
   const getLocale = (): LocaleData => locales[state.lang] ?? LOCALE_EN;
@@ -833,62 +481,42 @@ function mountApp(): void {
   };
 
   type ModalRuntime = typeof import('./lib/modal-runtime');
-
-  let modalRuntimePromise: Promise<ModalRuntime> | null = null;
-  const loadModalRuntime = (): Promise<ModalRuntime> => {
-    if (!modalRuntimePromise) {
-      modalRuntimePromise = import('./lib/modal-runtime');
-    }
-    return modalRuntimePromise;
-  };
+  type ChessRuntime = typeof import('./lib/chess-mini');
+  let modalPromise: Promise<ModalRuntime> | null = null;
+  let chessPromise: Promise<ChessRuntime> | null = null;
+  const loadModal = () => (modalPromise ??= import('./lib/modal-runtime'));
+  const loadChess = () => (chessPromise ??= import('./lib/chess-mini'));
 
   let themeCtrl: LandingThemeController | null = null;
   let activeCleanups: Array<() => void> = [];
 
-  function syncDocumentHead(): void {
-    const t = getLocale().copy;
-    document.documentElement.lang = state.lang;
-    document.title = t.metaTitle;
-    const descMeta = document.querySelector('meta[name="description"]');
-    if (descMeta) {
-      descMeta.setAttribute('content', t.metaDescription);
-    }
-  }
-
   function syncThemeUi(themeId: ThemeId, scheme: ColorScheme, resolved: 'light' | 'dark'): void {
     document.documentElement.dataset.resolvedScheme = resolved;
     const t = getLocale().copy;
-    const def = ORDERED_THEMES.find((item) => item.id === themeId) ?? ORDERED_THEMES[0];
-
-    const themeDotEl = document.getElementById('active-theme-dot');
-    const themeLabelEl = document.getElementById('active-theme-label');
-    const popoverStatusEl = document.getElementById('popover-theme-status');
-    const schemeToggleBtn = document.getElementById('btn-toggle-scheme');
-    const themeGrid = document.getElementById('header-theme-grid');
-    const schemeGroup = document.getElementById('scheme-choice-group');
-
-    if (themeDotEl && def) themeDotEl.style.background = def.swatch;
-    if (themeLabelEl && def) themeLabelEl.textContent = def.label;
-    if (popoverStatusEl && def) {
-      const modeText = resolved === 'dark' ? t.nav.schemeDark : t.nav.schemeLight;
-      popoverStatusEl.textContent = `${def.label} · ${modeText}`;
+    const def = ORDERED_THEMES.find((item) => item.id === themeId) ?? ORDERED_THEMES[1];
+    const dot = document.getElementById('active-theme-dot');
+    const lbl = document.getElementById('active-theme-label');
+    const pop = document.getElementById('popover-theme-status');
+    const tog = document.getElementById('btn-toggle-scheme');
+    if (dot) {
+      dot.style.setProperty('--swatch-a', def.swatch);
+      dot.style.setProperty('--swatch-b', def.swatchPair);
     }
-    if (schemeToggleBtn) {
-      schemeToggleBtn.innerHTML = renderSunMoonSvg(resolved);
-      schemeToggleBtn.setAttribute(
-        'aria-label',
-        resolved === 'dark' ? t.nav.switchToLight : t.nav.switchToDark
-      );
+    if (lbl) lbl.textContent = def.label;
+    if (pop) pop.textContent = `${def.label} · ${resolved === 'dark' ? t.nav.schemeDark : t.nav.schemeLight}`;
+    if (tog) {
+      tog.innerHTML = renderSunMoonSvg(resolved);
+      tog.setAttribute('aria-label', resolved === 'dark' ? t.nav.switchToLight : t.nav.switchToDark);
     }
-    themeGrid?.querySelectorAll<HTMLButtonElement>('.color-ball').forEach((btn) => {
+    document.querySelectorAll<HTMLButtonElement>('#header-theme-grid .color-ball').forEach((btn) => {
       const active = btn.dataset.themeId === themeId;
       btn.classList.toggle('active', active);
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', String(active));
     });
-    schemeGroup?.querySelectorAll<HTMLButtonElement>('.pretty-choice').forEach((btn) => {
+    document.querySelectorAll<HTMLButtonElement>('#scheme-choice-group .pretty-choice').forEach((btn) => {
       const active = btn.dataset.value === scheme;
       btn.classList.toggle('is-selected', active);
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', String(active));
     });
   }
 
@@ -896,29 +524,22 @@ function mountApp(): void {
     storageKey: 'devandchess-landing-theme',
     defaultTheme: 'obsidian',
     defaultScheme: 'dark',
-    onChange: (next) => {
-      syncThemeUi(next.theme, next.scheme, next.resolvedScheme);
-    },
+    onChange: (next) => syncThemeUi(next.theme, next.scheme, next.resolvedScheme),
   });
 
   function render(): void {
-    for (const fn of activeCleanups) {
-      fn();
-    }
+    for (const fn of activeCleanups) fn();
     activeCleanups = [];
 
-    syncDocumentHead();
     const loc = getLocale();
-    const resolvedScheme = themeCtrl ? themeCtrl.getResolvedScheme() : 'dark';
-    root!.innerHTML = buildAppHtml(state, loc, resolvedScheme);
-
-    if (themeCtrl) {
-      syncThemeUi(themeCtrl.getTheme(), themeCtrl.getScheme(), themeCtrl.getResolvedScheme());
-    }
-
     const t = loc.copy;
+    document.documentElement.lang = state.lang;
+    document.title = t.metaTitle;
+    document.querySelector('meta[name="description"]')?.setAttribute('content', t.metaDescription);
 
-    // 1. Language switcher (instantaneous EN | lazy ES)
+    root!.innerHTML = buildAppHtml(state, loc, themeCtrl ? themeCtrl.getResolvedScheme() : 'dark');
+    if (themeCtrl) syncThemeUi(themeCtrl.getTheme(), themeCtrl.getScheme(), themeCtrl.getResolvedScheme());
+
     root!.querySelectorAll<HTMLButtonElement>('[data-lang-option]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextLang = btn.dataset.langOption as Lang | undefined;
@@ -931,186 +552,207 @@ function mountApp(): void {
       });
     });
 
-    // 2. Theme studio popover + scheme quick toggle
-    const themeGrid = document.getElementById('header-theme-grid');
-    themeGrid?.addEventListener('click', (event) => {
-      const target = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.color-ball');
-      const id = target?.dataset.themeId as ThemeId | undefined;
-      if (!id || !themeCtrl) return;
-      themeCtrl.setTheme(id, { transition: true, persist: true });
-      const def = ORDERED_THEMES.find((item) => item.id === id);
-      toast.show({
-        message: getLocale().copy.toasts.themeApplied(def?.label ?? id),
-        variant: 'info',
-        duration: 1800,
-      });
+    document.getElementById('header-theme-grid')?.addEventListener('click', (event) => {
+      const id = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.color-ball')?.dataset
+        .themeId as ThemeId | undefined;
+      if (id) themeCtrl?.setTheme(id, { transition: true, persist: true });
     });
 
     document.getElementById('btn-toggle-scheme')?.addEventListener('click', () => {
       if (!themeCtrl) return;
-      const next: ColorScheme = themeCtrl.getResolvedScheme() === 'dark' ? 'light' : 'dark';
-      themeCtrl.setScheme(next, { transition: true, persist: true });
+      themeCtrl.setScheme(themeCtrl.getResolvedScheme() === 'dark' ? 'light' : 'dark', {
+        transition: true,
+        persist: true,
+      });
     });
 
-    const stopSchemeChoice = initPrettyChoice(document.getElementById('scheme-choice-group'), {
-      onChange: (value) => {
-        if (!themeCtrl) return;
-        if (value === 'dark' || value === 'light' || value === 'system') {
-          themeCtrl.setScheme(value, { transition: true, persist: true });
-        }
-      },
-    });
-    activeCleanups.push(stopSchemeChoice);
+    activeCleanups.push(
+      initChoiceGroup(document.getElementById('scheme-choice-group'), {
+        onChange: (value) => {
+          if (value === 'dark' || value === 'light' || value === 'system') {
+            themeCtrl?.setScheme(value, { transition: true, persist: true });
+          }
+        },
+      })
+    );
 
     const headerEl = document.getElementById('site-header');
-    const syncHeaderScroll = () => {
-      headerEl?.classList.toggle('is-scrolled', window.scrollY > 12);
+    const syncScroll = () => headerEl?.classList.toggle('is-scrolled', window.scrollY > 12);
+    syncScroll();
+    window.addEventListener('scroll', syncScroll, { passive: true });
+    activeCleanups.push(() => window.removeEventListener('scroll', syncScroll));
+
+    const wirePopover = (triggerId: string, popoverId: string, gap: number) => {
+      const trigger = document.getElementById(triggerId);
+      const pop = document.getElementById(popoverId);
+      pop?.addEventListener('toggle', (event) => {
+        const open = (event as ToggleEvent).newState === 'open';
+        trigger?.setAttribute('aria-expanded', String(open));
+        if (open && trigger) positionPopoverFallback(trigger, pop, { align: 'end', gap });
+      });
     };
-    syncHeaderScroll();
-    window.addEventListener('scroll', syncHeaderScroll, { passive: true });
-    activeCleanups.push(() => window.removeEventListener('scroll', syncHeaderScroll));
+    wirePopover('btn-theme-popover', 'theme-studio-popover', 8);
+    wirePopover('btn-split-menu-toggle', 'hero-split-menu', 6);
 
-    const themePopoverTrigger = document.getElementById('btn-theme-popover');
-    const themePopoverEl = document.getElementById('theme-studio-popover');
-    themePopoverEl?.addEventListener('toggle', (event) => {
-      const isOpen = (event as ToggleEvent).newState === 'open';
-      themePopoverTrigger?.setAttribute('aria-expanded', String(isOpen));
-      if (isOpen && themePopoverTrigger && !CSS.supports('position-area: block-end')) {
-        positionPopoverFallback(themePopoverTrigger, themePopoverEl, { align: 'end', gap: 8 });
-      }
-    });
+    const heroDarkWebp = document.getElementById('hero-dark-webp') as HTMLSourceElement | null;
+    const heroDarkImg = document.getElementById('hero-dark-img') as HTMLImageElement | null;
+    const heroLightWebp = document.getElementById('hero-light-webp') as HTMLSourceElement | null;
+    const heroLightImg = document.getElementById('hero-light-img') as HTMLImageElement | null;
+    const heroCaption = document.getElementById('hero-stage-caption');
 
-    // 3. Alpha Install Modal (#liquidModalGoo & radial-origin) — lazy-loaded on first click + Split Button
+    activeCleanups.push(
+      initChoiceGroup(document.getElementById('hero-view-group'), {
+        onChange: (value) => {
+          const view = HERO_VIEWS.find((v) => v.id === value);
+          if (!view) return;
+          state.heroView = view.id;
+          const meta = getLocale().heroViews[view.id];
+          if (heroDarkWebp) heroDarkWebp.srcset = view.srcDarkWebp;
+          if (heroDarkImg) {
+            heroDarkImg.src = view.srcDark;
+            heroDarkImg.alt = meta.alt;
+          }
+          if (heroLightWebp) heroLightWebp.srcset = view.srcLightWebp;
+          if (heroLightImg) {
+            heroLightImg.src = view.srcLight;
+            heroLightImg.alt = meta.alt;
+          }
+          if (heroCaption) heroCaption.textContent = meta.caption;
+        },
+      })
+    );
+
     const openQuickstart = async (originEl: HTMLElement | null, variant: 'liquid-goo' | 'radial-origin') => {
-      const runtime = await loadModalRuntime();
-      const currentLoc = getLocale();
+      const runtime = await loadModal();
+      const cur = getLocale();
       runtime.openQuickstartModal({
         originEl,
         variant,
-        modalCopy: currentLoc.copy.modal,
-        quickStartLabels: currentLoc.quickStartLabels,
+        modalCopy: cur.copy.modal,
+        quickStartComments: cur.quickStartComments,
         githubRepoUrl: GITHUB_REPO_URL,
-        onCopySuccess: (message) => {
-          toast.show({ message, variant: 'success', duration: 2000 });
-        },
       });
     };
 
-    document.getElementById('btn-open-quickstart')?.addEventListener('click', (event) => {
-      void openQuickstart(event.currentTarget as HTMLElement, 'liquid-goo');
+    document.getElementById('btn-open-quickstart')?.addEventListener('click', (e) => {
+      void openQuickstart(e.currentTarget as HTMLElement, 'liquid-goo');
     });
-
-    document.getElementById('btn-footer-quickstart')?.addEventListener('click', (event) => {
-      void openQuickstart(event.currentTarget as HTMLElement, 'radial-origin');
+    document.getElementById('btn-footer-quickstart')?.addEventListener('click', (e) => {
+      void openQuickstart(e.currentTarget as HTMLElement, 'radial-origin');
     });
 
     const splitToggle = document.getElementById('btn-split-menu-toggle');
     const splitMenu = document.getElementById('hero-split-menu');
-    splitMenu?.addEventListener('toggle', (event) => {
-      const isOpen = (event as ToggleEvent).newState === 'open';
-      splitToggle?.setAttribute('aria-expanded', String(isOpen));
-      if (isOpen && splitToggle && !CSS.supports('position-area: block-end')) {
-        positionPopoverFallback(splitToggle, splitMenu, { align: 'end', gap: 6 });
-      }
-    });
-
-    splitMenu?.querySelectorAll<HTMLButtonElement>('.btn-split__option').forEach((option) => {
-      option.addEventListener('click', () => {
+    splitMenu?.querySelectorAll<HTMLButtonElement>('.btn-split__option').forEach((opt) => {
+      opt.addEventListener('click', () => {
         try {
           splitMenu.hidePopover();
         } catch {
-          // Popover API fallback
+          // Popover fallback
         }
-        const action = option.dataset.splitAction;
-        if (action === 'quickstart') {
-          void openQuickstart(splitToggle, 'radial-origin');
-        } else if (action === 'source') {
-          window.open(GITHUB_REPO_URL, '_blank', 'noopener,noreferrer');
-        } else if (action === 'changelog') {
+        if (opt.dataset.splitAction === 'quickstart') void openQuickstart(splitToggle, 'radial-origin');
+        else if (opt.dataset.splitAction === 'changelog') {
           document.getElementById('changelog')?.scrollIntoView({ behavior: 'smooth' });
         }
       });
     });
 
-    // 4. Interactive NAG selector inside Chapter 1
-    const nagGroup = document.getElementById('nag-preview-group');
-    const nagStatus = document.getElementById('nag-preview-status');
-    nagGroup?.addEventListener('click', (event) => {
-      const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-nag-btn');
-      const sym = btn?.dataset.nag;
-      if (!btn || !sym) return;
-      state.activeNag = sym;
-      nagGroup.querySelectorAll<HTMLButtonElement>('.dc-nag-btn').forEach((item) => {
-        item.setAttribute('aria-pressed', item === btn ? 'true' : 'false');
-      });
-      if (nagStatus) {
-        nagStatus.textContent = `${t.chapters.c1NagPrefix}: 4. c3${sym}`;
-      }
-    });
-
-    // 6. Interactive Live Customizer (6 Presets · 18 Boards · 14 Piece Sets)
+    // Act 2: Playable Board Atelier + Tabbed Inspector
     const liveBoardEl = document.getElementById('live-board');
     const boardEcoEl = document.getElementById('board-pos-eco');
+    const boardMoveStatusEl = document.getElementById('board-move-status');
     const boardEvalEl = document.getElementById('board-pos-eval');
-    const activeBoardNameEl = document.getElementById('active-board-name');
-    const activePieceNameEl = document.getElementById('active-piece-name');
-    const squareNoteEl = document.getElementById('customizer-square-note');
+    const summaryEl = document.getElementById('atelier-active-summary');
     const boardThemeGrid = document.getElementById('board-theme-grid');
     const pieceSetGrid = document.getElementById('piece-set-grid');
     const presetGrid = document.getElementById('preset-grid');
     const boardCategoryBar = document.getElementById('board-category-bar');
+    const panelPresets = document.getElementById('panel-presets');
+    const panelBoards = document.getElementById('panel-boards');
+    const panelPieces = document.getElementById('panel-pieces');
 
-    function syncPresetHighlight(): void {
+    let replyTimer: number | null = null;
+    const clearReplyTimer = () => {
+      if (replyTimer !== null) {
+        window.clearTimeout(replyTimer);
+        replyTimer = null;
+      }
+    };
+    activeCleanups.push(clearReplyTimer);
+
+    const getPos = () => CURATED_POSITIONS.find((p) => p.id === state.positionId) ?? CURATED_POSITIONS[0];
+
+    const syncSummary = () => {
+      if (!summaryEl) return;
+      const bLabel = loc.boardLabels[state.boardId]?.label ?? state.boardId;
+      const pLabel = PIECE_SETS.find((p) => p.id === state.pieceSetId)?.label ?? state.pieceSetId;
+      summaryEl.innerHTML = `${esc(bLabel)} · <span translate="no">${esc(pLabel)}</span>`;
+    };
+
+    const syncSwatches = () => {
       presetGrid?.querySelectorAll<HTMLButtonElement>('.dc-preset-btn').forEach((btn) => {
-        btn.setAttribute('aria-pressed', btn.dataset.presetId === state.presetId ? 'true' : 'false');
+        btn.setAttribute('aria-pressed', String(btn.dataset.presetId === state.presetId));
       });
-    }
-
-    function syncBoardAndPieceSwatches(): void {
       boardThemeGrid?.querySelectorAll<HTMLButtonElement>('.dc-board-swatch').forEach((btn) => {
-        btn.setAttribute('aria-pressed', btn.dataset.boardTheme === state.boardId ? 'true' : 'false');
+        btn.setAttribute('aria-pressed', String(btn.dataset.boardTheme === state.boardId));
       });
       pieceSetGrid?.querySelectorAll<HTMLButtonElement>('.dc-piece-swatch').forEach((btn) => {
-        btn.setAttribute('aria-pressed', btn.dataset.pieceSet === state.pieceSetId ? 'true' : 'false');
+        btn.setAttribute('aria-pressed', String(btn.dataset.pieceSet === state.pieceSetId));
       });
-    }
+    };
 
-    function applyBoardTheme(): void {
+    const applyBoardClasses = (boardId: string) => {
       if (!liveBoardEl) return;
-      const activeBoard = BOARD_THEMES.find((b) => b.id === state.boardId) ?? BOARD_THEMES[0];
-      liveBoardEl.dataset.boardId = activeBoard.id;
-      liveBoardEl.style.setProperty('--board-light', activeBoard.light);
-      liveBoardEl.style.setProperty('--board-dark', activeBoard.dark);
-      if (activeBoardNameEl) {
-        activeBoardNameEl.textContent = loc.boardLabels[activeBoard.id]?.label ?? activeBoard.id;
-      }
-    }
+      liveBoardEl.className = `dc-board-shell dc-bt-${boardId}${state.showCoords ? '' : ' hide-coords'}`;
+      liveBoardEl.dataset.boardId = boardId;
+      liveBoardEl.dataset.inkShadow = INK_SHADOW_BOARDS.has(boardId) ? '1' : '0';
+      liveBoardEl.dataset.darkPill = DARK_PILL_BOARDS.has(boardId) ? '1' : '0';
+    };
 
-    function applyPieceSet(): void {
+    const applyBoardTheme = () => {
       if (!liveBoardEl) return;
-      const activePieceSet = PIECE_SETS.find((p) => p.id === state.pieceSetId) ?? PIECE_SETS[0];
-      liveBoardEl.dataset.pieceSet = activePieceSet.id;
+      const b = BOARD_THEMES.find((x) => x.id === state.boardId) ?? BOARD_THEMES[0];
+      applyBoardClasses(b.id);
+      liveBoardEl.style.setProperty('--board-light', b.light);
+      liveBoardEl.style.setProperty('--board-dark', b.dark);
+      syncSummary();
+    };
+
+    const applyPieceSet = () => {
+      if (!liveBoardEl) return;
+      liveBoardEl.dataset.pieceSet = state.pieceSetId;
       liveBoardEl.querySelectorAll<HTMLImageElement>('.dc-piece-img[data-piece]').forEach((img) => {
-        const piece = img.dataset.piece;
-        if (piece) {
-          img.src = `/pieces/${activePieceSet.id}/${piece}.svg`;
-        }
+        if (img.dataset.piece) img.src = `/pieces/${state.pieceSetId}/${img.dataset.piece}.svg`;
       });
-      if (activePieceNameEl) activePieceNameEl.textContent = activePieceSet.label;
-    }
+      syncSummary();
+    };
 
-    function renderBoard(): void {
+    const updateBoardStatus = () => {
+      const posMeta = loc.positionMeta[getPos().id];
+      if (boardEcoEl && posMeta) boardEcoEl.textContent = posMeta.eco;
+      if (boardEvalEl) boardEvalEl.textContent = `SF19 ${state.boardEval}`;
+      if (!boardMoveStatusEl) return;
+      if (state.selectedSquare && state.legalTargets.length > 0) {
+        boardMoveStatusEl.textContent = t.customizer.selectedPieceHint(
+          state.selectedSquare,
+          state.legalTargets.length
+        );
+      } else if (state.boardLastSan) {
+        boardMoveStatusEl.innerHTML = `<span translate="no">${esc(state.boardLastSan)}</span>`;
+      } else {
+        boardMoveStatusEl.textContent = t.customizer.playHint;
+      }
+    };
+
+    const renderBoard = () => {
       if (!liveBoardEl) return;
-      const activeBoard = BOARD_THEMES.find((b) => b.id === state.boardId) ?? BOARD_THEMES[0];
-      const activePieceSet = PIECE_SETS.find((p) => p.id === state.pieceSetId) ?? PIECE_SETS[0];
-      const activePos = CURATED_POSITIONS.find((p) => p.id === state.positionId) ?? CURATED_POSITIONS[0];
+      const b = BOARD_THEMES.find((x) => x.id === state.boardId) ?? BOARD_THEMES[0];
+      applyBoardClasses(b.id);
+      liveBoardEl.dataset.pieceSet = state.pieceSetId;
+      liveBoardEl.style.setProperty('--board-light', b.light);
+      liveBoardEl.style.setProperty('--board-dark', b.dark);
 
-      liveBoardEl.dataset.boardId = activeBoard.id;
-      liveBoardEl.dataset.pieceSet = activePieceSet.id;
-      liveBoardEl.style.setProperty('--board-light', activeBoard.light);
-      liveBoardEl.style.setProperty('--board-dark', activeBoard.dark);
-
-      const pieces = parseFenPlacement(activePos.fen);
+      const legalMap = new Map(state.legalTargets.map((item) => [item.to, item.capture]));
       const rankOrder = state.boardFlipped ? [...RANKS].reverse() : [...RANKS];
       const fileOrder = state.boardFlipped ? [...FILES].reverse() : [...FILES];
 
@@ -1118,71 +760,220 @@ function mountApp(): void {
       rankOrder.forEach((rank, rIdx) => {
         fileOrder.forEach((file, fIdx) => {
           const sq = `${file}${rank}`;
-          const piece = pieces.get(sq);
-          const isLightSquare = (rIdx + fIdx) % 2 === 0;
-          const isLast = activePos.lastMove[0] === sq || activePos.lastMove[1] === sq;
-          const isSelected = state.selectedSquare === sq;
+          const piece = state.boardPieces.get(sq);
+          const cap = legalMap.get(sq);
           const cls = [
             'dc-square',
-            isLightSquare ? 'dc-square--light' : 'dc-square--dark',
-            isLast ? 'is-last-move' : '',
-            isSelected ? 'is-selected' : '',
+            (rIdx + fIdx) % 2 === 0 ? 'dc-square--light' : 'dc-square--dark',
+            state.boardLastMove[0] === sq || state.boardLastMove[1] === sq ? 'is-last-move' : '',
+            state.selectedSquare === sq ? 'is-selected' : '',
+            cap !== undefined ? (cap ? 'is-legal-capture' : 'is-legal') : '',
           ]
             .filter(Boolean)
             .join(' ');
-
-          const rankLabel = fIdx === 0 ? `<span class="dc-coord-rank" aria-hidden="true">${rank}</span>` : '';
-          const fileLabel = rIdx === 7 ? `<span class="dc-coord-file" aria-hidden="true">${file}</span>` : '';
-          const pieceImg = piece
-            ? `<img class="dc-piece-img" data-piece="${piece}" src="/pieces/${escapeHtml(activePieceSet.id)}/${piece}.svg" alt="${piece} ${sq}" width="48" height="48" loading="lazy" decoding="async" />`
+          const rLbl = fIdx === 0 ? `<span class="dc-coord-rank" aria-hidden="true">${rank}</span>` : '';
+          const fLbl = rIdx === 7 ? `<span class="dc-coord-file" aria-hidden="true">${file}</span>` : '';
+          const img = piece
+            ? `<img class="dc-piece-img" data-piece="${piece}" src="/pieces/${esc(state.pieceSetId)}/${piece}.svg" alt="${piece} ${sq}" width="48" height="48" loading="lazy" decoding="async"/>`
             : '';
-
           cells.push(
-            `<button type="button" class="${cls}" data-square="${sq}" aria-label="${sq}">${rankLabel}${fileLabel}${pieceImg}</button>`
+            `<button type="button" class="${cls}" data-square="${sq}" aria-label="${sq}">${rLbl}${fLbl}${img}</button>`
           );
         });
       });
 
       liveBoardEl.innerHTML = cells.join('');
+      updateBoardStatus();
+      syncSummary();
+    };
 
-      const posMeta = loc.positionMeta[activePos.id];
-      if (boardEcoEl && posMeta) boardEcoEl.textContent = posMeta.eco;
-      if (boardEvalEl && posMeta) {
-        boardEvalEl.textContent = `Stockfish ${activePos.evalLabel} · ${t.customizer.bestPrefix}: ${posMeta.bestMove}`;
-      }
-      if (activeBoardNameEl) {
-        activeBoardNameEl.textContent = loc.boardLabels[activeBoard.id]?.label ?? activeBoard.id;
-      }
-      if (activePieceNameEl) activePieceNameEl.textContent = activePieceSet.label;
-    }
+    const resetBoardPosition = (posId: string) => {
+      clearReplyTimer();
+      const pos = CURATED_POSITIONS.find((p) => p.id === posId) ?? CURATED_POSITIONS[0];
+      state.positionId = pos.id;
+      state.boardPieces = parseFenPlacement(pos.fen);
+      state.boardLastMove = pos.lastMove;
+      state.boardSideToMove = 'w';
+      state.mainlineIndex = 0;
+      state.boardEval = pos.evalLabel;
+      state.boardLastSan = '';
+      state.selectedSquare = null;
+      state.legalTargets = [];
+      renderBoard();
+    };
+
+    const executeMove = (
+      chess: ChessRuntime,
+      from: string,
+      to: string,
+      sanOverride?: string,
+      evalOverride?: string
+    ) => {
+      const side = state.boardSideToMove;
+      const nextPieces = chess.applyBoardMove(state.boardPieces, from, to);
+      state.boardLastSan = sanOverride ?? chess.formatMoveSan(state.boardPieces, from, to, nextPieces, side);
+      state.boardPieces = nextPieces;
+      state.boardLastMove = [from, to];
+      state.boardSideToMove = side === 'w' ? 'b' : 'w';
+      if (evalOverride) state.boardEval = evalOverride;
+      state.selectedSquare = null;
+      state.legalTargets = [];
+      renderBoard();
+    };
 
     renderBoard();
 
+    liveBoardEl?.addEventListener(
+      'pointerenter',
+      () => {
+        void loadChess();
+      },
+      { once: true }
+    );
+
     liveBoardEl?.addEventListener('click', (event) => {
-      const sqBtn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-square');
-      const sq = sqBtn?.dataset.square;
-      if (!sq || !sqBtn) return;
+      const sq = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-square')?.dataset
+        .square;
+      if (!sq || state.boardSideToMove !== 'w') return;
 
-      const prevSelected = liveBoardEl.querySelector<HTMLButtonElement>('.dc-square.is-selected');
-      if (state.selectedSquare === sq) {
-        state.selectedSquare = null;
-        sqBtn.classList.remove('is-selected');
-      } else {
-        prevSelected?.classList.remove('is-selected');
-        state.selectedSquare = sq;
-        sqBtn.classList.add('is-selected');
-      }
+      void loadChess().then((chess) => {
+        if (state.boardSideToMove !== 'w') return;
+        if (state.selectedSquare && state.legalTargets.some((target) => target.to === sq)) {
+          const from = state.selectedSquare;
+          const pos = getPos();
+          const key = `${from}${sq}`;
+          const expected = pos.mainline[state.mainlineIndex];
+          const onMain = Boolean(expected && expected.from === from && expected.to === sq);
+          executeMove(
+            chess,
+            from,
+            sq,
+            onMain ? expected.san : undefined,
+            onMain ? expected.evalLabel : undefined
+          );
+          if (onMain) state.mainlineIndex += 1;
 
-      if (squareNoteEl) {
-        squareNoteEl.textContent = state.selectedSquare
-          ? t.customizer.selectedSquare(state.selectedSquare)
-          : t.customizer.clickSquareHint;
-      }
+          clearReplyTimer();
+          replyTimer = window.setTimeout(() => {
+            replyTimer = null;
+            if (state.boardSideToMove !== 'b') return;
+            const nextMain = onMain ? pos.mainline[state.mainlineIndex] : undefined;
+            if (
+              nextMain &&
+              chess.getLegalTargets(state.boardPieces, nextMain.from, 'b').some((m) => m.to === nextMain.to)
+            ) {
+              state.mainlineIndex += 1;
+              executeMove(chess, nextMain.from, nextMain.to, nextMain.san, nextMain.evalLabel);
+              return;
+            }
+            const book = pos.replies[key];
+            if (
+              book &&
+              chess.getLegalTargets(state.boardPieces, book.from, 'b').some((m) => m.to === book.to)
+            ) {
+              executeMove(chess, book.from, book.to, book.san, book.evalLabel);
+              return;
+            }
+            const fallback = chess.pickReplyMove(state.boardPieces, 'b');
+            if (fallback) executeMove(chess, fallback.from, fallback.to);
+            else {
+              state.boardSideToMove = 'w';
+              updateBoardStatus();
+            }
+          }, 260);
+          return;
+        }
+
+        if (state.selectedSquare === sq) {
+          state.selectedSquare = null;
+          state.legalTargets = [];
+          renderBoard();
+          return;
+        }
+
+        const piece = state.boardPieces.get(sq);
+        if (piece?.[0] === 'w') {
+          state.selectedSquare = sq;
+          state.legalTargets = chess.getLegalTargets(state.boardPieces, sq, 'w');
+          renderBoard();
+        } else {
+          state.selectedSquare = null;
+          state.legalTargets = [];
+          renderBoard();
+        }
+      });
     });
 
+    document.getElementById('btn-step-move')?.addEventListener('click', () => {
+      clearReplyTimer();
+      void loadChess().then((chess) => {
+        const pos = getPos();
+        if (state.mainlineIndex >= pos.mainline.length) resetBoardPosition(pos.id);
+        const step = pos.mainline[state.mainlineIndex];
+        if (!step) return;
+        if (
+          !chess
+            .getLegalTargets(state.boardPieces, step.from, state.boardSideToMove)
+            .some((m) => m.to === step.to)
+        ) {
+          resetBoardPosition(pos.id);
+          const first = pos.mainline[0];
+          if (first) {
+            state.mainlineIndex = 1;
+            executeMove(chess, first.from, first.to, first.san, first.evalLabel);
+          }
+          return;
+        }
+        state.mainlineIndex += 1;
+        executeMove(chess, step.from, step.to, step.san, step.evalLabel);
+        if (state.mainlineIndex >= pos.mainline.length && boardMoveStatusEl) {
+          boardMoveStatusEl.textContent = `${step.san} · ${t.customizer.lineComplete}`;
+        }
+      });
+    });
+
+    document
+      .getElementById('btn-reset-board')
+      ?.addEventListener('click', () => resetBoardPosition(state.positionId));
+    document.getElementById('btn-flip-board')?.addEventListener('click', () => {
+      state.boardFlipped = !state.boardFlipped;
+      renderBoard();
+    });
+    document.getElementById('toggle-board-coords')?.addEventListener('change', (e) => {
+      state.showCoords = (e.target as HTMLInputElement).checked;
+      liveBoardEl?.classList.toggle('hide-coords', !state.showCoords);
+    });
+
+    activeCleanups.push(
+      initChoiceGroup(document.getElementById('position-choice-group'), {
+        onChange: (value) => resetBoardPosition(value),
+      })
+    );
+
+    activeCleanups.push(
+      initChoiceGroup(document.getElementById('atelier-tablist'), {
+        mode: 'tab',
+        onChange: (value) => {
+          if (value !== 'presets' && value !== 'boards' && value !== 'pieces') return;
+          state.activeInspectorTab = value;
+          if (panelPresets) panelPresets.hidden = value !== 'presets';
+          if (panelBoards) panelBoards.hidden = value !== 'boards';
+          if (panelPieces) panelPieces.hidden = value !== 'pieces';
+          if (value === 'boards' && !state.boardsHydrated && boardThemeGrid) {
+            state.boardsHydrated = true;
+            boardThemeGrid.innerHTML = renderBoardSwatchesHtml(state, getLocale());
+          }
+          if (value === 'pieces' && !state.piecesHydrated && pieceSetGrid) {
+            state.piecesHydrated = true;
+            pieceSetGrid.innerHTML = renderPieceSwatchesHtml(state.pieceSetId);
+          }
+        },
+      })
+    );
+
     presetGrid?.addEventListener('click', (event) => {
-      const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-preset-btn');
-      const id = btn?.dataset.presetId;
+      const id = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-preset-btn')?.dataset
+        .presetId;
       const preset = CURATED_PRESETS.find((p) => p.id === id);
       if (!preset) return;
       state.presetId = preset.id;
@@ -1190,89 +981,100 @@ function mountApp(): void {
       state.pieceSetId = preset.pieceSetId;
       if (state.boardCategory !== 'all') {
         state.boardCategory = 'all';
-        if (boardThemeGrid) boardThemeGrid.innerHTML = renderBoardSwatchesHtml(state, loc);
+        if (state.boardsHydrated && boardThemeGrid)
+          boardThemeGrid.innerHTML = renderBoardSwatchesHtml(state, loc);
         boardCategoryBar?.querySelectorAll<HTMLButtonElement>('.dc-cat-pill').forEach((pill) => {
-          pill.setAttribute('aria-pressed', pill.dataset.boardCategory === 'all' ? 'true' : 'false');
+          pill.setAttribute('aria-pressed', String(pill.dataset.boardCategory === 'all'));
         });
       }
-      syncPresetHighlight();
-      syncBoardAndPieceSwatches();
+      syncSwatches();
       applyBoardTheme();
       applyPieceSet();
-      if (themeCtrl) {
-        themeCtrl.setBoth(preset.uiTheme, preset.scheme, { transition: true, persist: true });
-      }
-      toast.show({
-        message: getLocale().copy.toasts.presetApplied(loc.presetLabels[preset.id] ?? preset.id),
-        variant: 'info',
-        duration: 1800,
-      });
+      themeCtrl?.setBoth(preset.uiTheme, preset.scheme, { transition: true, persist: true });
     });
 
     boardCategoryBar?.addEventListener('click', (event) => {
-      const pill = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-cat-pill');
-      const cat = pill?.dataset.boardCategory as BoardCategory | undefined;
+      const cat = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-cat-pill')?.dataset
+        .boardCategory as BoardCategory | undefined;
       if (!cat) return;
       state.boardCategory = cat;
       boardCategoryBar.querySelectorAll<HTMLButtonElement>('.dc-cat-pill').forEach((item) => {
-        item.setAttribute('aria-pressed', item.dataset.boardCategory === cat ? 'true' : 'false');
+        item.setAttribute('aria-pressed', String(item.dataset.boardCategory === cat));
       });
       if (boardThemeGrid) {
+        state.boardsHydrated = true;
         boardThemeGrid.innerHTML = renderBoardSwatchesHtml(state, loc);
       }
     });
 
     boardThemeGrid?.addEventListener('click', (event) => {
-      const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-board-swatch');
-      const id = btn?.dataset.boardTheme;
-      const found = BOARD_THEMES.find((b) => b.id === id);
-      if (!found) return;
-      state.boardId = found.id;
+      const id = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-board-swatch')?.dataset
+        .boardTheme;
+      if (!id || !BOARD_THEMES.some((b) => b.id === id)) return;
+      state.boardId = id;
       state.presetId = null;
-      syncPresetHighlight();
-      syncBoardAndPieceSwatches();
+      syncSwatches();
       applyBoardTheme();
     });
 
     pieceSetGrid?.addEventListener('click', (event) => {
-      const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-piece-swatch');
-      const id = btn?.dataset.pieceSet;
-      const found = PIECE_SETS.find((p) => p.id === id);
-      if (!found) return;
-      state.pieceSetId = found.id;
+      const id = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-piece-swatch')?.dataset
+        .pieceSet;
+      if (!id || !PIECE_SETS.some((p) => p.id === id)) return;
+      state.pieceSetId = id;
       state.presetId = null;
-      syncPresetHighlight();
-      syncBoardAndPieceSwatches();
+      syncSwatches();
       applyPieceSet();
     });
 
-    const stopPosChoice = initPrettyChoice(document.getElementById('position-choice-group'), {
-      onChange: (value) => {
-        const found = CURATED_POSITIONS.find((pos) => pos.id === value);
-        if (!found) return;
-        state.positionId = found.id;
-        state.selectedSquare = null;
-        renderBoard();
-      },
-    });
-    activeCleanups.push(stopPosChoice);
+    // Act 3: Interactive 3-Tab Analysis Inspector
+    const analysisPanelEl = document.getElementById('analysis-tabpanel');
+    const syncNagStatus = () => {
+      const el = document.getElementById('nag-preview-status');
+      if (el) {
+        el.innerHTML = `${esc(t.features.nagPrefix)}: <span translate="no">${esc(state.analysisSelectedMove)}${esc(state.activeNag)}</span>`;
+      }
+    };
 
-    document.getElementById('toggle-board-coords')?.addEventListener('change', (event) => {
-      state.showCoords = (event.target as HTMLInputElement).checked;
-      liveBoardEl?.classList.toggle('hide-coords', !state.showCoords);
-    });
+    activeCleanups.push(
+      initChoiceGroup(document.getElementById('analysis-tablist'), {
+        mode: 'tab',
+        onChange: (value) => {
+          const spec = ANALYSIS_TABS.find((tab) => tab.id === value);
+          if (!spec || !analysisPanelEl) return;
+          state.analysisTabId = spec.id;
+          state.analysisSelectedMove = spec.defaultMove;
+          state.activeNag = spec.defaultNag;
+          analysisPanelEl.setAttribute('aria-labelledby', `analysis-tab-${spec.id}`);
+          analysisPanelEl.innerHTML = renderAnalysisPanelBodyHtml(state, getLocale());
+        },
+      })
+    );
 
-    document.getElementById('btn-flip-board')?.addEventListener('click', () => {
-      state.boardFlipped = !state.boardFlipped;
-      renderBoard();
+    analysisPanelEl?.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null;
+      const rowBtn = target?.closest<HTMLButtonElement>('.dc-explorer-row');
+      if (rowBtn?.dataset.explorerMove) {
+        state.analysisSelectedMove = rowBtn.dataset.explorerMove;
+        analysisPanelEl.querySelectorAll<HTMLButtonElement>('.dc-explorer-row').forEach((item) => {
+          item.setAttribute('aria-pressed', String(item === rowBtn));
+        });
+        syncNagStatus();
+        return;
+      }
+      const nagBtn = target?.closest<HTMLButtonElement>('.dc-nag-btn');
+      if (nagBtn?.dataset.nag) {
+        state.activeNag = nagBtn.dataset.nag;
+        analysisPanelEl.querySelectorAll<HTMLButtonElement>('.dc-nag-btn').forEach((item) => {
+          item.setAttribute('aria-pressed', String(item === nagBtn));
+        });
+        syncNagStatus();
+      }
     });
   }
 
-  if (state.lang === 'es') {
-    void ensureLocale('es').then(() => render());
-  } else {
-    render();
-  }
+  if (state.lang === 'es') void ensureLocale('es').then(() => render());
+  else render();
 }
 
 mountApp();

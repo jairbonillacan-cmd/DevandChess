@@ -1,8 +1,24 @@
 import type { StudyChapter, StudyRecord } from '@escaque/shared';
 import type { FastifyInstance } from 'fastify';
-import { CLASSIC_GAMES } from '../db/seeds/classics.js';
+import { CLASSIC_GAMES, localizeClassicGame } from '../db/seeds/classics.js';
 import { getDb } from '../db/sqlite.js';
 import { sendApiError } from '../utils/http.js';
+
+function resolveRequestLang(rawLang?: string): 'en' | 'es' {
+  if (rawLang === 'en' || rawLang === 'es') return rawLang;
+  try {
+    const row = getDb().prepare('SELECT board_prefs_json FROM user_profile WHERE id = 1').get() as
+      | { board_prefs_json?: string }
+      | undefined;
+    if (row?.board_prefs_json) {
+      const parsed = JSON.parse(row.board_prefs_json) as { language?: string };
+      if (parsed.language === 'es' || parsed.language === 'en') return parsed.language;
+    }
+  } catch {
+    // fallback to default English
+  }
+  return 'en';
+}
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -192,31 +208,38 @@ export async function registerStudyRoutes(app: FastifyInstance): Promise<void> {
 
   // ==================== 13 PARTIDAS CLÁSICAS ====================
 
-  app.get('/api/classics', async () => {
+  app.get('/api/classics', async (req) => {
+    const { lang: rawLang } = (req.query ?? {}) as { lang?: string };
+    const lang = resolveRequestLang(rawLang);
     return {
-      classics: CLASSIC_GAMES.map((g) => ({
-        id: g.id,
-        title: g.title,
-        white: g.white,
-        black: g.black,
-        year: g.year,
-        event: g.event,
-        eco: g.eco,
-        theme: g.theme,
-        playerColor: g.playerColor,
-        intro: g.intro,
-        moveCount: g.moves.length,
-        keyMovesCount: g.moves.filter((m) => m.isKeyMove).length,
-      })),
+      classics: CLASSIC_GAMES.map((raw) => {
+        const g = localizeClassicGame(raw, lang);
+        return {
+          id: g.id,
+          title: g.title,
+          white: g.white,
+          black: g.black,
+          year: g.year,
+          event: g.event,
+          eco: g.eco,
+          theme: g.theme,
+          playerColor: g.playerColor,
+          intro: g.intro,
+          moveCount: g.moves.length,
+          keyMovesCount: g.moves.filter((m) => m.isKeyMove).length,
+        };
+      }),
     };
   });
 
   app.get('/api/classics/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
+    const { lang: rawLang } = (req.query ?? {}) as { lang?: string };
+    const lang = resolveRequestLang(rawLang);
     const game = CLASSIC_GAMES.find((g) => g.id === id);
     if (!game) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Partida clásica no encontrada.');
     }
-    return game;
+    return localizeClassicGame(game, lang);
   });
 }

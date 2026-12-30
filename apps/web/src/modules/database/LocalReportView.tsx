@@ -1,7 +1,7 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { WdlBar } from '../../components/board/WdlBar';
 import { apiRequest, isAbortError } from '../../lib/api';
-import { tr } from '../../lib/i18n';
+import { formatPlayerDisplayName, lang, tr } from '../../lib/i18n';
 import { profile } from '../../store/appStore';
 
 interface LocalReportCompat {
@@ -78,7 +78,7 @@ export function LocalReportView() {
 
   return (
     <div class="space-y-3">
-      <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5">
+      <section class="content-box surface-container-low" style={{ padding: '14px' }}>
         <div class="flex flex-wrap items-center gap-2">
           <input
             type="text"
@@ -91,59 +91,60 @@ export function LocalReportView() {
               'Filter local report by player name (blank = all)…',
               'Filtrar reporte local por nombre (vacío = todas)…'
             )}
-            class="min-w-[240px] flex-1 h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+            class="style-2 min-w-[240px] flex-1"
           />
           <button
             type="button"
             onClick={() => void loadReport(reportPlayer())}
-            class="inline-flex h-9 items-center rounded-[9px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+            class="dc-tool-btn dc-tool-btn--tonal"
+            style={{ 'block-size': '34px', padding: '0 14px' }}
           >
             {tr('Refresh Report', 'Actualizar reporte')}
           </button>
         </div>
-      </div>
+      </section>
 
       <Show when={report()}>
         {(rep) => (
           <div class="space-y-3">
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-1">
+              <section class="content-box surface-container-low" style={{ padding: '16px', gap: '4px' }}>
                 <div class="text-[11.5px] font-medium text-[var(--text-muted)]">
                   {tr('Analyzed profile', 'Perfil analizado')}
                 </div>
                 <div class="text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                  {(() => {
-                    const raw = (rep().playerLabel || profile()?.displayName || '').trim();
-                    if (!raw || raw === 'Jugador' || raw === 'Player') {
-                      return tr('Player', 'Jugador');
-                    }
-                    return raw;
-                  })()}
+                  {formatPlayerDisplayName(rep().playerLabel || profile()?.displayName, lang())}
                 </div>
                 <div class="text-[12px] text-[var(--text-secondary)] tabular-nums">
                   {rep().totalGames} {tr('games', 'partidas')} · {tr('Accuracy:', 'Precisión:')}{' '}
                   {reportAvgAcc() !== null ? `${reportAvgAcc()}%` : '—'}
                 </div>
-              </div>
-              <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-1 tabular-nums">
+              </section>
+              <section
+                class="content-box surface-container-low tabular-nums"
+                style={{ padding: '16px', gap: '4px' }}
+              >
                 <div class="text-[11.5px] font-medium text-[var(--text-muted)]">
                   {tr('As White (W / D / L)', 'Con Blancas (V / E / D)')}
                 </div>
                 <div class="text-[20px] font-semibold text-[var(--text-primary)]">
                   {whiteStats().wins} / {whiteStats().draws} / {whiteStats().losses}
                 </div>
-              </div>
-              <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-1 tabular-nums">
+              </section>
+              <section
+                class="content-box surface-container-low tabular-nums"
+                style={{ padding: '16px', gap: '4px' }}
+              >
                 <div class="text-[11.5px] font-medium text-[var(--text-muted)]">
                   {tr('As Black (W / D / L)', 'Con Negras (V / E / D)')}
                 </div>
                 <div class="text-[20px] font-semibold text-[var(--text-primary)]">
                   {blackStats().wins} / {blackStats().draws} / {blackStats().losses}
                 </div>
-              </div>
+              </section>
             </div>
 
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3">
+            <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
               <h3 class="text-[13px] font-semibold text-[var(--text-primary)] m-0">
                 {tr('Opening performance', 'Rendimiento por apertura')}
               </h3>
@@ -208,7 +209,7 @@ export function LocalReportView() {
                   </table>
                 </div>
               </Show>
-            </div>
+            </section>
           </div>
         )}
       </Show>

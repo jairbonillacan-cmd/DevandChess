@@ -41,8 +41,8 @@ function LibraryLoadingFallback() {
       aria-busy="true"
       aria-label={tr('Loading library section…', 'Cargando sección de biblioteca…')}
     >
-      <div class="rounded-[14px] bg-[var(--bg-surface)] h-12 opacity-70" />
-      <div class="rounded-[14px] bg-[var(--bg-surface)] h-72 opacity-55" />
+      <div class="content-box surface-container-low h-12 opacity-70" />
+      <div class="content-box surface-container-low h-72 opacity-55" />
     </div>
   );
 }

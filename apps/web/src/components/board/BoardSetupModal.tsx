@@ -1,10 +1,10 @@
 import { Chess } from 'chess.js';
-import { CheckCircle2, Eraser, FlipVertical2, RotateCcw, Trash2, X } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { Check, CheckCircle2, Copy, Eraser, FlipVertical2, RotateCcw, Trash2, X } from 'lucide-solid';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { getBoardThemeMeta, pieceSvgUrl } from '../../lib/boardPrefs';
 import { lang, tr } from '../../lib/i18n';
 import { boardPrefs, showToast } from '../../store/appStore';
-import { DuModal, DuPrettyChoice } from '../devand/DevandPrimitives';
+import { DuModal } from '../devand/DevandPrimitives';
 
 export interface BoardSetupModalProps {
   open: boolean;
@@ -146,6 +146,30 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
   const [flipped, setFlipped] = createSignal(false);
   const [fenInput, setFenInput] = createSignal(START_FEN);
   const [painting, setPainting] = createSignal(false);
+  const [fenCopied, setFenCopied] = createSignal(false);
+  let copyTimer: number | undefined;
+
+  onCleanup(() => {
+    window.clearTimeout(copyTimer);
+  });
+
+  const copyFen = () => {
+    const val = fenInput().trim();
+    if (!val) return;
+    void navigator.clipboard
+      ?.writeText(val)
+      .then(() => {
+        setFenCopied(true);
+        window.clearTimeout(copyTimer);
+        copyTimer = window.setTimeout(() => setFenCopied(false), 1400);
+        showToast(tr('FEN copied to clipboard.', 'FEN copiada al portapapeles.'), 'info', {
+          duration: 1600,
+        });
+      })
+      .catch(() => {
+        showToast(tr('Could not copy FEN.', 'No se pudo copiar la FEN.'), 'warn');
+      });
+  };
 
   const loadFromFen = (fen: string) => {
     const parsed = parseFenBoard(fen);
@@ -266,11 +290,11 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
             </div>
             <button
               type="button"
-              class="style-7 for-icon small rounded clear"
+              class="dc-tool-btn dc-tool-btn--icon"
               aria-label={tr('Close board setup', 'Cerrar editor de posición')}
               onClick={props.onClose}
             >
-              <X class="h-4 w-4" />
+              <X class="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
@@ -284,12 +308,13 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                 }}
               >
                 <For each={displayRanks()}>
-                  {(rank) => (
+                  {(rank, rIdx) => (
                     <For each={displayFiles()}>
-                      {(file) => {
+                      {(file, fIdx) => {
                         const sq = `${file}${rank}`;
                         const isLight = (FILES.indexOf(file) + Number(rank)) % 2 === 1;
                         const pieceCode = () => squares()[sq];
+                        const coordColor = () => (isLight ? themeMeta().dark : themeMeta().light);
                         return (
                           <button
                             type="button"
@@ -309,12 +334,30 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                               background: isLight ? themeMeta().light : themeMeta().dark,
                             }}
                           >
+                            <Show when={fIdx() === 0}>
+                              <span
+                                aria-hidden="true"
+                                class="pointer-events-none absolute top-0.5 left-1 text-[9.5px] font-semibold leading-none"
+                                style={{ color: coordColor() }}
+                              >
+                                {rank}
+                              </span>
+                            </Show>
+                            <Show when={rIdx() === 7}>
+                              <span
+                                aria-hidden="true"
+                                class="pointer-events-none absolute right-1 bottom-0.5 text-[9.5px] font-semibold leading-none"
+                                style={{ color: coordColor() }}
+                              >
+                                {file}
+                              </span>
+                            </Show>
                             <Show when={pieceCode()}>
                               {(code) => (
                                 <img
                                   src={pieceSvgUrl(pieceSet(), code())}
                                   alt={pieceLabel(code())}
-                                  class="pointer-events-none h-[88%] w-[88%] object-contain"
+                                  class="pointer-events-none h-[86%] w-[86%] object-contain"
                                   draggable={false}
                                 />
                               )}
@@ -327,164 +370,207 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                 </For>
               </div>
 
-              <div class="simple-container wrap justify-center gap-8">
+              <div class="grid w-full max-w-[340px] grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={() => loadFromFen(START_FEN)}
-                  class="style-7 slim rounded surface-container anim-ripple"
+                  class="dc-tool-btn dc-tool-btn--tonal dc-tool-btn--compact"
                 >
-                  <RotateCcw class="h-3.5 w-3.5" />
-                  <span>{tr('Starting position', 'Posición inicial')}</span>
+                  <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Starting', 'Inicial')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => loadFromFen(EMPTY_FEN)}
-                  class="style-7 slim rounded surface-container anim-ripple"
+                  class="dc-tool-btn dc-tool-btn--tonal dc-tool-btn--compact"
                 >
-                  <Trash2 class="h-3.5 w-3.5" />
-                  <span>{tr('Clear board', 'Vaciar tablero')}</span>
+                  <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Clear', 'Vaciar')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFlipped((v) => !v)}
-                  class="style-7 slim rounded surface-container anim-ripple"
+                  class="dc-tool-btn dc-tool-btn--tonal dc-tool-btn--compact"
                 >
-                  <FlipVertical2 class="h-3.5 w-3.5" />
+                  <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{tr('Flip', 'Voltear')}</span>
                 </button>
               </div>
             </div>
 
             <div class="space-y-3 lg:col-span-6">
-              <div class="content-box surface-container-low border-radius-20 padding-12 gap-8">
-                <div class="simple-container justify-between align-center">
-                  <span class="label-large on-surface-text">{tr('Piece palette', 'Paleta de piezas')}</span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTool('erase')}
-                    class="style-2 playful"
-                    {...(selectedTool() === 'erase' ? { active: '' } : {})}
-                    style={{ padding: '5px 10px', 'font-size': '12px' }}
-                  >
-                    <Eraser class="h-3.5 w-3.5" />
-                    <span>{tr('Eraser', 'Borrador')}</span>
-                  </button>
-                </div>
-
-                <div class="space-y-1.5">
-                  <div class="grid grid-cols-6 gap-1.5">
-                    <For each={WHITE_PALETTE}>
-                      {(code) => (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTool(code)}
-                          aria-label={pieceLabel(code)}
-                          title={pieceLabel(code)}
-                          data-active={selectedTool() === code ? 'true' : 'false'}
-                          class="dc-swatch-card dc-piece-cell items-center justify-center"
-                          style={{ padding: '5px' }}
-                        >
-                          <img src={pieceSvgUrl(pieceSet(), code)} alt={pieceLabel(code)} class="h-8 w-8" />
-                        </button>
-                      )}
-                    </For>
-                  </div>
-
-                  <div class="grid grid-cols-6 gap-1.5">
-                    <For each={BLACK_PALETTE}>
-                      {(code) => (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTool(code)}
-                          aria-label={pieceLabel(code)}
-                          title={pieceLabel(code)}
-                          data-active={selectedTool() === code ? 'true' : 'false'}
-                          class="dc-swatch-card dc-piece-cell items-center justify-center"
-                          style={{ padding: '5px' }}
-                        >
-                          <img src={pieceSvgUrl(pieceSet(), code)} alt={pieceLabel(code)} class="h-8 w-8" />
-                        </button>
-                      )}
-                    </For>
-                  </div>
-                </div>
-              </div>
-
-              <div class="content-box surface-container-low border-radius-20 padding-12 gap-10">
-                <div class="simple-container justify-between align-center wrap gap-8">
-                  <span class="label-large on-surface-text">{tr('Side to move', 'Turno al mover')}</span>
-                  <DuPrettyChoice
-                    ariaLabel={tr('Side to move', 'Turno al mover')}
-                    value={turn()}
-                    onChange={(v) => {
-                      setTurn(v);
-                      syncFenFromState(squares(), v, castling());
-                    }}
-                    options={[
-                      { id: 'w', label: tr('White', 'Blancas') },
-                      { id: 'b', label: tr('Black', 'Negras') },
-                    ]}
-                  />
-                </div>
-
-                <div class="space-y-2">
-                  <div class="label-medium on-surface-variant-text">
-                    {tr('Castling rights', 'Derechos de enroque')}
-                  </div>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <For
-                      each={[
-                        { id: 'K' as const, label: tr('White O-O', 'Blancas O-O') },
-                        { id: 'Q' as const, label: tr('White O-O-O', 'Blancas O-O-O') },
-                        { id: 'k' as const, label: tr('Black O-O', 'Negras O-O') },
-                        { id: 'q' as const, label: tr('Black O-O-O', 'Negras O-O-O') },
-                      ]}
+              <div class="content-box surface-container-low" style={{ padding: '12px 14px', gap: '0' }}>
+                {/* Section 1: Piece palette */}
+                <div class="space-y-2 pb-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="label-large on-surface-text">{tr('Piece palette', 'Paleta de piezas')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTool('erase')}
+                      aria-pressed={selectedTool() === 'erase' ? 'true' : 'false'}
+                      class="dc-filter-pill gap-1.5"
                     >
-                      {(c) => (
-                        <button
-                          type="button"
-                          onClick={() => toggleCastle(c.id)}
-                          class="style-2 whitespace-nowrap"
-                          {...(castling()[c.id] ? { active: '' } : {})}
-                          style={{ padding: '6px 10px', 'font-size': '12px' }}
-                        >
-                          {c.label}
-                        </button>
-                      )}
-                    </For>
+                      <Eraser class="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Eraser', 'Borrador')}</span>
+                    </button>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <div class="grid grid-cols-6 gap-1.5">
+                      <For each={WHITE_PALETTE}>
+                        {(code) => (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTool(code)}
+                            aria-label={pieceLabel(code)}
+                            aria-pressed={selectedTool() === code ? 'true' : 'false'}
+                            title={pieceLabel(code)}
+                            data-active={selectedTool() === code ? 'true' : 'false'}
+                            class="dc-swatch-card dc-piece-cell items-center justify-center"
+                            style={{ padding: '5px' }}
+                          >
+                            <img src={pieceSvgUrl(pieceSet(), code)} alt={pieceLabel(code)} class="h-8 w-8" />
+                          </button>
+                        )}
+                      </For>
+                    </div>
+
+                    <div class="grid grid-cols-6 gap-1.5">
+                      <For each={BLACK_PALETTE}>
+                        {(code) => (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTool(code)}
+                            aria-label={pieceLabel(code)}
+                            aria-pressed={selectedTool() === code ? 'true' : 'false'}
+                            title={pieceLabel(code)}
+                            data-active={selectedTool() === code ? 'true' : 'false'}
+                            class="dc-swatch-card dc-piece-cell items-center justify-center"
+                            style={{ padding: '5px' }}
+                          >
+                            <img src={pieceSvgUrl(pieceSet(), code)} alt={pieceLabel(code)} class="h-8 w-8" />
+                          </button>
+                        )}
+                      </For>
+                    </div>
                   </div>
                 </div>
 
-                <div class="du-field-group">
-                  <label class="du-field-label" for="board-setup-fen">
+                {/* Section 2: Side to move & Castling rights */}
+                <div
+                  class="space-y-2.5 py-3"
+                  style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="label-large on-surface-text">{tr('Side to move', 'Turno al mover')}</span>
+                    <fieldset class="dc-toggle-group" aria-label={tr('Side to move', 'Turno al mover')}>
+                      <button
+                        type="button"
+                        class="dc-toggle-chip"
+                        data-active={turn() === 'w' ? 'true' : 'false'}
+                        aria-pressed={turn() === 'w' ? 'true' : 'false'}
+                        onClick={() => {
+                          setTurn('w');
+                          syncFenFromState(squares(), 'w', castling());
+                        }}
+                      >
+                        {tr('White', 'Blancas')}
+                      </button>
+                      <button
+                        type="button"
+                        class="dc-toggle-chip"
+                        data-active={turn() === 'b' ? 'true' : 'false'}
+                        aria-pressed={turn() === 'b' ? 'true' : 'false'}
+                        onClick={() => {
+                          setTurn('b');
+                          syncFenFromState(squares(), 'b', castling());
+                        }}
+                      >
+                        {tr('Black', 'Negras')}
+                      </button>
+                    </fieldset>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <div class="body-small on-surface-variant-text">
+                      {tr('Castling rights', 'Derechos de enroque')}
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <For
+                        each={[
+                          { id: 'K' as const, label: tr('White O-O', 'Blancas O-O') },
+                          { id: 'Q' as const, label: tr('White O-O-O', 'Blancas O-O-O') },
+                          { id: 'k' as const, label: tr('Black O-O', 'Negras O-O') },
+                          { id: 'q' as const, label: tr('Black O-O-O', 'Negras O-O-O') },
+                        ]}
+                      >
+                        {(c) => (
+                          <button
+                            type="button"
+                            onClick={() => toggleCastle(c.id)}
+                            aria-pressed={castling()[c.id] ? 'true' : 'false'}
+                            class="dc-filter-pill w-full whitespace-nowrap"
+                          >
+                            {c.label}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 3: Live FEN */}
+                <div
+                  class="space-y-1.5 pt-3"
+                  style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                >
+                  <label class="label-medium on-surface-variant-text block" for="board-setup-fen">
                     {tr('Live FEN', 'Cadena FEN en vivo')}
                   </label>
-                  <input
-                    id="board-setup-fen"
-                    type="text"
-                    value={fenInput()}
-                    onInput={(e) => {
-                      const val = e.currentTarget.value;
-                      setFenInput(val);
-                      const parts = val.trim().split(/\s+/);
-                      if (parts[0] && parts[0].split('/').length === 8) {
-                        const parsed = parseFenBoard(val);
-                        setSquares(parsed.squares);
-                        setTurn(parsed.turn);
-                        setCastling(parsed.castling);
-                      }
-                    }}
-                    class="style-2 full-width tabular-nums"
-                    style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '12px' }}
-                  />
+                  <div class="flex items-center gap-1.5">
+                    <input
+                      id="board-setup-fen"
+                      type="text"
+                      value={fenInput()}
+                      onInput={(e) => {
+                        const val = e.currentTarget.value;
+                        setFenInput(val);
+                        const parts = val.trim().split(/\s+/);
+                        if (parts[0] && parts[0].split('/').length === 8) {
+                          const parsed = parseFenBoard(val);
+                          setSquares(parsed.squares);
+                          setTurn(parsed.turn);
+                          setCastling(parsed.castling);
+                        }
+                      }}
+                      class="style-2 flex-1 min-w-0 tabular-nums"
+                      style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '12px' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={copyFen}
+                      class="dc-tool-btn dc-tool-btn--tonal dc-tool-btn--icon shrink-0"
+                      style={{ 'block-size': '34px', 'inline-size': '34px' }}
+                      aria-label={tr('Copy FEN', 'Copiar FEN')}
+                      title={tr('Copy FEN', 'Copiar FEN')}
+                    >
+                      <Show when={fenCopied()} fallback={<Copy class="h-3.5 w-3.5" aria-hidden="true" />}>
+                        <Check
+                          class="h-3.5 w-3.5"
+                          style={{ color: 'var(--md-sys-color-success)' }}
+                          aria-hidden="true"
+                        />
+                      </Show>
+                    </button>
+                  </div>
                   <div
-                    class="body-small mt-1 flex items-center gap-1.5"
+                    class="body-small flex items-center gap-1.5"
                     style={{
                       color: validation().ok ? 'var(--md-sys-color-success)' : 'var(--md-sys-color-alert)',
                     }}
                   >
                     <Show when={validation().ok}>
-                      <CheckCircle2 class="h-3.5 w-3.5 shrink-0" />
+                      <CheckCircle2 class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     </Show>
                     <span>{validation().message}</span>
                   </div>
@@ -492,14 +578,14 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
               </div>
 
               <div class="d2-confirm-actions pt-1">
-                <button type="button" onClick={props.onClose} class="style-7 slim rounded surface-container">
+                <button type="button" onClick={props.onClose} class="dc-tool-btn dc-tool-btn--tonal">
                   {tr('Cancel', 'Cancelar')}
                 </button>
                 <button
                   type="button"
                   disabled={!validation().ok}
                   onClick={handleApply}
-                  class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
+                  class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
                 >
                   {tr('Apply position', 'Aplicar posición')}
                 </button>

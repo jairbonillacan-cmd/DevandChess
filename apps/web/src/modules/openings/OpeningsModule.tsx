@@ -37,6 +37,7 @@ const OPENINGS_MODES: ReadonlyArray<{ id: OpeningsTab; labelEn: string; labelEs:
 ];
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const SIDE_DOT_BORDER = '1.5px solid color-mix(in oklab, var(--md-sys-color-on-surface) 38%, transparent)';
 
 export function OpeningsModule() {
   const notation = () => profile()?.notation ?? 'en';
@@ -63,14 +64,15 @@ export function OpeningsModule() {
   const [drillStatus, setDrillStatus] = createSignal<'solving' | 'wrong' | 'solved'>('solving');
   const [drillHint, setDrillHint] = createSignal<BoardArrow[]>([]);
 
-  const loadRepertoires = async () => {
+  const loadRepertoires = async (currentLang = lang()) => {
     repsAbort?.abort();
     const ac = new AbortController();
     repsAbort = ac;
     try {
-      const res = await apiRequest<{ repertoires: RepertoireRecord[] }>('/api/repertoires', {
-        signal: ac.signal,
-      });
+      const res = await apiRequest<{ repertoires: RepertoireRecord[] }>(
+        `/api/repertoires?lang=${currentLang}`,
+        { signal: ac.signal }
+      );
       if (disposed || ac.signal.aborted) return;
       setRepertoires(res.repertoires);
       if (!selectedRepId() && res.repertoires[0]) {
@@ -83,23 +85,24 @@ export function OpeningsModule() {
     }
   };
 
-  const loadRepertoireTree = async (id: string) => {
+  const loadRepertoireTree = async (id: string, currentLang = lang(), preserveNodeId = false) => {
     if (!id) return;
     treeAbort?.abort();
     const ac = new AbortController();
     treeAbort = ac;
     try {
       const res = await apiRequest<{ repertoire: RepertoireRecord; nodes: RepertoireNode[] }>(
-        `/api/repertoires/${id}`,
+        `/api/repertoires/${id}?lang=${currentLang}`,
         { signal: ac.signal }
       );
       if (disposed || ac.signal.aborted) return;
       setActiveRep(res.repertoire);
       setNodes(res.nodes);
-      const root = res.nodes.find((n) => n.parentId === null) ?? res.nodes[0];
-      if (root) {
-        setCurrentNodeId(root.id);
-        setNodeComment(root.comment);
+      const kept = preserveNodeId ? res.nodes.find((n) => n.id === currentNodeId()) : undefined;
+      const target = kept ?? res.nodes.find((n) => n.parentId === null) ?? res.nodes[0];
+      if (target) {
+        setCurrentNodeId(target.id);
+        setNodeComment(target.comment);
       }
     } catch (err) {
       if (!isAbortError(err)) {
@@ -109,7 +112,6 @@ export function OpeningsModule() {
   };
 
   onMount(() => {
-    void loadRepertoires();
     onCleanup(() => {
       disposed = true;
       repsAbort?.abort();
@@ -118,8 +120,14 @@ export function OpeningsModule() {
   });
 
   createEffect(() => {
+    const currentLang = lang();
+    void loadRepertoires(currentLang);
+  });
+
+  createEffect(() => {
     const id = selectedRepId();
-    if (id) void loadRepertoireTree(id);
+    const currentLang = lang();
+    if (id) void loadRepertoireTree(id, currentLang, activeRep()?.id === id);
   });
 
   const currentNode = createMemo(() => nodes().find((n) => n.id === currentNodeId()) ?? nodes()[0]);
@@ -185,13 +193,16 @@ export function OpeningsModule() {
   };
 
   const startDrill = async (repId: string, all = false) => {
+    const currentLang = lang();
     const res = await api.get<{ cards: FsrsCardRecord[] }>(
-      `/api/repertoires/${repId}/drill${all ? '?all=1' : ''}`
+      `/api/repertoires/${repId}/drill?lang=${currentLang}${all ? '&all=1' : ''}`
     );
     if (disposed) return;
     let cards = res.cards;
     if (cards.length === 0 && !all) {
-      const fallback = await api.get<{ cards: FsrsCardRecord[] }>(`/api/repertoires/${repId}/drill?all=1`);
+      const fallback = await api.get<{ cards: FsrsCardRecord[] }>(
+        `/api/repertoires/${repId}/drill?lang=${currentLang}&all=1`
+      );
       if (disposed) return;
       cards = fallback.cards;
       if (cards.length > 0) {
@@ -270,23 +281,26 @@ export function OpeningsModule() {
 
   const activeDrillCard = () => drillCards()[drillIdx()];
 
+  const showKeyIdea = createMemo(() => {
+    const comment = currentNode()?.comment?.trim() ?? '';
+    const desc = activeRep()?.description?.trim() ?? '';
+    return Boolean(comment) && comment !== desc;
+  });
+
   return (
     <div class="space-y-3">
-      {/* Whisper-quiet 28px inline mode pills — ZERO double-nested DuPrettyTabs! */}
+      {/* Sleek borderless underline sub-tabs */}
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <fieldset
-          aria-label={tr('Openings sections', 'Secciones de aperturas')}
-          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
+        <div role="tablist" aria-label={tr('Openings sections', 'Secciones de aperturas')} class="dc-subtabs">
           <For each={OPENINGS_MODES}>
             {(mode) => {
               const active = () => tab() === mode.id;
               return (
                 <button
                   type="button"
-                  class="dc-toggle-pill shrink-0 whitespace-nowrap"
-                  data-active={active() ? 'true' : 'false'}
-                  aria-pressed={active() ? 'true' : 'false'}
+                  role="tab"
+                  class="dc-subtab"
+                  aria-selected={active() ? 'true' : 'false'}
                   onPointerOver={() => {
                     if (mode.id === 'explorer') void EcoExplorerView.preload();
                   }}
@@ -304,28 +318,29 @@ export function OpeningsModule() {
               );
             }}
           </For>
-        </fieldset>
+        </div>
       </div>
 
       {/* TAB 1: REPERTOIRES */}
       <Show when={tab() === 'repertoires'}>
         <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
           <div class="space-y-3 xl:col-span-3">
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-2.5 space-y-1.5 overflow-hidden">
+            <section
+              class="content-box surface-container-low overflow-hidden"
+              style={{ padding: '10px', gap: '6px' }}
+            >
               <div class="text-[12px] font-semibold text-[var(--text-secondary)] px-1.5 py-0.5">
                 {tr('Repertoires', 'Repertorios')}
               </div>
-              <div class="space-y-0.5 min-w-0">
+              <div class="space-y-1 min-w-0">
                 <For each={repertoires()}>
                   {(r) => {
                     const active = () => r.id === selectedRepId();
                     return (
                       <div
-                        class={`min-w-0 overflow-hidden rounded-[9px] px-2.5 py-2 space-y-1 transition-[background-color,box-shadow] duration-150 ${
-                          active()
-                            ? 'bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                            : 'bg-transparent hover:bg-[var(--bg-hover)]'
-                        }`}
+                        data-active={active() ? 'true' : 'false'}
+                        class="dc-row-card min-w-0 overflow-hidden space-y-1"
+                        style={{ padding: '8px 10px' }}
                       >
                         <button
                           type="button"
@@ -334,15 +349,18 @@ export function OpeningsModule() {
                         >
                           <span class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                             <span
-                              class="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[var(--border-strong)]"
-                              style={{ background: r.color === 'white' ? '#f4f2ec' : '#1f2329' }}
+                              class="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{
+                                background: r.color === 'white' ? '#f4f2ec' : '#1e2127',
+                                border: SIDE_DOT_BORDER,
+                              }}
                               aria-hidden="true"
                             />
                             <span class="block min-w-0 flex-1 truncate text-[12.5px] font-semibold text-[var(--text-primary)]">
                               {r.name}
                             </span>
                           </span>
-                          <span class="rounded-[6px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] shrink-0 tabular-nums">
+                          <span class="rounded-[6px] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] shrink-0 tabular-nums">
                             {r.dueCount ?? 0}
                           </span>
                         </button>
@@ -353,7 +371,8 @@ export function OpeningsModule() {
                           <button
                             type="button"
                             onClick={() => void startDrill(r.id)}
-                            class="inline-flex h-6 items-center gap-1 rounded-[6px] bg-transparent px-1.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-elevated)] shrink-0 transition-colors cursor-pointer"
+                            class="dc-tool-btn dc-tool-btn--compact shrink-0"
+                            style={{ 'block-size': '22px', padding: '0 6px', color: 'var(--accent)' }}
                           >
                             <Play class="h-3 w-3" aria-hidden="true" />
                             <span>{tr('Drill', 'Practicar')}</span>
@@ -364,9 +383,9 @@ export function OpeningsModule() {
                   }}
                 </For>
               </div>
-            </div>
+            </section>
 
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3 space-y-2.5">
+            <section class="content-box surface-container-low" style={{ padding: '12px', gap: '10px' }}>
               <div class="text-[12.5px] font-semibold text-[var(--text-primary)]">
                 {tr('New repertoire', 'Nuevo repertorio')}
               </div>
@@ -378,30 +397,27 @@ export function OpeningsModule() {
                 onInput={(e) => setNewRepName(e.currentTarget.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void createRepertoire()}
                 placeholder={tr('e.g. Sicilian Dragon…', 'Ej. Siciliana Dragón…')}
-                class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+                class="style-2 full-width"
               />
               <div class="flex items-center gap-2">
-                <fieldset
-                  aria-label={tr('Repertoire side', 'Color del repertorio')}
-                  class="inline-flex items-center gap-0.5 rounded-[8px] bg-[var(--bg-elevated)] p-0.5 h-8 border-0 m-0 min-w-0"
-                >
+                <fieldset aria-label={tr('Repertoire side', 'Color del repertorio')} class="dc-toggle-group">
                   <For each={['white', 'black'] as const}>
                     {(side) => {
                       const selected = () => newRepColor() === side;
                       return (
                         <button
                           type="button"
+                          class="dc-toggle-chip"
+                          data-active={selected() ? 'true' : 'false'}
                           aria-pressed={selected() ? 'true' : 'false'}
                           onClick={() => setNewRepColor(side)}
-                          class={`inline-flex h-7 items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                            selected()
-                              ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                              : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
                         >
                           <span
-                            class="inline-block h-2 w-2 rounded-full ring-1 ring-[var(--border-strong)]"
-                            style={{ background: side === 'white' ? '#f4f2ec' : '#1f2329' }}
+                            class="inline-block h-2 w-2 rounded-full shrink-0"
+                            style={{
+                              background: side === 'white' ? '#f4f2ec' : '#1e2127',
+                              border: SIDE_DOT_BORDER,
+                            }}
                             aria-hidden="true"
                           />
                           <span>{side === 'white' ? tr('White', 'Blancas') : tr('Black', 'Negras')}</span>
@@ -413,17 +429,13 @@ export function OpeningsModule() {
                 <button
                   type="button"
                   onClick={() => void createRepertoire()}
-                  class="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-[8px] px-2.5 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
-                  style={{
-                    background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                    color: 'var(--md-sys-color-on-primary)',
-                  }}
+                  class="style-7 slim rounded primary-container on-primary-container-text flex-1 justify-center"
                 >
                   <Plus class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{tr('Create', 'Crear')}</span>
                 </button>
               </div>
-            </div>
+            </section>
           </div>
 
           <div class="flex justify-center xl:col-span-5">
@@ -436,7 +448,10 @@ export function OpeningsModule() {
             />
           </div>
 
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5 xl:col-span-4">
+          <section
+            class="content-box surface-container-low xl:col-span-4"
+            style={{ padding: '16px', gap: '14px' }}
+          >
             <Show when={activeRep()}>
               {(rep) => (
                 <>
@@ -446,7 +461,9 @@ export function OpeningsModule() {
                         {rep().name}
                       </h3>
                       <Show when={rep().description}>
-                        <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 m-0">{rep().description}</p>
+                        <p class="text-[12px] text-[var(--text-secondary)] mt-1 m-0 leading-relaxed">
+                          {rep().description}
+                        </p>
                       </Show>
                     </div>
                     <Show
@@ -464,7 +481,7 @@ export function OpeningsModule() {
                           setSelectedRepId('');
                           await loadRepertoires();
                         }}
-                        class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-muted)] hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)] transition-colors cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
                         aria-label={tr('Delete repertoire', 'Eliminar repertorio')}
                       >
                         <Trash2 class="h-4 w-4" aria-hidden="true" />
@@ -472,7 +489,10 @@ export function OpeningsModule() {
                     </Show>
                   </div>
 
-                  <div class="space-y-1.5 pt-2.5 border-t border-[var(--border-subtle)]">
+                  <div
+                    class="space-y-1.5 pt-2.5"
+                    style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                  >
                     <div class="text-[11px] font-medium text-[var(--text-muted)]">
                       {tr('Current line', 'Línea actual')}
                     </div>
@@ -483,15 +503,12 @@ export function OpeningsModule() {
                           return (
                             <button
                               type="button"
+                              aria-pressed={isCurrent() ? 'true' : 'false'}
                               onClick={() => {
                                 setCurrentNodeId(n.id);
                                 setNodeComment(n.comment);
                               }}
-                              class={`h-7 rounded-[7px] px-2 text-[12px] font-medium tabular-nums cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                                isCurrent()
-                                  ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                              }`}
+                              class="dc-filter-pill tabular-nums"
                               style={{ 'font-family': i() === 0 ? undefined : 'var(--app-mono-font)' }}
                             >
                               {i() === 0
@@ -504,7 +521,10 @@ export function OpeningsModule() {
                     </div>
                   </div>
 
-                  <div class="space-y-2 pt-2.5 border-t border-[var(--border-subtle)]">
+                  <div
+                    class="space-y-2 pt-2.5"
+                    style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                  >
                     <div class="text-[12px] font-medium text-[var(--text-secondary)]">
                       {tr('Continuations (move on board to add)', 'Continuaciones (mueve para extender)')}
                     </div>
@@ -528,7 +548,7 @@ export function OpeningsModule() {
                                 setCurrentNodeId(c.id);
                                 setNodeComment(c.comment);
                               }}
-                              class="h-8 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
+                              class="dc-tool-btn dc-tool-btn--tonal"
                               style={{ 'font-family': 'var(--app-mono-font)' }}
                             >
                               {formatSan(c.moveSan ?? '', notation())}
@@ -539,8 +559,8 @@ export function OpeningsModule() {
                     </Show>
                   </div>
 
-                  <Show when={currentNode()?.comment}>
-                    <div class="rounded-[10px] bg-[var(--bg-elevated)] p-3 space-y-1">
+                  <Show when={showKeyIdea()}>
+                    <div class="dc-row-card space-y-1">
                       <div class="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--accent)]">
                         <BookMarked class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Key idea', 'Idea estratégica')}</span>
@@ -554,11 +574,8 @@ export function OpeningsModule() {
                   <button
                     type="button"
                     onClick={() => void startDrill(rep().id)}
-                    class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] px-4 text-[13px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
-                    style={{
-                      background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                      color: 'var(--md-sys-color-on-primary)',
-                    }}
+                    class="style-7 slim rounded primary-container on-primary-container-text full-width justify-center"
+                    style={{ 'min-block-size': '36px' }}
                   >
                     <Play class="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{tr('Practice Repertoire (FSRS)', 'Practicar repertorio FSRS')}</span>
@@ -566,7 +583,7 @@ export function OpeningsModule() {
                 </>
               )}
             </Show>
-          </div>
+          </section>
         </div>
       </Show>
 
@@ -583,7 +600,10 @@ export function OpeningsModule() {
               maxWidth={540}
             />
           </div>
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5 lg:col-span-6">
+          <section
+            class="content-box surface-container-low lg:col-span-6"
+            style={{ padding: '16px', gap: '14px' }}
+          >
             <Show
               when={activeDrillCard()}
               fallback={
@@ -661,7 +681,7 @@ export function OpeningsModule() {
                           <button
                             type="button"
                             onClick={() => void submitDrillGrade(1)}
-                            class="h-8 rounded-[8px] px-2 text-[12px] font-medium cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
+                            class="dc-tool-btn justify-center"
                             style={{
                               background: 'color-mix(in oklab, var(--state-danger) 15%, var(--bg-elevated))',
                               color: 'var(--state-danger)',
@@ -672,25 +692,21 @@ export function OpeningsModule() {
                           <button
                             type="button"
                             onClick={() => void submitDrillGrade(2)}
-                            class="h-8 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
+                            class="dc-tool-btn dc-tool-btn--tonal justify-center"
                           >
                             {tr('Hard', 'Difícil')}
                           </button>
                           <button
                             type="button"
                             onClick={() => void submitDrillGrade(3)}
-                            class="h-8 rounded-[8px] px-2 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
-                            style={{
-                              background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                              color: 'var(--md-sys-color-on-primary)',
-                            }}
+                            class="style-7 slim rounded primary-container on-primary-container-text justify-center"
                           >
                             {tr('Good', 'Bien')}
                           </button>
                           <button
                             type="button"
                             onClick={() => void submitDrillGrade(4)}
-                            class="h-8 rounded-[8px] px-2 text-[12px] font-medium cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
+                            class="dc-tool-btn justify-center"
                             style={{
                               background: 'color-mix(in oklab, var(--state-good) 15%, var(--bg-elevated))',
                               color: 'var(--state-good)',
@@ -705,7 +721,7 @@ export function OpeningsModule() {
                 </>
               )}
             </Show>
-          </div>
+          </section>
         </div>
       </Show>
 
@@ -719,10 +735,10 @@ export function OpeningsModule() {
               class="grid grid-cols-1 gap-4 xl:grid-cols-12"
               aria-label={tr('Loading opening explorer…', 'Cargando explorador de aperturas…')}
             >
-              <div class="rounded-[14px] bg-[var(--bg-surface)] aspect-square w-full max-w-[500px] justify-self-center opacity-70 xl:col-span-5" />
+              <div class="content-box surface-container-low aspect-square w-full max-w-[500px] justify-self-center opacity-70 xl:col-span-5" />
               <div class="space-y-3 xl:col-span-7">
-                <div class="rounded-[14px] bg-[var(--bg-surface)] h-56 opacity-70" />
-                <div class="rounded-[14px] bg-[var(--bg-surface)] h-48 opacity-55" />
+                <div class="content-box surface-container-low h-56 opacity-70" />
+                <div class="content-box surface-container-low h-48 opacity-55" />
               </div>
             </div>
           }

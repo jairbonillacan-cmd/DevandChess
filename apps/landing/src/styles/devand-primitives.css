@@ -1,460 +1,77 @@
-/* ==========================================================================
-   DevandChess Landing · Curated 1:1 devand-ui Primitives
-   Exact @layer atomic & @layer components rules from vendor/devand-ui for the
-   specific primitives rendered on chess.devand.net (keeps initial CSS < 135 KB
-   without pulling unused Calendar, Kanban, DataTable, or Nav styles).
-   ========================================================================== */
+/* Curated 1:1 devand-ui cold primitives (.style-7, .btn-split, ThemePicker, PrettyChoice, Switch) */
 
-@layer atomic {
-  /* Vector SVG icons (0ms offline-safe with active fill transition) */
-  .du-icon {
-    inline-size: var(--md-icon-size, 20px);
-    block-size: var(--md-icon-size, 20px);
-    min-inline-size: var(--md-icon-size, 20px);
-    flex-shrink: 0;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.85;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    display: inline-block;
-    vertical-align: middle;
+@layer presets {
+  :is(button, a).style-7 {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 0;
+    text-decoration: none;
+    user-select: none;
+    cursor: pointer;
+    touch-action: manipulation;
+    font: 500 var(--fs-sm)/1.15 var(--app-main-font);
+    padding: 11px 18px;
+    border-radius: 12px;
+    white-space: nowrap;
+    transition: background-color var(--t2) ease, color calc(125ms * var(--motion-scale, 1)) ease, transform var(--t1) var(--ease-out);
   }
+  :is(button, a).style-7:not(.primary-container) { background: var(--s2); color: var(--ink); }
+  :is(button, a).style-7:not(.for-icon) { --md-icon-size: 16px; }
+  :is(button, a).style-7:active:not(:disabled) { transform: scale(0.97); }
+  :is(button, a).style-7.rounded { border-radius: 64px; }
+  :is(button, a).style-7.slim { padding: 7px 12px; gap: 5px; }
+  :is(button, a).style-7.for-icon.small { padding: 6px; inline-size: 32px; block-size: 32px; --md-icon-size: 18px; }
+  :is(button, a):disabled { opacity: 0.48; cursor: default; pointer-events: none; }
 
-  .du-icon .du-fill {
-    fill: transparent;
-    transition: fill calc(125ms * var(--motion-scale, 1)) var(--ease-icon-fill);
-  }
+  .btn-split { display: inline-flex; align-items: stretch; border-radius: 64px; background: var(--pc); color: var(--opc); position: relative; box-shadow: 0 0 0 1px color-mix(in oklab, var(--fg) 10%, transparent) inset; }
+  .btn-split__main, .btn-split__toggle { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; background: transparent; color: inherit; font: 500 var(--fs-sm)/1 var(--app-main-font); cursor: pointer; touch-action: manipulation; transition: background-color var(--t1) ease, transform var(--t1) var(--ease-out); }
+  .btn-split__main { padding: 10px 15px 10px 19px; border-radius: 64px 0 0 64px; }
+  .btn-split__toggle { padding: 10px 13px 10px 11px; border-radius: 0 64px 64px 0; box-shadow: 1px 0 0 0 color-mix(in oklab, currentColor 18%, transparent) inset; }
+  .btn-split__main:active, .btn-split__toggle:active { transform: scale(0.97); }
 
-  .du-icon.filled .du-fill,
-  [active='true'] > .du-icon .du-fill,
-  [active] > .du-icon .du-fill,
-  .active > .du-icon .du-fill,
-  button:hover > .du-icon .du-fill {
-    fill: color-mix(in oklab, currentColor 28%, transparent);
+  .btn-split__menu { border: 0; padding: 6px; min-inline-size: 204px; border-radius: 16px; background: var(--s1); color: var(--ink); box-shadow: 0 0 0 1px var(--s2) inset, 0 10px 30px rgba(0, 0, 0, 0.2); opacity: 0; transform-origin: top right; transition: opacity var(--t2) var(--ease-out), transform var(--t2) var(--ease-out), display var(--t2) allow-discrete, overlay var(--t2) allow-discrete; }
+  .btn-split__menu:is(:popover-open, .\:popover-open) { display: block; opacity: 1; @starting-style { opacity: 0; } }
+  @media (prefers-reduced-motion: no-preference) {
+    @supports selector(:popover-open) {
+      .btn-split__menu { transform: translateY(-4px) scale(0.97); }
+      .btn-split__menu:is(:popover-open, .\:popover-open) { transform: translateY(0) scale(1); @starting-style { transform: translateY(-4px) scale(0.97); } }
+    }
   }
-
-  .primary-container {
-    background: var(--md-sys-color-primary-container);
-    color: var(--md-sys-color-on-primary-container);
-  }
-
-  .on-primary-container-text {
-    color: var(--md-sys-color-on-primary-container);
-  }
+  @supports (position-area: block-end) { .btn-split__menu { inset: auto; margin: 6px 0 0; position-area: block-end span-inline-start; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; } }
+  @supports not (position-area: block-end) { .btn-split__menu { position: fixed; inset: auto; margin: 0; } }
+  .btn-split__menu [focusgroup] { display: flex; flex-direction: column; gap: 2px; }
+  .btn-split__option { display: flex; align-items: center; gap: 10px; inline-size: 100%; padding: 9px 12px; border: 0; background: transparent; color: var(--ink); border-radius: 10px; font: 500 var(--fs-sm)/1.2 var(--app-main-font); text-align: start; cursor: pointer; touch-action: manipulation; transition: background-color var(--t1) ease, transform var(--t1) var(--ease-out); }
+  .btn-split__option:focus-visible { background: var(--s3); }
+  .btn-split__option:active { transform: scale(0.98); }
 }
 
 @layer components {
-  /* ---------- ThemePicker (.color-ball) ---------- */
-  .theme-picker-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
-    gap: 8px;
-    inline-size: 100%;
-  }
+  .theme-picker-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; inline-size: 100%; }
+  .color-ball { display: flex; align-items: center; justify-content: center; position: relative; inline-size: 100%; aspect-ratio: 1; border: 0; padding: 0; border-radius: 50%; box-shadow: 0 0 0 1px inset color-mix(in oklab, var(--ink) 24%, transparent); cursor: pointer; touch-action: manipulation; forced-color-adjust: none; transition: transform var(--t1) var(--ease-out), box-shadow var(--t2) var(--ease-out), border-radius calc(220ms * var(--motion-scale, 1)) var(--ease-spring-radius); }
+  .color-ball:active { transform: scale(0.95); }
+  .color-ball.active, .color-ball[aria-pressed='true'] { border-radius: 12px; box-shadow: 0 0 0 1px inset color-mix(in oklab, var(--ink) 32%, transparent), 0 0 0 2px var(--s2), 0 0 0 4px var(--pri); }
+  .color-ball__dot-check { inline-size: 8px; block-size: 8px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); opacity: 0; transform: scale(0.6); transition: opacity var(--t1) ease, transform var(--t2) var(--ease-out); }
+  .color-ball[aria-pressed='true'] .color-ball__dot-check { opacity: 1; transform: scale(1); }
 
-  .color-ball {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-    inline-size: 100%;
-    aspect-ratio: 1 / 1;
-    border: none;
-    padding: 0;
-    border-radius: 50%;
-    box-shadow: 0 0 0 4px inset rgba(var(--md-sys-color-neutral-on-background), 0.14);
-    cursor: pointer;
-    overflow: clip;
-    forced-color-adjust: none;
-    transition:
-      transform calc(0.2s * var(--motion-scale, 1)) ease,
-      box-shadow calc(0.4s * var(--motion-scale, 1)) ease,
-      border-radius calc(0.45s * var(--motion-scale, 1)) var(--ease-spring-radius),
-      filter calc(0.25s * var(--motion-scale, 1)) ease;
-  }
+  .pretty-choice-group { display: flex; gap: 4px; background: var(--s1); padding: 4px; border-radius: 999px; inline-size: fit-content; max-inline-size: 100%; }
+  .pretty-choice { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid transparent; cursor: pointer; touch-action: manipulation; background: transparent; color: var(--mut); padding: 6px 13px; border-radius: 999px; font: 500 var(--fs-sm)/1.2 var(--app-main-font); white-space: nowrap; transition: background-color var(--t2) var(--ease-out), color var(--t2) var(--ease-out), transform var(--t1) var(--ease-out); }
+  .pretty-choice:active { transform: scale(0.97); }
+  .pretty-choice.is-selected, .pretty-choice[aria-pressed='true'] { background: var(--bg); color: var(--fg); border-color: var(--bd); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
 
-  .color-ball::before {
-    content: '';
-    position: absolute;
-    inline-size: 50%;
-    block-size: 50%;
-    inset-inline-start: 50%;
-    inset-block-end: 50%;
-    background: rgba(255, 255, 255, 0.25);
-    filter: blur(8px);
-    border-radius: 32px;
-    pointer-events: none;
-    transition:
-      inset-inline-start 1.8s cubic-bezier(0.11, 1, 0, 1),
-      background 2s cubic-bezier(0.11, 1, 0, 1);
-  }
-
-  .color-ball::after {
-    content: '';
-    position: absolute;
-    inline-size: 60%;
-    block-size: 60%;
-    inset-inline-start: 50%;
-    inset-block-start: 50%;
-    background: rgba(255, 255, 255, 0.36);
-    filter: blur(14px);
-    border-radius: 32px;
-    pointer-events: none;
-    transition:
-      inset-inline-start 1.8s cubic-bezier(0.11, 1, 0, 1),
-      inset-block-start 1.8s cubic-bezier(0.11, 1, 0, 1);
-  }
-
-  .color-ball:hover {
-    border-radius: 22px;
-    filter: saturate(1.35);
-    box-shadow: 0 0 0 4px inset rgba(var(--md-sys-color-neutral-on-background), 0.26);
-  }
-
-  .color-ball:hover::before {
-    inset-inline-start: 0%;
-    background: rgba(255, 255, 255, 0.45);
-  }
-
-  .color-ball:hover::after {
-    inset-inline-start: 20%;
-    inset-block-start: 20%;
-    inline-size: 90%;
-    block-size: 90%;
-  }
-
-  .color-ball.active,
-  .color-ball[aria-pressed='true'] {
-    border-radius: 14px;
-    box-shadow:
-      0 0 0 3px inset rgba(var(--md-sys-color-neutral-on-background), 0.38),
-      0 0 0 2px var(--md-sys-color-background),
-      0 0 0 4px var(--md-sys-color-primary);
-  }
-
-  .color-ball__dot-check {
-    position: relative;
-    z-index: 1;
-    inline-size: 10px;
-    block-size: 10px;
-    border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
-    opacity: 0;
-    transform: scale(0.4);
-    transition:
-      opacity 0.15s,
-      transform 0.25s var(--ease-out);
-  }
-
-  .color-ball[aria-pressed='true'] .color-ball__dot-check {
-    opacity: 1;
-    transform: scale(1);
-  }
-
-  /* ---------- PrettyChoice (Spring-padding + Gloss radial 1:1) ---------- */
-  .pretty-choice-group {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    background: var(--md-sys-color-surface-container-low);
-    padding: 6px;
-    border-radius: 64px;
-    inline-size: fit-content;
-    max-inline-size: 100%;
-  }
-
-  .pretty-choice {
-    position: relative;
-    overflow: clip;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    border: none;
-    cursor: pointer;
-    background: transparent;
-    color: var(--md-sys-color-on-surface-variant);
-    padding: 10px 16px;
-    border-radius: 40px;
-    font-size: 14px;
-    font-weight: 500;
-    transition:
-      padding calc(0.4s * var(--motion-scale, 1)) var(--ease-spring-pad),
-      background calc(0.2s * var(--motion-scale, 1)) ease,
-      color calc(0.15s * var(--motion-scale, 1)) ease;
-  }
-
-  .pretty-choice::before {
-    content: '';
-    position: absolute;
-    inset: -40%;
-    background: radial-gradient(
-      circle at center,
-      color-mix(in oklab, var(--choice-accent, var(--md-sys-color-primary-container)) 36%, transparent),
-      transparent 68%
-    );
-    opacity: 0;
-    transform: scale(0.5);
-    transition:
-      opacity calc(0.25s * var(--motion-scale, 1)) ease,
-      transform calc(0.4s * var(--motion-scale, 1)) var(--ease-spring-soft);
-    pointer-events: none;
-  }
-
-  .pretty-choice > * {
-    position: relative;
-    z-index: 1;
-  }
-
-  .pretty-choice:hover {
-    padding: 10px 20px;
-    color: var(--md-sys-color-on-surface);
-  }
-
-  .pretty-choice.is-selected,
-  .pretty-choice[aria-checked='true'] {
-    background: var(--md-sys-color-background);
-    color: var(--md-sys-color-on-surface);
-    padding: 10px 24px;
-    box-shadow:
-      0 0 0 1px color-mix(in oklab, var(--choice-accent, var(--md-sys-color-outline-variant)) 50%, transparent) inset,
-      0 2px 8px rgba(0, 0, 0, 0.09);
-  }
-
-  .pretty-choice.is-selected::before,
-  .pretty-choice[aria-checked='true']::before {
-    opacity: 1;
-    transform: scale(1);
-  }
-
-  /* ---------- ModalHost: Window, SVG Liquid Goo & Surface ---------- */
-  .liquid-goo-defs {
-    position: absolute;
-    inline-size: 0;
-    block-size: 0;
-    pointer-events: none;
-  }
-
-  .modal-window-container {
-    position: relative;
-    display: flex;
-    align-items: stretch;
-    justify-content: center;
-    border-radius: 32px;
-    overflow: hidden;
-    max-inline-size: 100%;
-    max-block-size: 100%;
-  }
-
-  .modal-window {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    inline-size: min(90dvw, 560px);
-    max-block-size: 82dvh;
-    overflow: auto;
-    scrollbar-gutter: stable;
-    padding: 24px;
-    border-radius: 32px;
-    background: var(--md-sys-color-background);
-    color: var(--md-sys-color-on-surface);
-    box-shadow:
-      0 0 0 1px var(--md-sys-color-surface-container) inset,
-      0 20px 60px rgba(0, 0, 0, 0.28);
-    overscroll-behavior: contain;
-  }
-
-  .d2-modal-surface {
-    position: relative;
-    background: var(--md-sys-color-background);
-    color: var(--md-sys-color-on-background);
-    border-radius: 32px;
-    box-shadow:
-      0 0 0 1px var(--md-sys-color-surface-container-high) inset,
-      0 20px 60px rgba(0, 0, 0, 0.28);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    max-block-size: min(88dvh, 740px);
-    inline-size: 100%;
-    padding: 20px;
-  }
-
-  /* ---------- ToastHost (.dut-layer top-layer popover="manual") ---------- */
-  .dut-layer {
-    position: fixed;
-    inset: 0;
-    margin: 0;
-    padding: 0;
-    inline-size: 100%;
-    block-size: 100%;
-    max-inline-size: none;
-    max-block-size: none;
-    border: none;
-    background: transparent;
-    pointer-events: none;
-    overflow: visible;
-    z-index: 2000;
-  }
-
-  .dut-stack {
-    position: fixed;
-    inset-inline-end: var(--dut-edge-offset);
-    inset-block-end: var(--dut-edge-offset);
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 8px;
-    pointer-events: none;
-    max-inline-size: var(--dut-max-width);
-  }
-
-  .dut-toast {
-    pointer-events: auto;
-    transform-origin: bottom right;
-    transition:
-      transform calc(0.26s * var(--motion-scale, 1)) var(--ease-out),
-      opacity calc(0.2s * var(--motion-scale, 1)) ease;
-  }
-
-  .dut-shell {
-    position: relative;
-    display: flex;
-    align-items: center;
-    background: var(--dut-toast-bg, var(--dut-bg));
-    color: var(--dut-toast-fg, var(--dut-fg));
-    border-radius: var(--dut-radius);
-    box-shadow: var(--dut-shadow);
-    max-inline-size: var(--dut-max-width);
-    overflow: clip;
-    font-family: var(--dut-font-family);
-    font-size: var(--dut-font-size);
-    font-weight: var(--dut-font-weight);
-    line-height: var(--dut-line-height);
-    transition: transform calc(0.28s * var(--motion-scale, 1)) cubic-bezier(0, 0, 0.5, 1);
-  }
+  .du-switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; touch-action: manipulation; font-size: var(--fs-sm); color: var(--mut); white-space: nowrap; }
+  input[type='checkbox'][switch].du-switch__input { accent-color: var(--pri); margin: 0; cursor: pointer; }
+  input[type='checkbox'][switch].du-switch__input.du-switch-fallback { appearance: none; -webkit-appearance: none; inline-size: 38px; block-size: 22px; border: 0; padding: 3px; border-radius: 64px; background: var(--s4); display: inline-flex; align-items: center; flex-shrink: 0; transition: background-color var(--t2) ease; }
+  input[type='checkbox'][switch].du-switch__input.du-switch-fallback::before { content: ''; display: block; inline-size: 16px; block-size: 16px; border-radius: 50%; background: var(--bg); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28); transition: transform calc(200ms * var(--motion-scale, 1)) var(--ease-out); }
+  input[type='checkbox'][switch].du-switch__input.du-switch-fallback:checked { background: var(--pc); }
+  input[type='checkbox'][switch].du-switch__input.du-switch-fallback:checked::before { background: var(--opc); transform: translateX(16px); }
 
   @media (hover: hover) and (pointer: fine) {
-    .dut-shell:hover {
-      transform: scale(1.02);
-    }
-
-    .dut-close:hover {
-      opacity: 1;
-      background: color-mix(in oklab, currentColor 14%, transparent);
-    }
-  }
-
-  .dut-variant-success {
-    --dut-toast-bg: var(--dut-success-bg);
-    --dut-toast-fg: var(--dut-success-fg);
-  }
-
-  .dut-variant-error {
-    --dut-toast-bg: var(--dut-error-bg);
-    --dut-toast-fg: var(--dut-error-fg);
-  }
-
-  .dut-variant-warning {
-    --dut-toast-bg: var(--dut-warning-bg);
-    --dut-toast-fg: var(--dut-warning-fg);
-  }
-
-  .dut-variant-info {
-    --dut-toast-bg: var(--md-sys-color-inverse-surface);
-    --dut-toast-fg: var(--md-sys-color-inverse-on-surface);
-  }
-
-  .dut-body {
-    display: flex;
-    align-items: center;
-    inline-size: 100%;
-    padding: var(--dut-padding);
-    gap: var(--dut-gap);
-  }
-
-  .dut-content {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-inline-size: 0;
-  }
-
-  .dut-close {
-    flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    inline-size: 24px;
-    block-size: 24px;
-    margin-inline-start: auto;
-    padding: 0;
-    border: none;
-    border-radius: 50%;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-    opacity: 0.75;
-  }
-
-  /* ---------- Switch (<input type="checkbox" switch> + tactile fallback) ---------- */
-  .du-switch {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    cursor: pointer;
-    user-select: none;
-  }
-
-  input[type='checkbox'][switch].du-switch__input {
-    accent-color: var(--md-sys-color-primary);
-    margin: 0;
-    cursor: pointer;
-  }
-
-  input[type='checkbox'][switch].du-switch__input.du-switch-fallback {
-    appearance: none;
-    -webkit-appearance: none;
-    position: relative;
-    inline-size: 50px;
-    block-size: 28px;
-    border: none;
-    padding: 3px;
-    border-radius: 64px;
-    background: var(--md-sys-color-surface-container-highest);
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-    transition: background calc(200ms * var(--motion-scale, 1)) ease;
-  }
-
-  input[type='checkbox'][switch].du-switch__input.du-switch-fallback::before {
-    content: '';
-    display: block;
-    inline-size: 22px;
-    block-size: 22px;
-    border-radius: 50%;
-    background: var(--md-sys-color-background);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-    transition:
-      transform calc(260ms * var(--motion-scale, 1)) var(--ease-spring-soft),
-      inline-size calc(140ms * var(--motion-scale, 1)) var(--ease-out);
-  }
-
-  input[type='checkbox'][switch].du-switch__input.du-switch-fallback:active::before {
-    inline-size: 26px;
-  }
-
-  input[type='checkbox'][switch].du-switch__input.du-switch-fallback:checked {
-    background: var(--md-sys-color-primary-container);
-  }
-
-  input[type='checkbox'][switch].du-switch__input.du-switch-fallback:checked::before {
-    background: var(--md-sys-color-on-primary-container);
-    transform: translateX(22px);
-  }
-
-  input[type='checkbox'][switch].du-switch__input.du-switch-fallback:checked:active::before {
-    transform: translateX(18px);
+    :is(button, a).style-7:hover:not(:disabled):not(.primary-container), .btn-split__option:hover { background: var(--s3); }
+    .btn-split__main:hover, .btn-split__toggle:hover { background: color-mix(in oklab, currentColor 10%, transparent); }
+    .color-ball:hover { transform: scale(1.07); box-shadow: 0 0 0 1.5px inset color-mix(in oklab, var(--ink) 40%, transparent); }
+    .pretty-choice:hover { color: var(--ink); }
   }
 }

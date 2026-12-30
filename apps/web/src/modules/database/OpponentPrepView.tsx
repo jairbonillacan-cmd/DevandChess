@@ -2,7 +2,7 @@ import { formatSan, type OpponentMoveNode, type OpponentPrepReport } from '@esca
 import { GitBranch, UserSearch } from 'lucide-solid';
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { WdlBar } from '../../components/board/WdlBar';
-import { DuMatrixThinking, DuPrettyChoice, DuPrettyDetails } from '../../components/devand/DevandPrimitives';
+import { DuMatrixThinking, DuPrettyDetails } from '../../components/devand/DevandPrimitives';
 import { apiRequest, isAbortError } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { profile, showToast } from '../../store/appStore';
@@ -148,7 +148,7 @@ export function OpponentPrepView() {
   };
 
   return (
-    <section class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-4">
+    <section class="content-box surface-container-low" style={{ padding: '16px', gap: '16px' }}>
       <div class="space-y-3">
         <div class="flex items-center justify-between gap-2">
           <h3 class="text-[14px] font-semibold text-[var(--text-primary)] flex items-center gap-2 m-0">
@@ -170,28 +170,36 @@ export function OpponentPrepView() {
             onInput={(e) => setPrepUser(e.currentTarget.value)}
             onKeyDown={(e) => e.key === 'Enter' && void runOpponentPrep()}
             placeholder={tr('Public opponent username…', 'Usuario público del rival…')}
-            class="min-w-[220px] flex-1 h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+            class="style-2 min-w-[220px] flex-1"
           />
-          <DuPrettyChoice
-            ariaLabel={tr('Opponent platform', 'Plataforma del rival')}
-            value={prepPlatform()}
-            onChange={setPrepPlatform}
-            options={[
-              { id: 'lichess', label: 'Lichess' },
-              { id: 'chesscom', label: 'Chess.com' },
-            ]}
-          />
+          <fieldset aria-label={tr('Opponent platform', 'Plataforma del rival')} class="dc-toggle-group">
+            <button
+              type="button"
+              class="dc-toggle-chip"
+              data-active={prepPlatform() === 'lichess' ? 'true' : 'false'}
+              aria-pressed={prepPlatform() === 'lichess' ? 'true' : 'false'}
+              onClick={() => setPrepPlatform('lichess')}
+            >
+              Lichess
+            </button>
+            <button
+              type="button"
+              class="dc-toggle-chip"
+              data-active={prepPlatform() === 'chesscom' ? 'true' : 'false'}
+              aria-pressed={prepPlatform() === 'chesscom' ? 'true' : 'false'}
+              onClick={() => setPrepPlatform('chesscom')}
+            >
+              Chess.com
+            </button>
+          </fieldset>
           <button
             type="button"
             disabled={prepLoading()}
             onClick={() => void runOpponentPrep()}
-            class={`inline-flex h-9 items-center rounded-[9px] px-3.5 text-[12.5px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98] disabled:opacity-50 ${
+            class={`style-7 slim rounded primary-container on-primary-container-text disabled:opacity-50 ${
               prepLoading() ? 'anim-shimmer-sweep' : ''
             }`}
-            style={{
-              background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-              color: 'var(--md-sys-color-on-primary)',
-            }}
+            style={{ 'min-block-size': '34px' }}
           >
             {prepLoading() ? tr('Scouting…', 'Perfilando…') : tr('Scout Opponent', 'Analizar rival')}
           </button>
@@ -246,7 +254,7 @@ export function OpponentPrepView() {
               </div>
 
               <Show when={pr().recommendations.length > 0}>
-                <div class="rounded-[10px] bg-[var(--bg-elevated)] p-3 space-y-1.5">
+                <div class="dc-row-card space-y-1.5">
                   <For each={pr().recommendations}>
                     {(rec) => (
                       <div class="text-[12px] text-[var(--text-secondary)] flex items-start gap-2">

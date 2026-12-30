@@ -67,7 +67,10 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
 
   return (
     <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-      <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5 lg:col-span-4">
+      <section
+        class="content-box surface-container-low lg:col-span-4"
+        style={{ padding: '16px', gap: '14px' }}
+      >
         <h3 class="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] m-0">
           {tr('New Round-Robin Tournament', 'Nuevo torneo local')}
         </h3>
@@ -82,14 +85,14 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
             autocomplete="off"
             value={newTournName()}
             onInput={(e) => setNewTournName(e.currentTarget.value)}
-            class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none transition-[box-shadow]"
+            class="style-2 full-width"
           />
         </div>
 
         <div class="grid grid-cols-2 gap-3">
           <div class="space-y-1.5">
             <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="tourn-elo">
-              {tr('Average Elo', 'ELO promedio')}
+              {tr('Average Elo', 'Elo promedio')}
             </label>
             <input
               id="tourn-elo"
@@ -97,7 +100,7 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
               step={50}
               value={newTournElo()}
               onInput={(e) => setNewTournElo(Number(e.currentTarget.value))}
-              class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] tabular-nums border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none transition-[box-shadow]"
+              class="style-2 full-width tabular-nums"
             />
           </div>
           <div class="space-y-1.5">
@@ -106,7 +109,8 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
             </span>
             <fieldset
               aria-label={tr('Number of opponents', 'Número de rivales')}
-              class="grid grid-cols-3 gap-1 rounded-[9px] bg-[var(--bg-elevated)] p-0.5 h-9 border-0 m-0 min-w-0"
+              class="dc-toggle-group w-full grid grid-cols-3"
+              style={{ 'block-size': '34px' }}
             >
               <For each={TOURNAMENT_OPPONENT_COUNTS}>
                 {(cnt) => {
@@ -114,13 +118,11 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
                   return (
                     <button
                       type="button"
+                      class="dc-toggle-chip tabular-nums"
+                      style={{ 'block-size': '28px' }}
+                      data-active={isSelected() ? 'true' : 'false'}
                       aria-pressed={isSelected() ? 'true' : 'false'}
                       onClick={() => setNewTournOppCount(cnt)}
-                      class={`rounded-[7px] text-[12.5px] font-medium tabular-nums cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                        isSelected()
-                          ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                          : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
                     >
                       {cnt}
                     </button>
@@ -134,22 +136,22 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
         <button
           type="button"
           onClick={() => void createTournament()}
-          class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] px-4 text-[13px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
-          style={{
-            background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-            color: 'var(--md-sys-color-on-primary)',
-          }}
+          class="style-7 slim rounded primary-container on-primary-container-text full-width justify-center"
+          style={{ 'min-block-size': '36px' }}
         >
           <Plus class="h-4 w-4" aria-hidden="true" />
           <span>{tr('Create Tournament', 'Crear torneo')}</span>
         </button>
-      </div>
+      </section>
 
       <div class="space-y-3 lg:col-span-8">
         <Show
           when={tournaments().length > 0}
           fallback={
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-8 text-center">
+            <div
+              class="content-box surface-container-low items-center justify-center text-center"
+              style={{ padding: '32px' }}
+            >
               <span class="text-[13px] text-[var(--text-muted)]">
                 {tr(
                   'No local tournaments yet. Create one on the left to play rounds.',
@@ -169,16 +171,18 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
               const nameOf = (id: string) => tourn.participants.find((p) => p.id === id)?.name ?? id;
 
               return (
-                <div
-                  class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3"
-                  style={
-                    idx() > 1
+                <section
+                  class="content-box surface-container-low"
+                  style={{
+                    padding: '16px',
+                    gap: '12px',
+                    ...(idx() > 1
                       ? {
                           'content-visibility': 'auto',
                           'contain-intrinsic-size': 'auto 220px',
                         }
-                      : undefined
-                  }
+                      : {}),
+                  }}
                 >
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="min-w-0">
@@ -199,11 +203,7 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
                           <button
                             type="button"
                             onClick={() => props.onLaunchMatch(tourn, match())}
-                            class="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
-                            style={{
-                              background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                              color: 'var(--md-sys-color-on-primary)',
-                            }}
+                            class="style-7 slim rounded primary-container on-primary-container-text"
                           >
                             <Swords class="h-3.5 w-3.5" aria-hidden="true" />
                             <span>
@@ -219,7 +219,7 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
                           await api.delete(`/api/tournaments/${tourn.id}`);
                           await loadTournaments();
                         }}
-                        class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-muted)] hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)] transition-[background-color,color,transform] duration-150 active:scale-[0.96] cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
                         aria-label={tr('Delete tournament', 'Eliminar torneo')}
                       >
                         <Trash2 class="h-4 w-4" aria-hidden="true" />
@@ -257,7 +257,7 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
                       </tbody>
                     </table>
                   </div>
-                </div>
+                </section>
               );
             }}
           </For>

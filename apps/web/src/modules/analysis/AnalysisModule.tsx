@@ -43,7 +43,7 @@ import {
 } from '../../components/devand/DevandPrimitives';
 import { api, getCachedEco, isAbortError, lookupEcoCached } from '../../lib/api';
 import { engineWs } from '../../lib/engineWs';
-import { lang, tr } from '../../lib/i18n';
+import { formatPlayerDisplayName, lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import {
   boardPrefs,
@@ -657,7 +657,7 @@ export function AnalysisModule() {
     const pgn = buildAnnotatedPgn(tab, eco());
     const res = await api.post<{ id: string }>('/api/games', {
       source: 'local',
-      white: profile()?.displayName || tr('White', 'Blancas'),
+      white: formatPlayerDisplayName(profile()?.displayName, lang()),
       black: tr('Local Analysis', 'Análisis local'),
       event: tab.title,
       pgn,
@@ -801,6 +801,7 @@ export function AnalysisModule() {
                   aria-selected={isActive() ? 'true' : 'false'}
                   data-active={isActive() ? 'true' : 'false'}
                   class="dc-tab"
+                  style={{ 'max-inline-size': tabs().length <= 2 ? 'min(320px, 46vw)' : '220px' }}
                   title={`${tab.title} (${tr('right-click for options', 'clic derecho para opciones')})`}
                   onClick={() => setActiveTabId(tab.id)}
                   onKeyDown={(e) => {
@@ -883,12 +884,6 @@ export function AnalysisModule() {
               showToast(tr('FEN copied to clipboard.', 'FEN copiada al portapapeles.'), 'info');
             }}
             onDownloadPgn={downloadPgn}
-            onFlipBoard={() =>
-              patchActiveTab((tab) => ({
-                ...tab,
-                orientation: tab.orientation === 'white' ? 'black' : 'white',
-              }))
-            }
             onOpenBoardStudio={(el) => openBoardStudioModal(el)}
             onSaveGame={saveGameLocally}
           />
@@ -1092,7 +1087,7 @@ export function AnalysisModule() {
           </Suspense>
 
           {/* 2. ALIGNED MOVES / LAZY REPORT / LAZY COACH */}
-          <section class="content-box surface-container-low gap-8" style={{ padding: '12px 14px' }}>
+          <section class="content-box surface-container-low gap-6" style={{ padding: '10px 14px' }}>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <DuPrettyTabs
                 size="sm"
@@ -1125,7 +1120,7 @@ export function AnalysisModule() {
             <Show when={rightTab() === 'moves'}>
               <div
                 ref={moveListEl}
-                class="block max-h-48 overflow-y-auto pt-1.5"
+                class="block max-h-40 overflow-y-auto pt-1.5"
                 style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
               >
                 <Show

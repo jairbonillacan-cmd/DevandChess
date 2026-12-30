@@ -42,10 +42,10 @@ function TrainLoadingFallback() {
       aria-busy="true"
       aria-label={tr('Loading training workspace…', 'Cargando entrenamiento…')}
     >
-      <div class="rounded-[14px] bg-[var(--bg-surface)] aspect-square w-full max-w-[540px] justify-self-center opacity-70 lg:col-span-7" />
+      <div class="content-box surface-container-low aspect-square w-full max-w-[540px] justify-self-center opacity-70 lg:col-span-7" />
       <div class="space-y-3 lg:col-span-5">
-        <div class="rounded-[14px] bg-[var(--bg-surface)] h-52 opacity-70" />
-        <div class="rounded-[14px] bg-[var(--bg-surface)] h-28 opacity-50" />
+        <div class="content-box surface-container-low h-52 opacity-70" />
+        <div class="content-box surface-container-low h-28 opacity-50" />
       </div>
     </div>
   );

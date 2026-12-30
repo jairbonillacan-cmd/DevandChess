@@ -135,46 +135,162 @@ export function DuPrettyTabs<T extends string = string>(props: DuPrettyTabsProps
   );
 }
 
-/* ---------- Tooltip Hint 1:1 (popover="hint" + interestfor, lazy JS fallback) ---------- */
+/* ---------- Tooltip Hint 1:1 (popover="hint" + interestfor, shared warm-group instant scrubbing) ---------- */
 export interface DuTooltipProps {
   text: string;
   children: (hintId: string) => JSX.Element;
 }
 
+let lastTooltipClosedAt = 0;
+
 export function DuTooltip(props: DuTooltipProps) {
   const hintId = `du-hint-${createUniqueId()}`;
   let hostEl: HTMLSpanElement | undefined;
-  let stopFallback: (() => void) | undefined;
-  let wired = false;
+  let tipEl: HTMLDivElement | undefined;
+  let showTimer: number | undefined;
+  let hideTimer: number | undefined;
   let disposed = false;
 
-  const ensureTooltipFallback = () => {
-    if (wired || disposed || !hostEl) return;
-    wired = true;
-    void loadDevandUiLazy().then((du) => {
-      if (disposed || !hostEl) return;
-      stopFallback = du.initTooltipsAndToggletips(hostEl);
-    });
+  const hasNativeInterest =
+    typeof HTMLButtonElement !== 'undefined' && 'interestForElement' in HTMLButtonElement.prototype;
+
+  const clearTimers = () => {
+    window.clearTimeout(showTimer);
+    window.clearTimeout(hideTimer);
+    showTimer = undefined;
+    hideTimer = undefined;
   };
 
-  onCleanup(() => {
-    disposed = true;
+  const getTrigger = () => hostEl?.querySelector<HTMLElement>('[interestfor]') ?? null;
+
+  const hideNow = () => {
+    clearTimers();
+    const trigger = getTrigger();
+    const target = tipEl;
+    if (!target) return;
+    trigger?.classList.remove('interest-source');
+    target.classList.remove('interest-target');
     try {
-      stopFallback?.();
+      if (target.matches(':popover-open')) {
+        target.hidePopover();
+        lastTooltipClosedAt = Date.now();
+      }
     } catch {
-      // ignore
+      // ignore unsupported popover close
     }
+  };
+
+  const showTip = (immediate = false) => {
+    if (hasNativeInterest || disposed || !tipEl) return;
+    const trigger = getTrigger();
+    if (!trigger) return;
+    clearTimers();
+
+    const warm = immediate || Date.now() - lastTooltipClosedAt < 450;
+    if (warm) tipEl.setAttribute('data-instant', '');
+    else tipEl.removeAttribute('data-instant');
+
+    const delay = warm ? 0 : 220;
+    const target = tipEl;
+    showTimer = window.setTimeout(() => {
+      if (disposed || !target.isConnected) return;
+      trigger.classList.add('interest-source');
+      target.classList.add('interest-target');
+      try {
+        if (!target.matches(':popover-open')) {
+          (target as HTMLElement & { showPopover: (opts?: { source?: Element }) => void }).showPopover({
+            source: trigger,
+          });
+        }
+      } catch {
+        try {
+          target.showPopover();
+        } catch {
+          // ignore
+        }
+      }
+      if (typeof CSS === 'undefined' || !CSS.supports('position-area: block-end')) {
+        void loadDevandUiLazy().then((du) => {
+          if (!disposed && target.isConnected && target.matches(':popover-open')) {
+            du.positionPopoverFallback(trigger, target);
+          }
+        });
+      }
+    }, delay);
+  };
+
+  const scheduleHide = () => {
+    if (hasNativeInterest) return;
+    clearTimers();
+    hideTimer = window.setTimeout(() => {
+      if (tipEl?.matches(':hover')) return;
+      hideNow();
+    }, 90);
+  };
+
+  onMount(() => {
+    const trigger = getTrigger();
+    const ac = new AbortController();
+    const { signal } = ac;
+
+    if (trigger) {
+      if (!trigger.hasAttribute('aria-describedby') && !trigger.hasAttribute('aria-labelledby')) {
+        const triggerName = (trigger.getAttribute('aria-label') ?? trigger.textContent ?? '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase();
+        const tipText = props.text.replace(/\s+/g, ' ').trim().toLowerCase();
+        if (triggerName && tipText && triggerName !== tipText) {
+          trigger.setAttribute('aria-describedby', hintId);
+        }
+      }
+
+      trigger.addEventListener('pointerdown', hideNow, { signal });
+      trigger.addEventListener('click', hideNow, { signal });
+      if (!hasNativeInterest) {
+        trigger.addEventListener('pointerenter', () => showTip(false), { signal });
+        trigger.addEventListener('pointerleave', scheduleHide, { signal });
+        trigger.addEventListener(
+          'focus',
+          () => {
+            if (trigger.matches(':focus-visible')) showTip(true);
+          },
+          { signal }
+        );
+        trigger.addEventListener('blur', scheduleHide, { signal });
+      }
+    }
+
+    if (tipEl && !hasNativeInterest) {
+      tipEl.addEventListener('pointerenter', clearTimers, { signal });
+      tipEl.addEventListener('pointerleave', scheduleHide, { signal });
+    }
+
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Escape') hideNow();
+      },
+      { signal }
+    );
+
+    onCleanup(() => {
+      disposed = true;
+      ac.abort();
+      hideNow();
+    });
   });
 
   return (
-    <span
-      ref={hostEl}
-      class="inline-flex"
-      onPointerEnter={ensureTooltipFallback}
-      onFocusIn={ensureTooltipFallback}
-    >
+    <span ref={hostEl} class="inline-flex">
       {props.children(hintId)}
-      <div id={hintId} {...({ popover: 'hint' } as Record<string, string>)} role="tooltip" class="du-tooltip">
+      <div
+        ref={tipEl}
+        id={hintId}
+        {...({ popover: 'hint' } as Record<string, string>)}
+        role="tooltip"
+        class="du-tooltip"
+      >
         <div class="du-tooltip__inner">{props.text}</div>
       </div>
     </span>

@@ -55,7 +55,7 @@ export function AnalysisExplorerPanel(props: AnalysisExplorerPanelProps) {
   });
 
   return (
-    <section class="content-box surface-container-low gap-8" style={{ padding: '12px 14px' }}>
+    <section class="content-box surface-container-low gap-6" style={{ padding: '10px 14px' }}>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="simple-container align-center gap-1.5 min-w-0">
           <Compass class="h-3.5 w-3.5 primary-text shrink-0" aria-hidden="true" />

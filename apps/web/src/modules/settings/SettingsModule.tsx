@@ -15,31 +15,33 @@ const LazyEnginesAdvancedPanel = lazy(() =>
 export function SettingsModule() {
   return (
     <div class="space-y-3.5">
-      <DuPrettyTabs
-        size="sm"
-        ariaLabel={tr('Customize and settings sections', 'Secciones de personalización y ajustes')}
-        value={customizeTab()}
-        onChange={setCustomizeTab}
-        options={[
-          {
-            id: 'board',
-            label: t('customize.board'),
-            icon: () => <Grid2x2 class="hidden h-3.5 w-3.5 sm:inline-block" />,
-          },
-          {
-            id: 'appearance',
-            label: tr('Theme', 'Tema'),
-            icon: () => <Palette class="hidden h-3.5 w-3.5 sm:inline-block" />,
-          },
-          {
-            id: 'engines',
-            label: tr('Engines', 'Motores'),
-            icon: () => <Cpu class="hidden h-3.5 w-3.5 sm:inline-block" />,
-          },
-        ]}
-      />
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <DuPrettyTabs
+          size="sm"
+          ariaLabel={tr('Customize and settings sections', 'Secciones de personalización y ajustes')}
+          value={customizeTab()}
+          onChange={setCustomizeTab}
+          options={[
+            {
+              id: 'board',
+              label: t('customize.board'),
+              icon: () => <Grid2x2 class="hidden h-3.5 w-3.5 sm:inline-block" />,
+            },
+            {
+              id: 'appearance',
+              label: tr('Theme', 'Tema'),
+              icon: () => <Palette class="hidden h-3.5 w-3.5 sm:inline-block" />,
+            },
+            {
+              id: 'engines',
+              label: tr('Engines', 'Motores'),
+              icon: () => <Cpu class="hidden h-3.5 w-3.5 sm:inline-block" />,
+            },
+          ]}
+        />
+      </div>
 
-      {/* TAB 1: BOARD & PIECES (Instant Look Presets + 14 Piece Sets / 18 Board Themes) */}
+      {/* TAB 1: BOARD & PIECES (Instant Look Presets + 20 Piece Sets / 28 Board Themes) */}
       <Show when={customizeTab() === 'board'}>
         <BoardStudio />
       </Show>

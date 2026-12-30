@@ -103,7 +103,7 @@ export function ImportGamesView(props: ImportGamesViewProps) {
 
   return (
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5">
+      <section class="content-box surface-container-low" style={{ padding: '16px', gap: '14px' }}>
         <h3 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
           {tr('Public Profile Sync', 'Sincronización directa')}
         </h3>
@@ -127,17 +127,13 @@ export function ImportGamesView(props: ImportGamesViewProps) {
               onInput={(e) => setLichessUser(e.currentTarget.value)}
               onKeyDown={(e) => e.key === 'Enter' && void syncLichess()}
               placeholder={tr('Lichess username…', 'Usuario en Lichess…')}
-              class="flex-1 h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+              class="style-2 flex-1"
             />
             <button
               type="button"
               disabled={syncing()}
               onClick={() => void syncLichess()}
-              class="inline-flex h-9 items-center rounded-[9px] px-3.5 text-[12.5px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98] disabled:opacity-50"
-              style={{
-                background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                color: 'var(--md-sys-color-on-primary)',
-              }}
+              class="style-7 slim rounded primary-container on-primary-container-text disabled:opacity-50"
             >
               {tr('Import 30', 'Importar 30')}
             </button>
@@ -158,25 +154,21 @@ export function ImportGamesView(props: ImportGamesViewProps) {
               onInput={(e) => setChesscomUser(e.currentTarget.value)}
               onKeyDown={(e) => e.key === 'Enter' && void syncChesscom()}
               placeholder={tr('Chess.com username…', 'Usuario en Chess.com…')}
-              class="flex-1 h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+              class="style-2 flex-1"
             />
             <button
               type="button"
               disabled={syncing()}
               onClick={() => void syncChesscom()}
-              class="inline-flex h-9 items-center rounded-[9px] px-3.5 text-[12.5px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98] disabled:opacity-50"
-              style={{
-                background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                color: 'var(--md-sys-color-on-primary)',
-              }}
+              class="style-7 slim rounded primary-container on-primary-container-text disabled:opacity-50"
             >
               {tr('Import 30', 'Importar 30')}
             </button>
           </div>
         </div>
-      </div>
+      </section>
 
-      <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3">
+      <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
         <label class="block text-[14px] font-semibold text-[var(--text-primary)]" for="db-manual-pgn">
           {tr('Paste PGN', 'Pegar PGN')}
         </label>
@@ -187,22 +179,19 @@ export function ImportGamesView(props: ImportGamesViewProps) {
           value={pgnText()}
           onInput={(e) => setPgnText(e.currentTarget.value)}
           placeholder={'[Event "Club Game"]\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5…'}
-          class="w-full rounded-[10px] bg-[var(--bg-elevated)] p-3 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none resize-y"
+          class="style-2 full-width resize-y"
           style={{ 'font-family': 'var(--app-mono-font)' }}
         />
         <button
           type="button"
           onClick={() => void importPgn()}
-          class="inline-flex h-9 items-center justify-center gap-1.5 rounded-[9px] px-4 text-[13px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
-          style={{
-            background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-            color: 'var(--md-sys-color-on-primary)',
-          }}
+          class="style-7 slim rounded primary-container on-primary-container-text"
+          style={{ 'align-self': 'flex-start' }}
         >
           <Plus class="h-4 w-4" aria-hidden="true" />
           <span>{tr('Save PGN to Library', 'Guardar PGN en biblioteca')}</span>
         </button>
-      </div>
+      </section>
     </div>
   );
 }

@@ -41,49 +41,48 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
   const topSfLine = () => props.sfEval?.lines[0];
 
   return (
-    <section class="content-box surface-container-low gap-8" style={{ padding: '12px 14px' }}>
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="simple-container align-center gap-8">
-          <fieldset
-            class="dc-toggle-group"
-            aria-label={tr('Select analysis engine', 'Seleccionar motor de análisis')}
+    <section class="content-box surface-container-low gap-6" style={{ padding: '10px 14px' }}>
+      <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5">
+        <fieldset
+          class="dc-toggle-group shrink-0"
+          aria-label={tr('Select analysis engine', 'Seleccionar motor de análisis')}
+        >
+          <For
+            each={[
+              { id: 'stockfish' as const, label: 'SF 19' },
+              { id: 'lc0' as const, label: 'Lc0' },
+              { id: 'maia3' as const, label: 'Maia' },
+              { id: 'triple' as const, label: tr('Triple', 'Triple') },
+            ]}
           >
-            <For
-              each={[
-                { id: 'stockfish' as const, label: 'SF 19' },
-                { id: 'lc0' as const, label: 'Lc0' },
-                { id: 'maia3' as const, label: 'Maia' },
-                { id: 'triple' as const, label: tr('Triple', 'Triple') },
-              ]}
-            >
-              {(opt) => (
-                <button
-                  type="button"
-                  class="dc-toggle-chip"
-                  data-active={props.engineMode === opt.id ? 'true' : 'false'}
-                  aria-pressed={props.engineMode === opt.id ? 'true' : 'false'}
-                  onClick={() => props.onEngineModeChange(opt.id)}
-                >
-                  {opt.label}
-                </button>
-              )}
-            </For>
-          </fieldset>
-          <DuSwitch
-            checked={props.engineEnabled}
-            onChange={props.onEngineEnabledChange}
-            ariaLabel={tr('Toggle local engine analysis', 'Activar o pausar motor local')}
-          />
-        </div>
+            {(opt) => (
+              <button
+                type="button"
+                class="dc-toggle-chip"
+                style={{ padding: '0 7px' }}
+                data-active={props.engineMode === opt.id ? 'true' : 'false'}
+                aria-pressed={props.engineMode === opt.id ? 'true' : 'false'}
+                onClick={() => props.onEngineModeChange(opt.id)}
+              >
+                {opt.label}
+              </button>
+            )}
+          </For>
+        </fieldset>
 
-        <div class="simple-container align-center gap-1.5">
+        <div class="simple-container align-center gap-1.5 shrink-0">
           <Show when={props.engineMode === 'stockfish' || props.engineMode === 'triple'}>
             <select
               value={props.sfDepth}
               aria-label={tr('Stockfish depth', 'Profundidad Stockfish')}
               onChange={(e) => props.onSfDepthChange(Number(e.currentTarget.value))}
               class="du-custom-select"
-              style={{ 'min-inline-size': 'auto', padding: '4px 8px', 'font-size': '11.5px' }}
+              style={{
+                'min-inline-size': 'auto',
+                'min-block-size': '26px',
+                padding: '2px 7px',
+                'font-size': '11.5px',
+              }}
             >
               <For each={[14, 18, 20, 22, 24]}>
                 {(d) => <option value={d}>{tr(`D${d}`, `P${d}`)}</option>}
@@ -92,7 +91,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
           </Show>
 
           <div
-            class="inline-flex items-center gap-0.5 rounded-[8px] px-1 py-0.5 tabular-nums"
+            class="inline-flex items-center gap-0.5 rounded-[8px] px-0.5 py-0.5 tabular-nums"
             style={{ background: 'var(--bg-elevated)' }}
             title={tr('MultiPV lines (1–4)', 'Líneas MultiPV (1–4)')}
           >
@@ -101,12 +100,12 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
               disabled={props.multiPv <= 1}
               onClick={() => props.onMultiPvChange(Math.max(1, props.multiPv - 1))}
               class="dc-tool-btn dc-tool-btn--icon"
-              style={{ 'inline-size': '22px', 'block-size': '22px' }}
+              style={{ 'inline-size': '20px', 'block-size': '20px' }}
               aria-label={tr('Fewer lines', 'Menos líneas')}
             >
               <Minus class="h-3 w-3" aria-hidden="true" />
             </button>
-            <span class="px-1 text-[11.5px] font-semibold on-surface-text">
+            <span class="px-1 text-[11px] font-semibold on-surface-text">
               <DuRollingNumber value={props.multiPv} />
             </span>
             <button
@@ -114,16 +113,22 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
               disabled={props.multiPv >= 4}
               onClick={() => props.onMultiPvChange(Math.min(4, props.multiPv + 1))}
               class="dc-tool-btn dc-tool-btn--icon"
-              style={{ 'inline-size': '22px', 'block-size': '22px' }}
+              style={{ 'inline-size': '20px', 'block-size': '20px' }}
               aria-label={tr('More lines', 'Más líneas')}
             >
               <Plus class="h-3 w-3" aria-hidden="true" />
             </button>
           </div>
+
+          <DuSwitch
+            checked={props.engineEnabled}
+            onChange={props.onEngineEnabledChange}
+            ariaLabel={tr('Toggle local engine analysis', 'Activar o pausar motor local')}
+          />
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center justify-between gap-2">
         <fieldset class="dc-toggle-group" aria-label={tr('Engine overlays', 'Visibilidad del motor')}>
           <button
             type="button"

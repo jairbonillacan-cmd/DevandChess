@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Bookmark,
   BookOpen,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
@@ -592,14 +591,29 @@ export function BooksModule() {
     };
   });
 
+  const hasLoadedStage = () => Boolean(selectedBook()) || clipboardReady() || books().length > 0;
+
   return (
     <div class="space-y-3">
-      {/* Calm Tonal Toolbar */}
-      <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-3 py-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <Show when={books().length > 0}>
-              <div class="relative min-w-[200px]">
+      {/* Always-mounted file picker so empty-state Upload PDF works even when top toolbar is hidden */}
+      <input
+        ref={pdfFileInputEl}
+        type="file"
+        accept="application/pdf"
+        class="hidden"
+        onChange={(e) => {
+          const f = e.currentTarget.files?.[0];
+          if (f) void handleUpload(f);
+          e.currentTarget.value = '';
+        }}
+      />
+
+      {/* Calm Tonal Toolbar — hidden on clean empty state to eliminate duplicate Upload/Paste buttons */}
+      <Show when={hasLoadedStage()}>
+        <div class="content-box surface-container-low" style={{ padding: '10px 12px', gap: '8px' }}>
+          <div class="flex flex-wrap items-center justify-between gap-2.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <Show when={books().length > 0}>
                 <select
                   value={selectedBook()?.id ?? ''}
                   aria-label={tr('Select PDF book', 'Seleccionar libro PDF')}
@@ -608,149 +622,134 @@ export function BooksModule() {
                     setStageMode('pdf');
                     setSelectedBook(found);
                   }}
-                  class="w-full h-8 appearance-none rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] pl-3 pr-8 text-[12.5px] font-medium text-[var(--text-primary)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none cursor-pointer transition-colors"
+                  class="du-custom-select"
+                  style={{ 'min-inline-size': '200px' }}
                 >
                   <For each={books()}>
                     {(b) => (
-                      <option
-                        value={b.id}
-                        style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-                      >
+                      <option value={b.id}>
                         {b.title} ({b.totalPages || '?'} {tr('p.', 'pág.')})
                       </option>
                     )}
                   </For>
                 </select>
-                <ChevronDown
-                  class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-secondary)]"
-                  aria-hidden="true"
-                />
+              </Show>
+
+              <button
+                type="button"
+                onClick={() => pdfFileInputEl?.click()}
+                class="dc-tool-btn dc-tool-btn--tonal"
+              >
+                <Upload class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{uploading() ? tr('Uploading…', 'Subiendo…') : tr('Upload PDF', 'Cargar PDF')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void pasteFromClipboardButton()}
+                class="dc-tool-btn dc-tool-btn--tonal"
+                title={tr('Paste any board screenshot with Ctrl+V', 'Pega cualquier captura con Ctrl+V')}
+              >
+                <ClipboardPaste class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tr('Paste (Ctrl+V)', 'Pegar (Ctrl+V)')}</span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={cropMode() ? 'true' : 'false'}
+                onClick={() => setCropMode((v) => !v)}
+                class="dc-filter-pill gap-1.5"
+                style={{ 'block-size': '30px' }}
+              >
+                <Crop class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {cropMode() ? tr('8×8 crop on', 'Recorte 8×8 activo') : tr('Crop diagram', 'Recortar')}
+                </span>
+              </button>
+
+              <Show when={selectedBook()}>
+                {(book) => (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.delete(`/api/books/${book().id}`);
+                      setSelectedBook(null);
+                      await loadBooks();
+                    }}
+                    class="dc-tool-btn dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
+                    title={tr('Delete book', 'Eliminar libro')}
+                    aria-label={tr('Delete book', 'Eliminar libro')}
+                  >
+                    <Trash2 class="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </Show>
+            </div>
+
+            <Show when={stageMode() === 'pdf' && selectedBook() && numPages() > 0}>
+              <div class="flex items-center gap-1 tabular-nums">
+                <button
+                  type="button"
+                  onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+                  class="dc-tool-btn dc-tool-btn--icon"
+                  aria-label={tr('Previous page', 'Página anterior')}
+                >
+                  <ChevronLeft class="h-4 w-4" aria-hidden="true" />
+                </button>
+                <span class="px-1.5 text-[12px] font-medium text-[var(--text-primary)]">
+                  {pageNum()} / {numPages()}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPageNum((p) => Math.min(numPages(), p + 1))}
+                  class="dc-tool-btn dc-tool-btn--icon"
+                  aria-label={tr('Next page', 'Página siguiente')}
+                >
+                  <ChevronRight class="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScale((s) => Math.max(0.65, Number((s - 0.15).toFixed(2))))}
+                  class="ml-1 dc-tool-btn dc-tool-btn--icon"
+                  aria-label={tr('Zoom out', 'Reducir zoom')}
+                >
+                  <ZoomOut class="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScale((s) => Math.min(2.4, Number((s + 0.15).toFixed(2))))}
+                  class="dc-tool-btn dc-tool-btn--icon"
+                  aria-label={tr('Zoom in', 'Ampliar zoom')}
+                >
+                  <ZoomIn class="h-4 w-4" aria-hidden="true" />
+                </button>
               </div>
             </Show>
 
-            <button
-              type="button"
-              onClick={() => pdfFileInputEl?.click()}
-              class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
-            >
-              <Upload class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
-              <span>{uploading() ? tr('Uploading…', 'Subiendo…') : tr('Upload PDF', 'Cargar PDF')}</span>
-            </button>
-            <input
-              ref={pdfFileInputEl}
-              type="file"
-              accept="application/pdf"
-              class="hidden"
-              onChange={(e) => {
-                const f = e.currentTarget.files?.[0];
-                if (f) void handleUpload(f);
-                e.currentTarget.value = '';
-              }}
-            />
-
-            <button
-              type="button"
-              onClick={() => void pasteFromClipboardButton()}
-              class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
-              title={tr('Paste any board screenshot with Ctrl+V', 'Pega cualquier captura con Ctrl+V')}
-            >
-              <ClipboardPaste class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
-              <span>{tr('Paste (Ctrl+V)', 'Pegar (Ctrl+V)')}</span>
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={cropMode() ? 'true' : 'false'}
-              onClick={() => setCropMode((v) => !v)}
-              class={`inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-medium transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] cursor-pointer ${
-                cropMode()
-                  ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent)]'
-                  : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              <Crop class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {cropMode() ? tr('8×8 crop on', 'Recorte 8×8 activo') : tr('Crop diagram', 'Recortar')}
-              </span>
-            </button>
-
-            <Show when={selectedBook()}>
-              {(book) => (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await api.delete(`/api/books/${book().id}`);
-                    setSelectedBook(null);
-                    await loadBooks();
-                  }}
-                  class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-muted)] hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)] transition-colors cursor-pointer"
-                  title={tr('Delete book', 'Eliminar libro')}
-                  aria-label={tr('Delete book', 'Eliminar libro')}
-                >
-                  <Trash2 class="h-4 w-4" aria-hidden="true" />
-                </button>
-              )}
+            <Show when={stageMode() === 'clipboard'}>
+              <button
+                type="button"
+                onClick={() => {
+                  setStageMode('pdf');
+                  setCropRect(null);
+                }}
+                class="dc-tool-btn"
+                style={{ color: 'var(--accent)' }}
+              >
+                {tr('Back to PDF', 'Volver al PDF')}
+              </button>
             </Show>
           </div>
-
-          <Show when={stageMode() === 'pdf' && selectedBook() && numPages() > 0}>
-            <div class="flex items-center gap-1 tabular-nums">
-              <button
-                type="button"
-                onClick={() => setPageNum((p) => Math.max(1, p - 1))}
-                class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                aria-label={tr('Previous page', 'Página anterior')}
-              >
-                <ChevronLeft class="h-4 w-4" aria-hidden="true" />
-              </button>
-              <span class="px-1.5 text-[12px] font-medium text-[var(--text-primary)]">
-                {pageNum()} / {numPages()}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPageNum((p) => Math.min(numPages(), p + 1))}
-                class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                aria-label={tr('Next page', 'Página siguiente')}
-              >
-                <ChevronRight class="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setScale((s) => Math.max(0.65, Number((s - 0.15).toFixed(2))))}
-                class="ml-1 inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                aria-label={tr('Zoom out', 'Reducir zoom')}
-              >
-                <ZoomOut class="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setScale((s) => Math.min(2.4, Number((s + 0.15).toFixed(2))))}
-                class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                aria-label={tr('Zoom in', 'Ampliar zoom')}
-              >
-                <ZoomIn class="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          </Show>
-
-          <Show when={stageMode() === 'clipboard'}>
-            <button
-              type="button"
-              onClick={() => {
-                setStageMode('pdf');
-                setCropRect(null);
-              }}
-              class="inline-flex h-8 items-center rounded-[8px] bg-transparent hover:bg-[var(--bg-hover)] px-2.5 text-[12px] font-medium text-[var(--accent)] transition-colors cursor-pointer"
-            >
-              {tr('Back to PDF', 'Volver al PDF')}
-            </button>
-          </Show>
         </div>
-      </div>
+      </Show>
 
-      {/* 8×8 Crop Action Bar — Segmented Tonal Toggles (ZERO Native <select>!) */}
+      {/* 8×8 Crop Action Bar */}
       <Show when={cropMode()}>
-        <div class="flex flex-wrap items-center justify-between gap-2.5 rounded-[12px] bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--dc-active-border)] px-3.5 py-2.5">
+        <div
+          class="dc-row-card flex flex-wrap items-center justify-between gap-2.5"
+          data-active="true"
+          style={{ padding: '10px 14px' }}
+        >
           <div class="text-[12.5px] text-[var(--text-primary)]">
             {tr(
               'Drag over the chess diagram to align the 8×8 grid, then scan to FEN.',
@@ -760,7 +759,7 @@ export function BooksModule() {
           <div class="flex flex-wrap items-center gap-2">
             <fieldset
               aria-label={tr('Diagram perspective', 'Perspectiva del diagrama')}
-              class="inline-flex items-center gap-0.5 rounded-[8px] bg-[var(--bg-elevated)] p-0.5 border-0 m-0 min-w-0"
+              class="dc-toggle-group"
             >
               <For each={['white', 'black'] as const}>
                 {(side) => {
@@ -768,13 +767,10 @@ export function BooksModule() {
                   return (
                     <button
                       type="button"
+                      class="dc-toggle-chip"
+                      data-active={selected() ? 'true' : 'false'}
                       aria-pressed={selected() ? 'true' : 'false'}
                       onClick={() => setScanPerspective(side)}
-                      class={`h-7 rounded-[6px] px-2 text-[11.5px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                        selected()
-                          ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                          : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
                     >
                       {side === 'white'
                         ? tr('White bottom', 'Blancas abajo')
@@ -785,23 +781,17 @@ export function BooksModule() {
               </For>
             </fieldset>
 
-            <fieldset
-              aria-label={tr('Side to move', 'Turno inicial')}
-              class="inline-flex items-center gap-0.5 rounded-[8px] bg-[var(--bg-elevated)] p-0.5 border-0 m-0 min-w-0"
-            >
+            <fieldset aria-label={tr('Side to move', 'Turno inicial')} class="dc-toggle-group">
               <For each={['w', 'b'] as const}>
                 {(turn) => {
                   const selected = () => scanSideToMove() === turn;
                   return (
                     <button
                       type="button"
+                      class="dc-toggle-chip"
+                      data-active={selected() ? 'true' : 'false'}
                       aria-pressed={selected() ? 'true' : 'false'}
                       onClick={() => setScanSideToMove(turn)}
-                      class={`h-7 rounded-[6px] px-2 text-[11.5px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                        selected()
-                          ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                          : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
                     >
                       {turn === 'w'
                         ? tr('White to move', 'Juegan Blancas')
@@ -816,13 +806,9 @@ export function BooksModule() {
               type="button"
               disabled={!cropRect() || scanning()}
               onClick={() => void runDiagramScan()}
-              class={`inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97] disabled:opacity-45 disabled:pointer-events-none ${
+              class={`style-7 slim rounded primary-container on-primary-container-text disabled:opacity-45 disabled:pointer-events-none ${
                 scanning() ? 'anim-shimmer-sweep' : ''
               }`}
-              style={{
-                background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                color: 'var(--md-sys-color-on-primary)',
-              }}
             >
               <ScanSearch class="h-3.5 w-3.5" aria-hidden="true" />
               <span>
@@ -836,8 +822,11 @@ export function BooksModule() {
       </Show>
 
       <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-        {/* PDF / Clipboard Stage — open tonal surface with zero nested dark box */}
-        <div class="flex flex-col items-center justify-center rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 min-h-[520px] max-h-[700px] overflow-auto xl:col-span-7">
+        {/* PDF / Clipboard Stage — flush with the chessboard on clean empty state */}
+        <section
+          class="content-box surface-container-low items-center justify-center min-h-[520px] max-h-[700px] overflow-auto xl:col-span-7"
+          style={{ padding: '16px' }}
+        >
           <Show
             when={stageMode() === 'clipboard' && clipboardReady()}
             fallback={
@@ -861,21 +850,21 @@ export function BooksModule() {
                       <button
                         type="button"
                         onClick={() => pdfFileInputEl?.click()}
-                        class="inline-flex h-9 items-center gap-1.5 rounded-[9px] px-3.5 text-[12.5px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
-                        style={{
-                          background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                          color: 'var(--md-sys-color-on-primary)',
-                        }}
+                        class="style-7 slim rounded primary-container on-primary-container-text"
+                        style={{ 'min-block-size': '34px' }}
                       >
                         <Upload class="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{tr('Upload PDF', 'Cargar PDF')}</span>
+                        <span>
+                          {uploading() ? tr('Uploading…', 'Subiendo…') : tr('Upload PDF', 'Cargar PDF')}
+                        </span>
                       </button>
                       <button
                         type="button"
                         onClick={() => void pasteFromClipboardButton()}
-                        class="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.98] cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--tonal"
+                        style={{ 'block-size': '34px', padding: '0 12px' }}
                       >
-                        <ClipboardPaste class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                        <ClipboardPaste class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Paste screenshot', 'Pegar captura')}</span>
                       </button>
                     </div>
@@ -987,7 +976,7 @@ export function BooksModule() {
               </Show>
             </div>
           </Show>
-        </div>
+        </section>
 
         {/* Right Board & Companion Rail */}
         <div class="space-y-3 xl:col-span-5">
@@ -1009,15 +998,16 @@ export function BooksModule() {
           </div>
 
           <Show when={scanning()}>
-            <div class="rounded-[12px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5">
+            <div class="content-box surface-container-low" style={{ padding: '14px' }}>
               <DuMatrixThinking label={tr('Scanning diagram locally…', 'Escaneando diagrama localmente…')} />
             </div>
           </Show>
 
           <Show when={visionResult()}>
             {(vr) => (
-              <div
-                class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5 space-y-2.5"
+              <section
+                class="content-box surface-container-low"
+                style={{ padding: '14px', gap: '10px' }}
                 aria-live="polite"
               >
                 <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1040,19 +1030,15 @@ export function BooksModule() {
                   <button
                     type="button"
                     onClick={() => void flipScannedPerspective()}
-                    class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                    class="dc-tool-btn dc-tool-btn--tonal"
                   >
-                    <FlipVertical2 class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                    <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
                     <span>
                       {tr('Flip perspective', 'Invertir perspectiva')} (
                       {scanPerspective() === 'white' ? tr('White', 'Blancas') : tr('Black', 'Negras')})
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={toggleScannedTurn}
-                    class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
-                  >
+                  <button type="button" onClick={toggleScannedTurn} class="dc-tool-btn dc-tool-btn--tonal">
                     {tr('Turn:', 'Turno:')}{' '}
                     {scanSideToMove() === 'w' ? tr('White', 'Blancas') : tr('Black', 'Negras')}
                   </button>
@@ -1087,7 +1073,7 @@ export function BooksModule() {
                     {(vr().warnings ?? []).join(' · ')}
                   </div>
                 </Show>
-              </div>
+              </section>
             )}
           </Show>
 
@@ -1098,15 +1084,15 @@ export function BooksModule() {
                 setFen(START_FEN);
                 setVisionResult(null);
               }}
-              class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+              class="dc-tool-btn dc-tool-btn--tonal"
             >
-              <RotateCcw class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+              <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{tr('Reset', 'Reiniciar')}</span>
             </button>
             <button
               type="button"
               onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-              class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+              class="dc-tool-btn dc-tool-btn--tonal"
             >
               {tr('Flip', 'Voltear')}
             </button>
@@ -1120,18 +1106,14 @@ export function BooksModule() {
                     : tr('Scanned diagram', 'Diagrama escaneado'),
                 })
               }
-              class="ml-auto inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
-              style={{
-                background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                color: 'var(--md-sys-color-on-primary)',
-              }}
+              class="ml-auto style-7 slim rounded primary-container on-primary-container-text"
             >
               <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
             </button>
           </div>
 
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5 space-y-2">
+          <section class="content-box surface-container-low" style={{ padding: '14px', gap: '8px' }}>
             <label
               class="block text-[12px] font-medium text-[var(--text-secondary)]"
               for="books-snippet-input"
@@ -1148,20 +1130,21 @@ export function BooksModule() {
                 onInput={(e) => setSnippetInput(e.currentTarget.value)}
                 onKeyDown={(e) => e.key === 'Enter' && loadSnippetToBoard()}
                 placeholder={tr('e.g. 1. e4 e5 2. Nf3 Nc6…', 'Ej. 1. e4 e5 2. Cf3 Cc6…')}
-                class="flex-1 h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+                class="style-2 flex-1"
               />
               <button
                 type="button"
                 onClick={loadSnippetToBoard}
-                class="inline-flex h-9 items-center rounded-[9px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                class="dc-tool-btn dc-tool-btn--tonal"
+                style={{ 'block-size': '34px', padding: '0 12px' }}
               >
                 {tr('Load', 'Cargar')}
               </button>
             </div>
-          </div>
+          </section>
 
           <Show when={selectedBook()}>
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5 space-y-2.5">
+            <section class="content-box surface-container-low" style={{ padding: '14px', gap: '10px' }}>
               <div class="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-primary)]">
                 <Bookmark class="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
                 <span>{tr('Bookmarks', 'Marcadores')}</span>
@@ -1174,16 +1157,13 @@ export function BooksModule() {
                   value={bmLabel()}
                   onInput={(e) => setBmLabel(e.currentTarget.value)}
                   placeholder={`${tr('Label (e.g. Ch. 3 · p.', 'Etiqueta (ej. Cap. 3 · Pág.')} ${pageNum()})…`}
-                  class="flex-1 h-8 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+                  class="style-2 flex-1"
+                  style={{ 'min-block-size': '30px', padding: '4px 10px' }}
                 />
                 <button
                   type="button"
                   onClick={() => void saveBookmark()}
-                  class="inline-flex h-8 items-center rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
-                  style={{
-                    background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                    color: 'var(--md-sys-color-on-primary)',
-                  }}
+                  class="style-7 slim rounded primary-container on-primary-container-text"
                 >
                   {tr('Save', 'Guardar')}
                 </button>
@@ -1195,21 +1175,23 @@ export function BooksModule() {
                 value={bmNote()}
                 onInput={(e) => setBmNote(e.currentTarget.value)}
                 placeholder={tr('Optional note…', 'Nota personal opcional…')}
-                class="w-full h-8 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+                class="style-2 full-width"
+                style={{ 'min-block-size': '30px', padding: '4px 10px' }}
               />
               <div class="max-h-40 overflow-y-auto space-y-1">
                 <For each={bookmarks()}>
                   {(bm, idx) => (
                     <div
-                      class="flex items-center justify-between gap-2 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 py-1.5"
-                      style={
-                        idx() > 3
+                      class="dc-row-card flex items-center justify-between gap-2"
+                      style={{
+                        padding: '6px 10px',
+                        ...(idx() > 3
                           ? {
                               'content-visibility': 'auto',
                               'contain-intrinsic-size': 'auto 44px',
                             }
-                          : undefined
-                      }
+                          : {}),
+                      }}
                     >
                       <button
                         type="button"
@@ -1233,7 +1215,7 @@ export function BooksModule() {
                           await api.delete(`/api/books/bookmarks/${bm.id}`);
                           setBookmarks((list) => list.filter((x) => x.id !== bm.id));
                         }}
-                        class="inline-flex h-7 w-7 items-center justify-center rounded-[7px] bg-transparent text-[var(--text-muted)] hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)] transition-colors cursor-pointer"
+                        class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
                         aria-label={tr('Delete bookmark', 'Eliminar marcador')}
                       >
                         <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
@@ -1242,7 +1224,7 @@ export function BooksModule() {
                   )}
                 </For>
               </div>
-            </div>
+            </section>
           </Show>
         </div>
       </div>

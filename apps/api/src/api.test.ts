@@ -14,11 +14,11 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createEscaqueApp, shutdownEscaqueServices } from './app.js';
 import { duckdb } from './db/duckdb.js';
-import { CLASSIC_GAMES } from './db/seeds/classics.js';
+import { CLASSIC_GAMES, CLASSIC_GAMES_EN } from './db/seeds/classics.js';
 import { CURRICULUM_LESSONS, DIAGNOSTIC_QUESTIONS } from './db/seeds/curriculum.js';
-import { ENDGAME_LESSONS } from './db/seeds/endgames.js';
+import { ENDGAME_LESSONS, ENDGAME_LESSONS_EN } from './db/seeds/endgames.js';
 import { MASTER_THEORY_FALLBACK } from './db/seeds/explorer-fallback.js';
-import { INITIAL_REPERTOIRES } from './db/seeds/repertoires.js';
+import { INITIAL_REPERTOIRES, REPERTOIRES_EN } from './db/seeds/repertoires.js';
 import { closeDb, getDb, setDbPath } from './db/sqlite.js';
 import { WEB_DIST_DIR } from './paths.js';
 import { clearBroadcastCache } from './routes/broadcasts.js';
@@ -101,6 +101,53 @@ describe('Escaque Seed Legality & Pedagógica', () => {
     expect(CURRICULUM_LESSONS.length).toBeGreaterThanOrEqual(16);
     const stages = new Set(CURRICULUM_LESSONS.map((l) => l.stage));
     expect([...stages].sort()).toEqual([1, 2, 3, 4]);
+  });
+
+  it('garantiza paridad completa EN/ES en los 4 repertorios, 32 finales y 13 clásicas (sin fugas de idioma)', () => {
+    for (const rep of INITIAL_REPERTOIRES) {
+      const en = REPERTOIRES_EN[rep.id];
+      expect(en, `Falta traducción EN para repertorio ${rep.id}`).toBeDefined();
+      expect(en.name).not.toBe(rep.name);
+      expect(en.description).not.toBe(rep.description);
+      for (const line of rep.lines) {
+        for (const comment of Object.values(line.comments ?? {})) {
+          expect(
+            en.commentMap[comment],
+            `Falta traducción EN de comentario en ${rep.id}: ${comment}`
+          ).toBeTruthy();
+        }
+        for (const tag of line.planTags ?? []) {
+          expect(en.tagMap[tag], `Falta traducción EN de tag en ${rep.id}: ${tag}`).toBeTruthy();
+        }
+      }
+    }
+
+    for (const lesson of ENDGAME_LESSONS) {
+      const en = ENDGAME_LESSONS_EN[lesson.id];
+      expect(en, `Falta traducción EN para final ${lesson.id}`).toBeDefined();
+      expect(en.title).not.toBe(lesson.title);
+      expect(en.summary).not.toBe(lesson.summary);
+      expect(en.keyIdea).not.toBe(lesson.keyIdea);
+      expect(en.hints).toHaveLength(lesson.hints.length);
+    }
+
+    for (const game of CLASSIC_GAMES) {
+      const en = CLASSIC_GAMES_EN[game.id];
+      expect(en, `Falta traducción EN para clásica ${game.id}`).toBeDefined();
+      expect(en.title).not.toBe(game.title);
+      expect(en.theme).not.toBe(game.theme);
+      expect(en.intro).not.toBe(game.intro);
+      for (let i = 0; i < game.moves.length; i++) {
+        const mv = game.moves[i];
+        const loc = en.moveComments?.[i];
+        if (mv.comment) {
+          expect(loc?.comment, `Falta comentario EN en ${game.id} move[${i}] (${mv.san})`).toBeTruthy();
+        }
+        if (mv.hint) {
+          expect(loc?.hint, `Falta pista EN en ${game.id} move[${i}] (${mv.san})`).toBeTruthy();
+        }
+      }
+    }
   });
 });
 
@@ -639,9 +686,32 @@ describe('REST Domain Flows (Profile, Coach, Woodpecker, FSRS, Repertoires, Game
 
 describe('DevandChess Features (Customization Prefs, Broadcasts, Explorer, Opponent Scout)', () => {
   it('persiste preferencias de tablero/piezas (14 sets, 18 temas, idioma en/es), mapea temas heredados y rechaza valores inválidos', async () => {
-    // 0. Default language is 'en'
+    // 0. Default language is 'en', notation is 'en', displayName is 'Player'
     const initialProfile = JSON.parse((await app.inject({ method: 'GET', url: '/api/profile' })).body);
     expect(initialProfile.language).toBe('en');
+    expect(initialProfile.notation).toBe('en');
+
+    // 0b. /api/engines includes real hardware telemetry
+    const enginesPayload = JSON.parse((await app.inject({ method: 'GET', url: '/api/engines' })).body);
+    expect(enginesPayload.hardware).toBeDefined();
+    expect(enginesPayload.hardware.cpuModel).toBeTruthy();
+    expect(enginesPayload.hardware.logicalCores).toBeGreaterThanOrEqual(1);
+    expect(enginesPayload.hardware.totalMemoryGb).toBeGreaterThanOrEqual(1);
+
+    // 0c. ?lang=en and ?lang=es switch seeded repertoires, endgames, and classics cleanly
+    const repsEn = JSON.parse((await app.inject({ method: 'GET', url: '/api/repertoires?lang=en' })).body);
+    const repsEs = JSON.parse((await app.inject({ method: 'GET', url: '/api/repertoires?lang=es' })).body);
+    expect(repsEn.repertoires[0].name).not.toBe(repsEs.repertoires[0].name);
+
+    const endEn = JSON.parse((await app.inject({ method: 'GET', url: '/api/endgames?lang=en' })).body);
+    const endEs = JSON.parse((await app.inject({ method: 'GET', url: '/api/endgames?lang=es' })).body);
+    expect(endEn.lessons[0].title).toBe('Queen and King Checkmate');
+    expect(endEs.lessons[0].title).toBe('Mate con Dama y Rey');
+
+    const clsEn = JSON.parse((await app.inject({ method: 'GET', url: '/api/classics?lang=en' })).body);
+    const clsEs = JSON.parse((await app.inject({ method: 'GET', url: '/api/classics?lang=es' })).body);
+    expect(clsEn.classics[0].event).toBe('Moscow International Tournament');
+    expect(clsEs.classics[0].event).toBe('Torneo Internacional de Moscú');
 
     // 1. Patch all customization fields including language
     const patchAll = await app.inject({

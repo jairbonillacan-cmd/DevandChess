@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import type { EngineConfig, EngineKind, Lc0Status, MaiaVariant } from '@escaque/shared';
 import type { FastifyInstance } from 'fastify';
 import { getDb } from '../db/sqlite.js';
@@ -70,10 +71,16 @@ export async function registerEngineRoutes(app: FastifyInstance): Promise<void> 
   app.get('/api/engines', async () => {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM engines ORDER BY is_default DESC, created_at ASC').all();
+    const cpus = os.cpus();
     return {
       engines: rows.map(mapEngine),
       maia: maiaService.getStatus(),
       lc0: getLc0Status(),
+      hardware: {
+        cpuModel: cpus[0]?.model?.trim() || 'CPU',
+        logicalCores: Math.max(1, cpus.length),
+        totalMemoryGb: Math.max(1, Math.round(os.totalmem() / 1024 ** 3)),
+      },
     };
   });
 

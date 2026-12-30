@@ -105,7 +105,10 @@ export function WoodpeckerView(props: WoodpeckerViewProps) {
 
   return (
     <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-      <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5 lg:col-span-5">
+      <section
+        class="content-box surface-container-low lg:col-span-5"
+        style={{ padding: '16px', gap: '14px' }}
+      >
         <h3 class="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] m-0">
           {tr('New Woodpecker Set', 'Nuevo set Woodpecker')}
         </h3>
@@ -120,7 +123,7 @@ export function WoodpeckerView(props: WoodpeckerViewProps) {
               autocomplete="off"
               value={wpName()}
               onInput={(e) => setWpName(e.currentTarget.value)}
-              class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+              class="style-2 full-width"
             />
           </div>
           <div class="grid grid-cols-3 gap-2">
@@ -135,12 +138,12 @@ export function WoodpeckerView(props: WoodpeckerViewProps) {
                 max={300}
                 value={wpCount()}
                 onInput={(e) => setWpCount(Number(e.currentTarget.value))}
-                class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] tabular-nums border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+                class="style-2 full-width tabular-nums"
               />
             </div>
             <div class="space-y-1.5">
               <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="wp-min">
-                {tr('Min Elo', 'ELO mín.')}
+                {tr('Min Elo', 'Elo mín.')}
               </label>
               <input
                 id="wp-min"
@@ -148,12 +151,12 @@ export function WoodpeckerView(props: WoodpeckerViewProps) {
                 step={50}
                 value={wpMin()}
                 onInput={(e) => setWpMin(Number(e.currentTarget.value))}
-                class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] tabular-nums border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+                class="style-2 full-width tabular-nums"
               />
             </div>
             <div class="space-y-1.5">
               <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="wp-max">
-                {tr('Max Elo', 'ELO máx.')}
+                {tr('Max Elo', 'Elo máx.')}
               </label>
               <input
                 id="wp-max"
@@ -161,30 +164,30 @@ export function WoodpeckerView(props: WoodpeckerViewProps) {
                 step={50}
                 value={wpMax()}
                 onInput={(e) => setWpMax(Number(e.currentTarget.value))}
-                class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] tabular-nums border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
+                class="style-2 full-width tabular-nums"
               />
             </div>
           </div>
           <button
             type="button"
             onClick={() => void createWoodpeckerSet()}
-            class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] px-4 text-[13px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
-            style={{
-              background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-              color: 'var(--md-sys-color-on-primary)',
-            }}
+            class="style-7 slim rounded primary-container on-primary-container-text full-width justify-center"
+            style={{ 'min-block-size': '36px' }}
           >
             <Plus class="h-4 w-4" aria-hidden="true" />
             <span>{tr('Create Set & Cycle 1', 'Crear set y Ciclo 1')}</span>
           </button>
         </div>
-      </div>
+      </section>
 
       <div class="space-y-3 lg:col-span-7">
         <Show
           when={wpSets().length > 0}
           fallback={
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-8 text-center">
+            <div
+              class="content-box surface-container-low items-center justify-center text-center"
+              style={{ padding: '32px' }}
+            >
               <span class="text-[13px] text-[var(--text-muted)]">
                 {tr(
                   'No Woodpecker sets yet. Create your first block of puzzles on the left.',
@@ -196,16 +199,18 @@ export function WoodpeckerView(props: WoodpeckerViewProps) {
         >
           <For each={wpSets()}>
             {(set, idx) => (
-              <div
-                class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3"
-                style={
-                  idx() > 2
+              <section
+                class="content-box surface-container-low"
+                style={{
+                  padding: '16px',
+                  gap: '12px',
+                  ...(idx() > 2
                     ? {
                         'content-visibility': 'auto',
                         'contain-intrinsic-size': 'auto 124px',
                       }
-                    : undefined
-                }
+                    : {}),
+                }}
               >
                 <div class="flex items-start justify-between gap-3">
                   <div class="min-w-0">
@@ -220,11 +225,7 @@ export function WoodpeckerView(props: WoodpeckerViewProps) {
                     <button
                       type="button"
                       onClick={() => void resumeWoodpecker(set)}
-                      class="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
-                      style={{
-                        background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                        color: 'var(--md-sys-color-on-primary)',
-                      }}
+                      class="style-7 slim rounded primary-container on-primary-container-text"
                     >
                       <Play class="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
@@ -239,7 +240,7 @@ export function WoodpeckerView(props: WoodpeckerViewProps) {
                         await api.delete(`/api/puzzles/woodpecker/${set.id}`);
                         await loadWoodpecker();
                       }}
-                      class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-muted)] hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)] transition-[background-color,color,transform] duration-150 active:scale-[0.96] cursor-pointer"
+                      class="dc-tool-btn dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
                       title={tr('Delete set', 'Eliminar set')}
                       aria-label={tr('Delete Woodpecker set', 'Eliminar set Woodpecker')}
                     >
@@ -253,7 +254,7 @@ export function WoodpeckerView(props: WoodpeckerViewProps) {
                     {(c) => {
                       const pct = c.solvedCount > 0 ? Math.round((c.correctCount / c.solvedCount) * 100) : 0;
                       return (
-                        <div class="rounded-[10px] bg-[var(--bg-elevated)] p-2.5 space-y-1">
+                        <div class="dc-row-card space-y-1">
                           <div class="flex items-center justify-between gap-2">
                             <span class="text-[12px] font-semibold text-[var(--text-primary)]">
                               {tr('Cycle', 'Ciclo')} {c.cycleNumber}
@@ -285,7 +286,7 @@ export function WoodpeckerView(props: WoodpeckerViewProps) {
                     }}
                   </For>
                 </div>
-              </div>
+              </section>
             )}
           </For>
         </Show>

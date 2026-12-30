@@ -161,14 +161,14 @@ function migrateUserProfileSchema(db: SqliteAdapter): void {
       db.exec(`
         CREATE TABLE user_profile_v2 (
           id INTEGER PRIMARY KEY CHECK (id = 1),
-          display_name TEXT NOT NULL DEFAULT 'Jugador',
+          display_name TEXT NOT NULL DEFAULT 'Player',
           age INTEGER NOT NULL DEFAULT 26,
           country TEXT NOT NULL DEFAULT 'México',
           estimated_elo INTEGER NOT NULL DEFAULT 1000,
           tactical_rating INTEGER NOT NULL DEFAULT 1000,
           stage INTEGER NOT NULL DEFAULT 1 CHECK (stage BETWEEN 1 AND 4),
           daily_goal_minutes INTEGER NOT NULL DEFAULT 45 CHECK (daily_goal_minutes IN (30, 45, 60)),
-          notation TEXT NOT NULL DEFAULT 'es' CHECK (notation IN ('es', 'en')),
+          notation TEXT NOT NULL DEFAULT 'en' CHECK (notation IN ('es', 'en')),
           board_theme TEXT NOT NULL DEFAULT 'hielo' CHECK (board_theme IN (${boardThemeSqlList})),
           board_prefs_json TEXT NOT NULL DEFAULT '{}',
           ui_theme TEXT NOT NULL DEFAULT 'dark' CHECK (ui_theme IN ('dark', 'light')),
@@ -217,14 +217,14 @@ function migrateUserProfileSchema(db: SqliteAdapter): void {
 
         insertRow.run(
           Number(row.id ?? 1),
-          String(row.display_name ?? 'Jugador'),
+          String(row.display_name ?? 'Player'),
           Number(row.age ?? 26),
           String(row.country ?? 'México'),
           Number(row.estimated_elo ?? 1000),
           Number(row.tactical_rating ?? 1000),
           Number(row.stage ?? 1),
           Number(row.daily_goal_minutes ?? 45),
-          String(row.notation ?? 'es'),
+          String(row.notation ?? 'en'),
           mappedTheme,
           JSON.stringify(normalizedPrefs),
           String(row.ui_theme ?? 'dark'),
@@ -260,7 +260,7 @@ function seedInitialData(db: SqliteAdapter): void {
   // 1. Default user profile (id=1)
   db.prepare(`
     INSERT OR IGNORE INTO user_profile (id, display_name, age, country, estimated_elo, tactical_rating, stage, daily_goal_minutes, notation, board_theme, board_prefs_json, ui_theme)
-    VALUES (1, 'Jugador', 26, 'México', 1000, 1000, 1, 45, 'es', 'hielo', ?, 'dark')
+    VALUES (1, 'Player', 26, 'México', 1000, 1000, 1, 45, 'en', 'hielo', ?, 'dark')
   `).run(JSON.stringify(DEFAULT_BOARD_PREFERENCES));
 
   // 2. Built-in triple engine registry (Stockfish 19, Lc0 DirectML, Maia-3)

@@ -1,10 +1,10 @@
 import type { GameRecord } from '@escaque/shared';
-import { Microscope, Search, Trash2 } from 'lucide-solid';
+import { Microscope, Play, Search, Trash2, Upload } from 'lucide-solid';
 import { createEffect, createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from 'solid-js';
 import { DuModal } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { lang, tr } from '../../lib/i18n';
-import { openInAnalysis, showToast } from '../../store/appStore';
+import { openInAnalysis, setModule, showToast } from '../../store/appStore';
 
 const LocalReportView = lazy(() => import('./LocalReportView').then((m) => ({ default: m.LocalReportView })));
 const OpponentPrepView = lazy(() =>
@@ -44,8 +44,8 @@ function SubViewFallback() {
       class="space-y-3"
       aria-label={tr('Loading section…', 'Cargando sección…')}
     >
-      <div class="rounded-[14px] bg-[var(--bg-surface)] h-28 opacity-70" />
-      <div class="rounded-[14px] bg-[var(--bg-surface)] h-56 opacity-55" />
+      <div class="content-box surface-container-low h-28 opacity-70" />
+      <div class="content-box surface-container-low h-56 opacity-55" />
     </div>
   );
 }
@@ -107,11 +107,12 @@ export function DatabaseModule() {
 
   return (
     <div class="space-y-3">
-      {/* Whisper-quiet 28px inline mode pills — ZERO double-nested DuPrettyTabs! */}
+      {/* Sleek borderless underline sub-tabs (eliminates triple-stacked tab/pill tower) */}
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <fieldset
+        <div
+          role="tablist"
           aria-label={tr('Game library sections', 'Secciones de partidas')}
-          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          class="dc-subtabs"
         >
           <For each={DATABASE_MODES}>
             {(mode) => {
@@ -119,16 +120,16 @@ export function DatabaseModule() {
               return (
                 <button
                   type="button"
-                  class="dc-toggle-pill shrink-0 whitespace-nowrap"
-                  data-active={active() ? 'true' : 'false'}
-                  aria-pressed={active() ? 'true' : 'false'}
+                  role="tab"
+                  class="dc-subtab"
+                  aria-selected={active() ? 'true' : 'false'}
                   onPointerOver={() => preloadDatabaseMode(mode.id)}
                   onFocus={() => preloadDatabaseMode(mode.id)}
                   onClick={() => setTab(mode.id)}
                 >
                   <span>{lang() === 'es' ? mode.labelEs : mode.labelEn}</span>
                   <Show when={mode.id === 'games' && games().length > 0}>
-                    <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-surface)] text-[var(--text-secondary)] tabular-nums">
+                    <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] tabular-nums">
                       {games().length}
                     </span>
                   </Show>
@@ -136,14 +137,14 @@ export function DatabaseModule() {
               );
             }}
           </For>
-        </fieldset>
+        </div>
       </div>
 
       <Show when={tab() === 'games'}>
         <div class="space-y-3">
-          {/* Calm Tonal Search + Segmented Source Filter Pills */}
-          <div class="flex flex-wrap items-center justify-between gap-2.5">
-            <div class="relative min-w-[240px] flex-1 max-w-md">
+          {/* Single clean row: Search input + inline Source selector (zero 3rd pill bar) */}
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="relative min-w-[220px] flex-1 max-w-md">
               <Search
                 class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]"
                 aria-hidden="true"
@@ -159,55 +160,75 @@ export function DatabaseModule() {
                   'Search player, ECO opening, or event…',
                   'Buscar jugador, apertura ECO o evento…'
                 )}
-                class="w-full h-9 rounded-[9px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] pl-9 pr-3 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 focus:ring-[var(--accent)] focus:outline-none transition-[box-shadow]"
+                class="style-2 full-width"
+                style={{ 'padding-inline-start': '34px' }}
               />
             </div>
 
-            <fieldset
+            <select
               aria-label={tr('Filter by source', 'Filtrar por origen')}
-              class="inline-flex flex-wrap items-center gap-0.5 rounded-[9px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-0.5 border-0 m-0 min-w-0"
+              value={sourceFilter()}
+              onChange={(e) => setSourceFilter(e.currentTarget.value)}
+              class="du-custom-select"
+              style={{ 'min-inline-size': '148px', 'min-block-size': '34px' }}
             >
               <For each={SOURCE_FILTERS}>
-                {(src) => {
-                  const selected = () => sourceFilter() === src.id;
-                  return (
-                    <button
-                      type="button"
-                      aria-pressed={selected() ? 'true' : 'false'}
-                      onClick={() => setSourceFilter(src.id)}
-                      class={`h-7 rounded-[7px] px-2.5 text-[12px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                        selected()
-                          ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                          : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {lang() === 'es' ? src.labelEs : src.labelEn}
-                    </button>
-                  );
-                }}
+                {(src) => (
+                  <option value={src.id}>
+                    {src.id === 'all'
+                      ? tr('All sources', 'Todos los orígenes')
+                      : lang() === 'es'
+                        ? src.labelEs
+                        : src.labelEn}
+                  </option>
+                )}
               </For>
-            </fieldset>
+            </select>
           </div>
 
           <Show
             when={games().length > 0}
             fallback={
-              <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-8 text-center space-y-1.5">
-                <p class="text-[13.5px] font-medium text-[var(--text-secondary)] m-0">
+              <section
+                class="content-box surface-container-low items-center justify-center text-center"
+                style={{ padding: '32px 24px', gap: '8px' }}
+              >
+                <p class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
                   {tr('No games saved locally yet.', 'Todavía no hay partidas en tu biblioteca local.')}
                 </p>
-                <p class="text-[12px] text-[var(--text-muted)] m-0">
+                <p class="text-[12.5px] text-[var(--text-muted)] m-0 max-w-md">
                   {tr(
-                    'Play a game or import public Lichess / Chess.com games from Import.',
-                    'Juega una partida o importa tu historial público de Lichess / Chess.com en Importar.'
+                    'Import your public Lichess or Chess.com games, paste a PGN, or play against Maia-3 and Stockfish.',
+                    'Importa tu historial público de Lichess o Chess.com, pega un PGN o juega contra Maia-3 y Stockfish.'
                   )}
                 </p>
-              </div>
+                <div class="flex flex-wrap items-center justify-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setTab('import')}
+                    class="style-7 slim rounded primary-container on-primary-container-text"
+                  >
+                    <Upload class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tr('Import from Lichess / Chess.com', 'Importar de Lichess / Chess.com')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModule('play')}
+                    class="dc-tool-btn dc-tool-btn--tonal"
+                  >
+                    <Play class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tr('Play a Game', 'Jugar una partida')}</span>
+                  </button>
+                </div>
+              </section>
             }
           >
             <div
-              class="du-table-wrap rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)]"
-              style={{ 'max-block-size': '560px', 'box-shadow': 'none' }}
+              class="du-table-wrap rounded-[13px] bg-[var(--bg-surface)]"
+              style={{
+                'max-block-size': '560px',
+                'box-shadow': '0 0 0 1px var(--border-subtle) inset',
+              }}
             >
               <table class="du-table">
                 <thead>
@@ -264,18 +285,15 @@ export function DatabaseModule() {
                                   newTab: true,
                                 })
                               }
-                              class="inline-flex h-7 items-center gap-1.5 rounded-[7px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
                             >
-                              <Microscope
-                                class="h-3.5 w-3.5 text-[var(--text-secondary)]"
-                                aria-hidden="true"
-                              />
+                              <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                               <span>{tr('Analyze', 'Analizar')}</span>
                             </button>
                             <button
                               type="button"
                               onClick={(e) => setPendingDelete({ game: g, origin: e.currentTarget })}
-                              class="inline-flex h-7 w-7 items-center justify-center rounded-[7px] bg-transparent text-[var(--text-muted)] hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)] transition-colors cursor-pointer"
+                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
                               aria-label={tr('Delete game', 'Eliminar partida')}
                             >
                               <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />

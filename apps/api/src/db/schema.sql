@@ -9,14 +9,14 @@ PRAGMA mmap_size = 67108864;
 -- 1. Perfil y preferencias globales (fila única id=1)
 CREATE TABLE IF NOT EXISTS user_profile (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  display_name TEXT NOT NULL DEFAULT 'Jugador',
+  display_name TEXT NOT NULL DEFAULT 'Player',
   age INTEGER NOT NULL DEFAULT 26,
   country TEXT NOT NULL DEFAULT 'México',
   estimated_elo INTEGER NOT NULL DEFAULT 1000,
   tactical_rating INTEGER NOT NULL DEFAULT 1000,
   stage INTEGER NOT NULL DEFAULT 1 CHECK (stage BETWEEN 1 AND 4),
   daily_goal_minutes INTEGER NOT NULL DEFAULT 45 CHECK (daily_goal_minutes IN (30, 45, 60)),
-  notation TEXT NOT NULL DEFAULT 'es' CHECK (notation IN ('es', 'en')),
+  notation TEXT NOT NULL DEFAULT 'en' CHECK (notation IN ('es', 'en')),
   board_theme TEXT NOT NULL DEFAULT 'hielo' CHECK (board_theme IN ('hielo', 'piedra', 'nogal', 'esmeralda', 'pizarra', 'obsidiana', 'marmol', 'cobre', 'bosque', 'arena', 'oliva', 'cerezo', 'indigo', 'caoba', 'grafito', 'lino', 'oceano', 'terracota', 'onebit', 'grain', 'pocket', 'rosedither', 'engraving', 'risograph', 'blueprint', 'phosphor', 'bauhaus', 'tatami')),
   board_prefs_json TEXT NOT NULL DEFAULT '{}',
   ui_theme TEXT NOT NULL DEFAULT 'dark' CHECK (ui_theme IN ('dark', 'light')),

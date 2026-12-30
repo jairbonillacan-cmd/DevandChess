@@ -21,7 +21,7 @@ function RouteShimmerFallback() {
       aria-label={tr('Loading view…', 'Cargando vista…')}
     >
       <div class="h-[2px] w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
-        <div class="h-full w-1/3 rounded-full bg-[var(--accent)] opacity-75 animate-pulse" />
+        <div class="dc-route-bar" />
       </div>
     </div>
   );

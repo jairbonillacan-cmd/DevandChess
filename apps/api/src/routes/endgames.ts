@@ -1,16 +1,35 @@
 import { countPiecesOnBoard } from '@escaque/shared';
 import type { FastifyInstance } from 'fastify';
-import { ENDGAME_LESSONS } from '../db/seeds/endgames.js';
+import { ENDGAME_LESSONS, localizeEndgameLesson } from '../db/seeds/endgames.js';
 import { getDb, touchDailyActivity } from '../db/sqlite.js';
 
+function resolveRequestLang(rawLang?: string): 'en' | 'es' {
+  if (rawLang === 'en' || rawLang === 'es') return rawLang;
+  try {
+    const row = getDb().prepare('SELECT board_prefs_json FROM user_profile WHERE id = 1').get() as
+      | { board_prefs_json?: string }
+      | undefined;
+    if (row?.board_prefs_json) {
+      const parsed = JSON.parse(row.board_prefs_json) as { language?: string };
+      if (parsed.language === 'es' || parsed.language === 'en') return parsed.language;
+    }
+  } catch {
+    // fallback to default English
+  }
+  return 'en';
+}
+
 export async function registerEndgameRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/endgames', async () => {
+  app.get('/api/endgames', async (req) => {
     const db = getDb();
+    const { lang: rawLang } = (req.query ?? {}) as { lang?: string };
+    const lang = resolveRequestLang(rawLang);
     const progressRows = db.prepare('SELECT * FROM endgame_progress').all();
     const map = new Map(progressRows.map((r) => [String(r.lesson_id), r]));
 
     return {
-      lessons: ENDGAME_LESSONS.map((lesson) => {
+      lessons: ENDGAME_LESSONS.map((rawLesson) => {
+        const lesson = localizeEndgameLesson(rawLesson, lang);
         const p = map.get(lesson.id);
         return {
           ...lesson,
@@ -60,9 +79,15 @@ export async function registerEndgameRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/endgames/syzygy', async (req) => {
     const db = getDb();
-    const { fen } = (req.query ?? {}) as { fen?: string };
+    const { fen, lang: rawLang } = (req.query ?? {}) as { fen?: string; lang?: string };
+    const lang = resolveRequestLang(rawLang);
     if (!fen) {
-      return { cached: false, available: false, data: null, reason: 'FEN requerido' };
+      return {
+        cached: false,
+        available: false,
+        data: null,
+        reason: lang === 'es' ? 'FEN requerido' : 'FEN is required.',
+      };
     }
 
     const pieceCount = countPiecesOnBoard(fen);
@@ -73,7 +98,9 @@ export async function registerEndgameRoutes(app: FastifyInstance): Promise<void>
         pieceCount,
         data: null,
         reason:
-          'Syzygy Tablebase cubre exactamente hasta 7 piezas en el tablero. Usa Stockfish local para esta posición.',
+          lang === 'es'
+            ? 'Syzygy Tablebase cubre exactamente hasta 7 piezas en el tablero. Usa Stockfish local para esta posición.'
+            : 'Syzygy Tablebase covers positions with up to 7 pieces. Use local Stockfish for this position.',
       };
     }
 
@@ -118,7 +145,10 @@ export async function registerEndgameRoutes(app: FastifyInstance): Promise<void>
         pieceCount,
         data: null,
         offline: true,
-        reason: 'Sin conexión a Lichess Tablebase (Stockfish local sigue activo offline).',
+        reason:
+          lang === 'es'
+            ? 'Sin conexión a Lichess Tablebase (Stockfish local sigue activo offline).'
+            : 'Offline — Lichess Tablebase unreachable (local Stockfish remains active offline).',
       };
     }
   });

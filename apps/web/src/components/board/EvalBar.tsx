@@ -51,7 +51,7 @@ export function EvalBar(props: EvalBarProps) {
     <div
       role="img"
       aria-label={ariaText()}
-      class="relative flex w-[18px] shrink-0 overflow-hidden rounded-[6px] select-none"
+      class="relative flex w-[22px] shrink-0 overflow-hidden rounded-[6px] select-none"
       style={{
         'box-shadow': '0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 9%, transparent)',
         background: whiteAtBottom() ? '#e5e3dc' : '#25282f',
@@ -76,7 +76,7 @@ export function EvalBar(props: EvalBarProps) {
         style={{ background: 'rgba(130, 134, 144, 0.48)' }}
       />
       <div
-        class={`pointer-events-none absolute inset-x-0 z-10 text-center text-[8.5px] font-bold tabular-nums leading-none tracking-tighter ${
+        class={`pointer-events-none absolute inset-x-0 z-10 text-center text-[10px] font-semibold tabular-nums leading-none tracking-tight ${
           whiteAdvantage() === whiteAtBottom() ? 'bottom-1.5 text-[#1c1f26]' : 'top-1.5 text-[#e5e3dc]'
         }`}
         style={{ 'font-family': 'var(--app-mono-font)' }}

@@ -1230,3 +1230,331 @@ export const CLASSIC_GAMES: ClassicGame[] = [
     ],
   },
 ];
+
+export interface ClassicGameLocale {
+  title: string;
+  white?: string;
+  black?: string;
+  event: string;
+  theme: string;
+  intro: string;
+  moveComments?: Record<number, { comment?: string; hint?: string }>;
+}
+
+export const CLASSIC_GAMES_EN: Record<string, ClassicGameLocale> = {
+  'torre-lasker-1925': {
+    title: 'The Immortal Windmill — Carlos Torre Repetto vs. Emanuel Lasker',
+    event: 'Moscow International Tournament',
+    theme: 'Queen sacrifice and the Windmill tactic (pride of Mexican chess)',
+    intro:
+      'At just 21 years old, Mexican Grandmaster Carlos Torre Repetto defeated legendary former World Champion Emanuel Lasker with one of the most celebrated combinations in chess history: the Windmill.',
+    moveComments: {
+      4: { comment: 'The famous Torre Attack, named in honor of the Mexican master.' },
+      34: {
+        comment: 'The storm erupts against f7 and h7.',
+        hint: 'Bring your Queen straight into the kingside attack.',
+      },
+      40: {
+        comment: 'Deflects the Black queen from defending the fifth rank!',
+        hint: 'Attack the Black queen to drive it off the a-file and fifth rank.',
+      },
+      48: {
+        comment:
+          'THE IMMORTAL MOVE! Torre offers his entire Queen on h5 because after …Qxh5, Rxg7+ launches a devastating windmill.',
+        hint: 'Pin the g7 pawn while sacrificing your Queen on h5.',
+      },
+      50: {
+        comment: 'The Windmill begins! Rook and Bishop sweep the board with discovered checks.',
+        hint: 'Capture on g7 with check to start the windmill.',
+      },
+      52: {
+        comment: 'Discovered check from the f6 bishop.',
+        hint: 'Scoop up material with a discovered check.',
+      },
+      56: { comment: 'The windmill devours the b7 bishop with discovered check.' },
+      60: {
+        comment: 'Now the rook steps away with discovered check to recapture the Black queen on h5!',
+        hint: 'Give a discovered check that attacks the Black Queen.',
+      },
+      84: { comment: 'Lasker resigned: White is three pawns ahead with an unstoppable attack.' },
+    },
+  },
+  'morphy-opera-1858': {
+    title: 'The Opera Game — Paul Morphy vs. Duke of Brunswick',
+    black: 'Duke of Brunswick & Count Isouard',
+    event: 'Paris Opera House',
+    theme: 'Rapid development, initiative, and a classic rook sacrifice finale',
+    intro:
+      'The clearest lesson in chess history on why developing EVERY piece and punishing an uncastled king outweighs extra material.',
+    moveComments: {
+      10: {
+        comment: 'Develops with an immediate Qxf7# threat.',
+        hint: 'Develop your bishop aiming directly at f7.',
+      },
+      12: {
+        comment: 'Double attack against both f7 and b7.',
+        hint: 'Create a double threat with the Queen against f7 and b7.',
+      },
+      18: {
+        comment: 'Classic sacrifice to rip open the d-file and trap the Black king in the center.',
+        hint: 'Do not retreat the bishop — sacrifice the knight on b5.',
+      },
+      22: {
+        comment: 'Queenside castling brings the last rook straight into the attack on the pinned d7 knight.',
+        hint: 'Bring the a1 rook immediately onto the d-file.',
+      },
+      24: {
+        comment: 'Exchange sacrifice to remove the defender and swing the final rook into action.',
+        hint: 'Capture the pinned knight on d7.',
+      },
+      30: {
+        comment: 'Queen sacrifice to deflect the knight defending d8!',
+        hint: 'Sacrifice the Queen on b8.',
+      },
+      32: {
+        comment: 'Picture-perfect checkmate with two coordinated pieces.',
+        hint: 'Finish on the eighth rank.',
+      },
+    },
+  },
+  'capablanca-tartakower-1924': {
+    title: 'King Power in Endgames — Capablanca vs. Tartakower',
+    event: 'New York International',
+    theme: 'Supreme king activity and a two-pawn sacrifice in a rook endgame',
+    intro:
+      'Capablanca proves that in a rook endgame, an active king is worth more than two pawns. Essential study for every improving player.',
+    moveComments: {
+      52: {
+        comment: 'Breaks up Black’s kingside pawn structure to create targets.',
+        hint: 'Open lines on the kingside by pushing h5.',
+      },
+      66: {
+        comment: 'Capablanca ignores his own queenside pawns to infiltrate with his king to h6/g5!',
+        hint: 'March your king toward active squares instead of wasting time defending.',
+      },
+      74: {
+        comment: 'Fine tactic: after gxh5, g6 follows and White’s king and rook decide.',
+        hint: 'Attack g6 with the bishop using the g5 pawn.',
+      },
+      92: { comment: 'Completely winning endgame thanks to king activity and connected passed pawns.' },
+    },
+  },
+  'byrne-fischer-1956': {
+    title: 'The Game of the Century — Donald Byrne vs. Bobby Fischer (Age 13)',
+    event: 'Rosenwald Memorial, New York',
+    theme: 'Positional Queen sacrifice and coordinated minor-piece attack',
+    intro:
+      'At just 13 years old, Bobby Fischer unveiled the legendary …Be6!! sacrifice, giving up his Queen to unleash an unstoppable attack with rooks, bishops, and knights.',
+    moveComments: {
+      21: {
+        comment: 'Brilliant jump punishing White’s king still stuck in the center!',
+        hint: 'Leap with the b6 knight attacking c3 and the queen.',
+      },
+      25: { comment: 'Rips open the e-file while White’s king remains uncastled.' },
+      33: {
+        comment:
+          'THE MOVE OF THE CENTURY!! Fischer leaves his queen en prise on b6 because after Bxb6 Bxc4+ Black’s attack is lethal.',
+        hint: 'Develop the bishop to e6, sacrificing the Queen!',
+      },
+      81: { comment: 'Textbook checkmate with minor pieces and rook.' },
+    },
+  },
+  'kasparov-topalov-1999': {
+    title: 'Kasparov’s Immortal — Kasparov vs. Topalov',
+    event: 'Wijk aan Zee',
+    theme: 'Double rook sacrifice and a king hunt across the entire board',
+    intro:
+      'Widely regarded as the finest game ever played. Kasparov sacrifices his rook on d4, calculating a 15+ move king hunt all the way across the board.',
+    moveComments: {
+      46: {
+        comment: '24. Rxd4!! The legendary rook sacrifice that drags Black’s king out of shelter.',
+        hint: 'Sacrifice the rook by capturing on d4!',
+      },
+      52: {
+        comment: 'Cuts off the Black king’s retreat and pulls it further into the open.',
+        hint: 'Continue the king hunt with a pawn check.',
+      },
+      60: { comment: 'Wins key material while keeping the mating net tight.' },
+      70: {
+        comment: 'Forces the decisive deflection and final demolition.',
+        hint: 'Attack the Black queen with your bishop from f1.',
+      },
+      86: { comment: 'Topalov resigned facing unstoppable promotion and checkmate.' },
+    },
+  },
+  'rubinstein-rotlevi-1907': {
+    title: 'Rubinstein’s Immortal — Rotlevi vs. Rubinstein',
+    event: 'Lodz',
+    theme: 'Queen and Rook sacrifice with razor-sharp bishop geometry',
+    intro:
+      'Rubinstein executes a combination so pure it feels like a composed study: sacrificing both Queen and Rook so his two bishops force mate on h2.',
+    moveComments: {
+      43: {
+        comment: 'Queen and Rook sacrifice! Deflects the defender of e4.',
+        hint: 'Eliminate the defender of e4 by sacrificing the rook on c3.',
+      },
+      45: {
+        comment: 'Stroke of genius! Simultaneously overloads the White Queen and the e4 bishop.',
+        hint: 'Invade the second rank attacking the Queen and threatening mate on h2.',
+      },
+      49: { comment: 'Devastating quiet move: there is no defense against …Rxh2#.' },
+    },
+  },
+  'karpov-unizcker-1974': {
+    title: 'Prophylaxis & Positional Squeeze — Karpov vs. Unzicker',
+    event: 'Nice Olympiad',
+    theme: 'The legendary 24.Ba7!! sealing the a-file to dominate the entire board',
+    intro:
+      'The #1 model game for mastering strategic middlegames: Karpov shows how to extinguish every trace of opponent counterplay before launching the decisive kingside attack.',
+    moveComments: {
+      46: {
+        comment:
+          '24. Ba7!! One of the most famous positional moves of the 20th century: plugs the a-file, prevents rook trades, and paralyzes Black.',
+        hint: 'Seal the a-file by planting your bishop on the seventh rank.',
+      },
+      58: { comment: 'Only after completely suffocating the queenside does Karpov open the kingside.' },
+    },
+  },
+  'tal-larsen-1965': {
+    title: 'The Magician from Riga — Mikhail Tal vs. Bent Larsen',
+    event: 'Candidates Match, Bled (Game 10)',
+    theme: 'Intuitive knight sacrifice on d5 in the Sicilian Defense',
+    intro:
+      'Mikhail Tal demonstrates how a piece sacrifice against a king lingering in the center generates an initiative virtually impossible for a human to defend over the board.',
+    moveComments: {
+      30: {
+        comment: 'The thematic Sicilian sacrifice! Opens the e-file and unleashes the d3 bishop.',
+        hint: 'Sacrifice the knight on d5 taking advantage of the e-file.',
+      },
+      38: { comment: 'Total demolition of Black’s structure.' },
+      50: { comment: 'Tal crowns the attack with overwhelming material and positional advantage.' },
+    },
+  },
+  'carlsen-ernst-2004': {
+    title: 'The Caro-Kann Immortal — Magnus Carlsen vs. Sipke Ernst',
+    event: 'Wijk aan Zee (Corus C)',
+    theme: 'Classic e6 and g7 sacrifices against the Caro-Kann leading to forced mate',
+    intro:
+      'A 13-year-old Magnus Carlsen shows how to punish slow development in the Caro-Kann Defense with surgical sacrifices on g7 and e6.',
+    moveComments: {
+      48: {
+        comment: 'Demolition sacrifice on g7 to rip open the Black king’s shelter!',
+        hint: 'Shatter the king’s pawn shield by capturing on g7.',
+      },
+      52: {
+        comment: 'Second crushing sacrifice on e6!',
+        hint: 'Sacrifice the knight on e6 attacking the queen and f8.',
+      },
+      60: {
+        comment: 'Decisive advantage with an unavoidable mating net (after …Kh7 follows Qxh6+!).',
+      },
+    },
+  },
+  'alekhine-reti-1925': {
+    title: 'The Tactical Cascade — Réti vs. Alekhine',
+    event: 'Baden-Baden',
+    theme: 'Deep calculation and hyperactive kingside piece play',
+    intro:
+      'Alekhine ranked this among the two finest games of his career: a continuous tactical cascade where every Black piece dances in harmony.',
+    moveComments: {
+      51: {
+        comment: 'Brilliant rook invasion on e3 attacking g3!',
+        hint: 'Infiltrate the e3 square with your rook.',
+      },
+      61: { comment: 'Every Black piece converges on White’s undefended army.' },
+    },
+  },
+  'lasker-bauer-1889': {
+    title: 'The Double Bishop Sacrifice — Emanuel Lasker vs. Bauer',
+    event: 'Amsterdam',
+    theme: 'Classic pattern: Bxh7+ followed by Bxg7!',
+    intro:
+      'An essential tactical pattern every chess player should know by heart: sacrificing both bishops consecutively to strip the castled king bare.',
+    moveComments: {
+      26: { comment: 'Removes the key defender of h7 (the f6 knight).' },
+      28: {
+        comment: 'First bishop sacrifice! Exposes the Black king.',
+        hint: 'Sacrifice the light-squared bishop on h7.',
+      },
+      32: {
+        comment: 'Second bishop sacrifice! Destroys the king’s final pawn cover.',
+        hint: 'Now sacrifice the second bishop on g7.',
+      },
+      36: {
+        comment: 'The rook swings across the third rank to h3 with forced mate or winning the Queen.',
+        hint: 'Lift your rook along the third rank to deliver mate on h3.',
+      },
+      42: { comment: 'Double attack on both bishops seals the win.' },
+    },
+  },
+  'anderssen-dufresne-1852': {
+    title: 'The Evergreen Game — Adolf Anderssen vs. Jean Dufresne',
+    event: 'Berlin',
+    theme: 'Evans Gambit, Romantic initiative, and the Queen sacrifice on d7',
+    intro:
+      'A Romantic classic that trains tactical imagination and the power of finding quiet moves (19.Rad1!) in the eye of the storm.',
+    moveComments: {
+      36: {
+        comment:
+          'Extraordinary quiet move! Ignores the knight on f3 because Black’s king is caught in a mating net.',
+        hint: 'Bring your last rook into the d-file.',
+      },
+      38: {
+        comment: 'Shatters the central defense.',
+        hint: 'Sacrifice the rook on e7.',
+      },
+      40: {
+        comment: 'Queen sacrifice forcing checkmate with two bishops and a rook!',
+        hint: 'Sacrifice the Queen on d7.',
+      },
+      46: { comment: 'The unforgettable checkmate of the Evergreen Game.' },
+    },
+  },
+  'fischer-spassky-1972-g6': {
+    title: 'The Positional Masterpiece — Fischer vs. Spassky (Game 6)',
+    event: 'World Championship, Reykjavik',
+    theme: 'Opening flexibility (1.c4), hanging pawns, and a flawless kingside attack',
+    intro:
+      'Spassky stood up and applauded at the end of this game. Leaving behind his signature 1.e4, Fischer delivered a timeless masterclass in Queen’s Gambit strategy.',
+    moveComments: {
+      26: {
+        comment: 'Hinders smooth Black development and prepares castling.',
+        hint: 'Develop the bishop to b5 harassing c6/a6.',
+      },
+      38: {
+        comment: 'Opens the center at the exact moment, exploiting the f-file and the weak e6 pawn.',
+        hint: 'Break open the center with e4.',
+      },
+      50: { comment: 'Decisive pawn break against Black’s kingside.' },
+      72: {
+        comment: 'Threatens immediate mate via Rf8+.',
+        hint: 'Centralize the Queen aiming at h7 and backing up Rf8+.',
+      },
+      80: { comment: 'Spassky resigned and applauded one of the cleanest games in chess history.' },
+    },
+  },
+};
+
+export function localizeClassicGame(game: ClassicGame, lang: 'en' | 'es'): ClassicGame {
+  if (lang !== 'en') return game;
+  const en = CLASSIC_GAMES_EN[game.id];
+  if (!en) return game;
+  return {
+    ...game,
+    title: en.title,
+    white: en.white ?? game.white,
+    black: en.black ?? game.black,
+    event: en.event,
+    theme: en.theme,
+    intro: en.intro,
+    moves: game.moves.map((m, idx) => {
+      const loc = en.moveComments?.[idx];
+      if (!loc) return m;
+      return {
+        ...m,
+        comment: loc.comment ?? m.comment,
+        hint: loc.hint ?? m.hint,
+      };
+    }),
+  };
+}

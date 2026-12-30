@@ -3,7 +3,6 @@ import {
   Copy,
   Download,
   FileUp,
-  FlipVertical2,
   Grid2x2,
   Plus,
   Save,
@@ -26,14 +25,13 @@ export interface AnalysisToolbarActionsProps {
   onCopyPgn: () => void;
   onCopyFen: () => void;
   onDownloadPgn: () => void;
-  onFlipBoard: () => void;
   onOpenBoardStudio: (originEl: HTMLElement) => void;
   onSaveGame: () => Promise<boolean>;
 }
 
 export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
   return (
-    <div class="dc-action-strip">
+    <div class="dc-action-strip flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:overflow-visible">
       <DuSplitButton
         compact
         label={tr('Import PGN', 'Importar PGN')}
@@ -115,24 +113,10 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
             type="button"
             {...({ interestfor: hintId } as Record<string, string>)}
             onClick={(e) => props.onOpenSetup(e.currentTarget, false)}
-            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
             aria-label={tr('Open board setup', 'Abrir editor de posición')}
           >
             <Grid2x2 class="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        )}
-      </DuTooltip>
-
-      <DuTooltip text={tr('Flip board (F)', 'Voltear tablero (F)')}>
-        {(hintId) => (
-          <button
-            type="button"
-            {...({ interestfor: hintId } as Record<string, string>)}
-            onClick={props.onFlipBoard}
-            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
-            aria-label={tr('Flip board', 'Voltear tablero')}
-          >
-            <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         )}
       </DuTooltip>
@@ -143,7 +127,7 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
             type="button"
             {...({ interestfor: hintId } as Record<string, string>)}
             onClick={(e) => props.onOpenBoardStudio(e.currentTarget)}
-            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
             aria-label={tr('Customize board and pieces', 'Personalizar tablero y piezas')}
           >
             <SlidersHorizontal class="h-3.5 w-3.5" aria-hidden="true" />
@@ -157,7 +141,7 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
         successLabel={t('common.saved')}
         icon={() => <Save class="h-3.5 w-3.5" />}
         onAction={props.onSaveGame}
-        class="dc-tool-btn dc-tool-btn--compact"
+        class="dc-tool-btn dc-tool-btn--compact shrink-0"
       />
     </div>
   );

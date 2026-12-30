@@ -283,8 +283,8 @@ export function AppShell(props: AppShellProps) {
       id: 'cust-board',
       labelEn: 'Customize · Board & Pieces',
       labelEs: 'Personalizar · Tablero y Piezas',
-      descEn: 'Instant presets, 14 piece sets and 18 board themes',
-      descEs: 'Estilos en un clic, 14 sets de piezas y 18 tableros',
+      descEn: '12 one-click presets, 20 piece sets and 28 board themes',
+      descEs: '12 estilos en un clic, 20 sets de piezas y 28 tableros',
       groupEn: 'Customize',
       groupEs: 'Personalizar',
       keywords: 'customize personalizar board tablero pieces piezas presets themes temas',
@@ -441,7 +441,7 @@ export function AppShell(props: AppShellProps) {
                   >
                     <span class="inline-flex items-center gap-1.5">
                       <Search class="h-3.5 w-3.5 opacity-60" aria-hidden="true" />
-                      <span class="text-[12px] opacity-80">{tr('Search…', 'Buscar…')}</span>
+                      <span class="text-[12px] opacity-80">{tr('Search', 'Buscar')}</span>
                     </span>
                     <kbd class="dc-kbd">{kbdShortcutLabel}</kbd>
                   </button>
@@ -481,10 +481,17 @@ export function AppShell(props: AppShellProps) {
               </fieldset>
 
               <DuTooltip
-                text={tr(
-                  'Piece notation: International (KQRBN) / Spanish (RDTAC)',
-                  'Notación: Internacional (KQRBN) / Español (RDTAC)'
-                )}
+                text={
+                  profile()?.notation === 'es'
+                    ? tr(
+                        'Notation: Spanish (RDTAC) — switch to KQRBN',
+                        'Notación: Español (RDTAC) — cambiar a KQRBN'
+                      )
+                    : tr(
+                        'Notation: International (KQRBN) — switch to RDTAC',
+                        'Notación: Internacional (KQRBN) — cambiar a RDTAC'
+                      )
+                }
               >
                 {(hintId) => (
                   <button
@@ -493,6 +500,7 @@ export function AppShell(props: AppShellProps) {
                     onClick={() => void toggleNotation()}
                     class="hidden md:inline-flex dc-tool-btn dc-tool-btn--compact tabular-nums"
                     aria-label={tr('Toggle piece notation', 'Cambiar notación de piezas')}
+                    aria-pressed={profile()?.notation === 'es' ? 'true' : 'false'}
                     style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '11px' }}
                   >
                     {notationDisplay()}
@@ -609,7 +617,6 @@ export function AppShell(props: AppShellProps) {
             <span class="nav-name title-small font-semibold tracking-tight" translate="no">
               DevandChess
             </span>
-            <span class="dc-alpha-pill">{t('app.alpha')}</span>
           </button>
 
           <div class="nav-buttons-container">
@@ -792,17 +799,32 @@ export function AppShell(props: AppShellProps) {
                   ]}
                 />
 
-                <div class="mt-2 sm:mt-auto">
+                <div
+                  class="mt-2 space-y-1.5 pt-2.5 sm:mt-auto"
+                  style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                >
                   <button
                     type="button"
-                    class="dc-tool-btn w-full justify-center"
+                    class="dc-tool-btn w-full justify-start"
+                    onPointerEnter={() => prefetchDestination('customize')}
+                    onClick={() => {
+                      if (studioDialogEl) void closeModalLazy(studioDialogEl);
+                      openCustomizeTab('engines');
+                    }}
+                  >
+                    <Cpu class="h-3.5 w-3.5 opacity-75" aria-hidden="true" />
+                    <span>{tr('Engines & Profile', 'Motores y perfil')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="dc-tool-btn dc-tool-btn--tonal w-full justify-start"
                     onPointerEnter={() => prefetchDestination('customize')}
                     onClick={() => {
                       if (studioDialogEl) void closeModalLazy(studioDialogEl);
                       openCustomizeTab('board');
                     }}
                   >
-                    <SlidersHorizontal class="h-3.5 w-3.5" aria-hidden="true" />
+                    <SlidersHorizontal class="h-3.5 w-3.5 opacity-75" aria-hidden="true" />
                     <span>{t('shell.openFullCustomize')}</span>
                   </button>
                 </div>
@@ -869,8 +891,8 @@ export function AppShell(props: AppShellProps) {
                       <div class="title-small on-surface-text">DevandChess · Alpha (0.1.0-alpha)</div>
                       <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
                         {tr(
-                          '14 offline SVG piece sets, 18 boards, 6 one-click presets, 19 palettes, and local engines running privately on your machine.',
-                          '14 sets de piezas SVG offline, 18 tableros, 6 estilos en un clic, 19 paletas y motores locales en tu equipo.'
+                          '20 offline SVG piece sets, 28 boards, 12 one-click presets, 19 palettes, and local engines running privately on your machine.',
+                          '20 sets de piezas SVG offline, 28 tableros, 12 estilos en un clic, 19 paletas y motores locales en tu equipo.'
                         )}
                       </p>
                     </div>

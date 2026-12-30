@@ -31,6 +31,8 @@ export function OpeningsModule() {
   const notation = () => profile()?.notation ?? 'en';
   const soundOn = () => boardPrefs().soundEnabled;
 
+  let disposed = false;
+
   const [tab, setTab] = createSignal<'repertoires' | 'drill' | 'explorer'>('repertoires');
   const [repertoires, setRepertoires] = createSignal<RepertoireRecord[]>([]);
   const [selectedRepId, setSelectedRepId] = createSignal('');
@@ -55,29 +57,42 @@ export function OpeningsModule() {
   const [ecoResults, setEcoResults] = createSignal<EcoOpening[]>([]);
 
   const loadRepertoires = async () => {
-    const res = await api.get<{ repertoires: RepertoireRecord[] }>('/api/repertoires');
-    setRepertoires(res.repertoires);
-    if (!selectedRepId() && res.repertoires[0]) {
-      setSelectedRepId(res.repertoires[0].id);
+    try {
+      const res = await api.get<{ repertoires: RepertoireRecord[] }>('/api/repertoires');
+      if (disposed) return;
+      setRepertoires(res.repertoires);
+      if (!selectedRepId() && res.repertoires[0]) {
+        setSelectedRepId(res.repertoires[0].id);
+      }
+    } catch {
+      // ignore
     }
   };
 
   const loadRepertoireTree = async (id: string) => {
     if (!id) return;
-    const res = await api.get<{ repertoire: RepertoireRecord; nodes: RepertoireNode[] }>(
-      `/api/repertoires/${id}`
-    );
-    setActiveRep(res.repertoire);
-    setNodes(res.nodes);
-    const root = res.nodes.find((n) => n.parentId === null) ?? res.nodes[0];
-    if (root) {
-      setCurrentNodeId(root.id);
-      setNodeComment(root.comment);
+    try {
+      const res = await api.get<{ repertoire: RepertoireRecord; nodes: RepertoireNode[] }>(
+        `/api/repertoires/${id}`
+      );
+      if (disposed) return;
+      setActiveRep(res.repertoire);
+      setNodes(res.nodes);
+      const root = res.nodes.find((n) => n.parentId === null) ?? res.nodes[0];
+      if (root) {
+        setCurrentNodeId(root.id);
+        setNodeComment(root.comment);
+      }
+    } catch {
+      // ignore
     }
   };
 
   onMount(() => {
     void loadRepertoires();
+    onCleanup(() => {
+      disposed = true;
+    });
   });
 
   createEffect(() => {
@@ -93,7 +108,7 @@ export function OpeningsModule() {
     void api
       .get<ExplorerCompat>(`/api/explorer?fen=${encodeURIComponent(fen)}&source=${src}`)
       .then((d) => {
-        if (active) setExpData(d);
+        if (active && !disposed) setExpData(d);
       })
       .catch(() => {});
     onCleanup(() => {
@@ -104,17 +119,21 @@ export function OpeningsModule() {
   createEffect(() => {
     if (tab() !== 'explorer') return;
     const q = ecoSearch();
+    let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
         const res = await api.get<{ openings: EcoOpening[] }>(
           `/api/openings/eco/search?q=${encodeURIComponent(q)}&limit=20`
         );
-        setEcoResults(res.openings);
+        if (!cancelled && !disposed) setEcoResults(res.openings);
       } catch {
         // ignore search error
       }
     }, 180);
-    onCleanup(() => window.clearTimeout(timer));
+    onCleanup(() => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    });
   });
 
   const currentNode = createMemo(() => nodes().find((n) => n.id === currentNodeId()) ?? nodes()[0]);
@@ -123,6 +142,16 @@ export function OpeningsModule() {
     if (!cur) return [];
     return nodes().filter((n) => n.parentId === cur.id);
   });
+
+  const treeArrows = createMemo<BoardArrow[]>(() =>
+    childrenOfCurrent()
+      .slice(0, 3)
+      .map((c) => ({
+        from: (c.moveUci ?? 'e2e4').slice(0, 2),
+        to: (c.moveUci ?? 'e2e4').slice(2, 4),
+        brush: c.isMainline ? ('green' as const) : ('blue' as const),
+      }))
+  );
 
   const pathToCurrent = createMemo(() => {
     const map = new Map(nodes().map((n) => [n.id, n]));
@@ -162,6 +191,7 @@ export function OpeningsModule() {
       comment: nodeComment(),
       createFsrsCard: true,
     });
+    if (disposed) return;
     playChessSound('move', soundOn());
     await loadRepertoireTree(rep.id);
     setCurrentNodeId(res.id);
@@ -172,13 +202,15 @@ export function OpeningsModule() {
     const res = await api.get<{ cards: FsrsCardRecord[] }>(
       `/api/repertoires/${repId}/drill${all ? '?all=1' : ''}`
     );
+    if (disposed) return;
     let cards = res.cards;
     if (cards.length === 0 && !all) {
       const fallback = await api.get<{ cards: FsrsCardRecord[] }>(`/api/repertoires/${repId}/drill?all=1`);
+      if (disposed) return;
       cards = fallback.cards;
       if (cards.length > 0) {
         showToast(
-          tr('All caught up! Loading full repertoire drill.', 'Al día en FSRS; cargando repaso completo.'),
+          tr('All caught up. Loading full repertoire drill.', 'Al día en FSRS; cargando repaso completo.'),
           'info'
         );
       }
@@ -216,10 +248,11 @@ export function OpeningsModule() {
     const card = drillCards()[drillIdx()];
     if (!card) return;
     const res = await api.post<{ card: FsrsCardRecord }>(`/api/fsrs/${card.id}/review`, { grade });
+    const days = res.card.scheduledDays;
     showToast(
       tr(
-        `Scheduled in ${res.card.scheduledDays}d`,
-        `Programado para: ${describeIntervalEs(res.card.scheduledDays)}`
+        days <= 0 ? 'Scheduled for today' : `Scheduled in ${days}d`,
+        `Programado para: ${describeIntervalEs(days)}`
       ),
       'ok'
     );
@@ -252,8 +285,8 @@ export function OpeningsModule() {
   const activeDrillCard = () => drillCards()[drillIdx()];
 
   return (
-    <div class="space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="space-y-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
         <DuPrettyTabs
           size="sm"
           ariaLabel={tr('Openings sections', 'Secciones de aperturas')}
@@ -273,48 +306,55 @@ export function OpeningsModule() {
 
       {/* TAB 1: REPERTOIRES */}
       <Show when={tab() === 'repertoires'}>
-        <div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+        <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
           <div class="space-y-3 xl:col-span-3">
-            <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
-              <div class="title-small on-surface-text">{tr('Repertoires', 'Repertorios')}</div>
-              <div class="simple-container direction-column gap-6">
+            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-3 gap-2.5 overflow-hidden">
+              <div class="label-large on-surface-text">{tr('Repertoires', 'Repertorios')}</div>
+              <div class="space-y-1.5 min-w-0">
                 <For each={repertoires()}>
                   {(r) => {
                     const active = () => r.id === selectedRepId();
                     return (
                       <div
-                        class={`content-box border-radius-16 padding-12 gap-4 ${
+                        class={`min-w-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] p-2.5 space-y-1.5 ${
                           active() ? 'surface-container-highest' : 'background'
                         }`}
                       >
                         <button
                           type="button"
                           onClick={() => setSelectedRepId(r.id)}
-                          class="simple-container justify-between align-center gap-8 full-width clear"
+                          class="flex w-full min-w-0 items-center justify-between gap-2 text-left cursor-pointer"
                           style={{
                             border: 'none',
                             background: 'transparent',
                             padding: 0,
-                            cursor: 'pointer',
-                            'text-align': 'start',
                           }}
                         >
-                          <span class="label-large on-surface-text truncate">
-                            {r.color === 'white' ? '♔' : '♚'} {r.name}
+                          <span class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                            <span
+                              class="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-[var(--border-strong)]"
+                              style={{
+                                background: r.color === 'white' ? '#f4f2ec' : '#1f2329',
+                              }}
+                              aria-hidden="true"
+                            />
+                            <span class="block min-w-0 flex-1 truncate label-medium on-surface-text">
+                              {r.name}
+                            </span>
                           </span>
-                          <span class="du-badge tabular-nums">{r.dueCount ?? 0}</span>
+                          <span class="du-badge shrink-0 tabular-nums">{r.dueCount ?? 0}</span>
                         </button>
-                        <div class="simple-container justify-between align-center body-small outline-text">
-                          <span>
+                        <div class="flex min-w-0 items-center justify-between gap-2 body-small outline-text">
+                          <span class="truncate tabular-nums">
                             {r.nodeCount ?? 0} {tr('positions', 'posiciones')}
                           </span>
                           <button
                             type="button"
                             onClick={() => void startDrill(r.id)}
-                            class="style-7 slim rounded clear primary-text"
-                            style={{ padding: '4px 8px' }}
+                            class="style-7 slim rounded clear primary-text shrink-0"
+                            style={{ padding: '3px 8px' }}
                           >
-                            <Play class="h-3 w-3" />
+                            <Play class="h-3 w-3" aria-hidden="true" />
                             <span>{tr('Drill', 'Practicar')}</span>
                           </button>
                         </div>
@@ -325,17 +365,21 @@ export function OpeningsModule() {
               </div>
             </div>
 
-            <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
-              <div class="title-small on-surface-text">{tr('New repertoire', 'Nuevo repertorio')}</div>
+            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-3 gap-2.5">
+              <div class="label-large on-surface-text">{tr('New repertoire', 'Nuevo repertorio')}</div>
               <input
                 type="text"
+                autocomplete="off"
+                aria-label={tr('New repertoire name', 'Nombre del nuevo repertorio')}
                 value={newRepName()}
                 onInput={(e) => setNewRepName(e.currentTarget.value)}
-                placeholder={tr('e.g. Sicilian Accelerated Dragon', 'Ej. Siciliana Dragón Acelerado')}
+                onKeyDown={(e) => e.key === 'Enter' && void createRepertoire()}
+                placeholder={tr('e.g. Sicilian Dragon…', 'Ej. Siciliana Dragón…')}
                 class="style-2 full-width"
               />
               <div class="simple-container gap-8">
                 <select
+                  aria-label={tr('Repertoire side', 'Color del repertorio')}
                   value={newRepColor()}
                   onChange={(e) => setNewRepColor(e.currentTarget.value as 'white' | 'black')}
                   class="du-custom-select"
@@ -349,7 +393,7 @@ export function OpeningsModule() {
                   onClick={() => void createRepertoire()}
                   class="style-7 slim rounded primary-container on-primary-container-text variant-bright flex-1 anim-ripple"
                 >
-                  <Plus class="h-3.5 w-3.5" />
+                  <Plus class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{tr('Create', 'Crear')}</span>
                 </button>
               </div>
@@ -360,30 +404,26 @@ export function OpeningsModule() {
             <ChessboardSolid
               fen={currentNode()?.fen ?? START_FEN}
               orientation={activeRep()?.color ?? 'white'}
-              arrows={childrenOfCurrent()
-                .slice(0, 3)
-                .map((c) => ({
-                  from: (c.moveUci ?? 'e2e4').slice(0, 2),
-                  to: (c.moveUci ?? 'e2e4').slice(2, 4),
-                  brush: c.isMainline ? ('green' as const) : ('blue' as const),
-                }))}
+              arrows={treeArrows()}
               onMove={(f, t, p) => void handleTreeBoardMove(f, t, p)}
-              maxWidth={510}
+              maxWidth={520}
             />
           </div>
 
-          <div class="content-box surface-container-low border-radius-24 padding-20 gap-16 xl:col-span-4">
+          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5 xl:col-span-4">
             <Show when={activeRep()}>
               {(rep) => (
                 <>
                   <div class="simple-container justify-between align-start gap-8">
-                    <div>
-                      <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                    <div class="min-w-0">
+                      <h3 class="title-small on-surface-text truncate" style={{ margin: 0 }}>
                         {rep().name}
                       </h3>
-                      <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                        {rep().description}
-                      </p>
+                      <Show when={rep().description}>
+                        <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
+                          {rep().description}
+                        </p>
+                      </Show>
                     </div>
                     <Show
                       when={
@@ -403,13 +443,13 @@ export function OpeningsModule() {
                         class="style-7 for-icon small rounded clear error-text"
                         aria-label={tr('Delete repertoire', 'Eliminar repertorio')}
                       >
-                        <Trash2 class="h-4 w-4" />
+                        <Trash2 class="h-4 w-4" aria-hidden="true" />
                       </button>
                     </Show>
                   </div>
 
-                  <div class="content-box background border-radius-16 padding-12 gap-8">
-                    <div class="label-small outline-text">{tr('Current line:', 'Línea actual:')}</div>
+                  <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-3 gap-2">
+                    <div class="label-small outline-text">{tr('Current line', 'Línea actual')}</div>
                     <div class="simple-container wrap gap-4">
                       <For each={pathToCurrent()}>
                         {(n, i) => (
@@ -421,7 +461,7 @@ export function OpeningsModule() {
                             }}
                             class="style-2 playful"
                             {...(n.id === currentNode()?.id ? { active: '' } : {})}
-                            style={{ padding: '4px 10px', 'font-size': '12.5px' }}
+                            style={{ padding: '4px 9px', 'font-size': '12.5px' }}
                           >
                             {i() === 0
                               ? tr('Start', 'Inicio')
@@ -434,7 +474,7 @@ export function OpeningsModule() {
 
                   <div class="simple-container direction-column gap-8">
                     <div class="label-medium on-surface-variant-text">
-                      {tr('Continuations (move on board to add):', 'Continuaciones (mueve para extender):')}
+                      {tr('Continuations (move on board to add)', 'Continuaciones (mueve para extender)')}
                     </div>
                     <Show
                       when={childrenOfCurrent().length > 0}
@@ -469,7 +509,7 @@ export function OpeningsModule() {
                   <Show when={currentNode()?.comment}>
                     <div class="settings-agent-card">
                       <div class="simple-container align-center gap-6 label-medium primary-text">
-                        <BookMarked class="h-3.5 w-3.5" />
+                        <BookMarked class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Key idea', 'Idea estratégica')}</span>
                       </div>
                       <p class="body-small on-surface-text" style={{ margin: 0 }}>
@@ -481,9 +521,9 @@ export function OpeningsModule() {
                   <button
                     type="button"
                     onClick={() => void startDrill(rep().id)}
-                    class="style-7 rounded primary-container on-primary-container-text variant-bright full-width animation-spring-pop anim-ripple"
+                    class="style-7 rounded primary-container on-primary-container-text variant-bright full-width anim-ripple"
                   >
-                    <Play class="h-4 w-4" />
+                    <Play class="h-4 w-4" aria-hidden="true" />
                     <span>{tr('Practice Repertoire (FSRS)', 'Practicar repertorio FSRS')}</span>
                   </button>
                 </>
@@ -495,7 +535,7 @@ export function OpeningsModule() {
 
       {/* TAB 2: FSRS DRILL */}
       <Show when={tab() === 'drill'}>
-        <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+        <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
             <ChessboardSolid
               fen={drillFen()}
@@ -506,14 +546,14 @@ export function OpeningsModule() {
               maxWidth={530}
             />
           </div>
-          <div class="content-box surface-container-low border-radius-24 padding-20 gap-16 lg:col-span-6">
+          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5 lg:col-span-6">
             <Show
               when={activeDrillCard()}
               fallback={
-                <p class="body-medium on-surface-variant-text">
+                <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
                   {tr(
-                    'Pick a repertoire in the first tab to start your spaced-repetition session.',
-                    'Selecciona un repertorio en la primera pestaña para iniciar tu sesión FSRS.'
+                    'Pick a repertoire in My Repertoires to start spaced-repetition practice.',
+                    'Selecciona un repertorio en Mis repertorios para iniciar tu sesión FSRS.'
                   )}
                 </p>
               }
@@ -525,80 +565,85 @@ export function OpeningsModule() {
                       {tr('Card', 'Tarjeta')} {drillIdx() + 1} / {drillCards().length}
                     </span>
                     <span>
-                      {tr('Previous reps:', 'Repasos previos:')} {card().reps}
+                      {tr('Reps:', 'Repasos:')} {card().reps}
                     </span>
                   </div>
-                  <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                  <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
                     {card().title}
                   </h3>
-                  <p class="body-medium on-surface-variant-text" style={{ margin: 0 }}>
+                  <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
                     {tr(
                       'Play your prepared repertoire move on the board.',
                       'Juega tu línea preparada en el tablero.'
                     )}
                   </p>
 
-                  <Show when={drillStatus() === 'wrong'}>
-                    <div class="du-banner anim-error-shake" data-tone="error">
-                      <XCircle class="h-4 w-4 shrink-0" />
-                      <span class="body-small">
-                        {tr('Different from your repertoire. Prepared move:', 'Jugada distinta. Preparada:')}{' '}
-                        {formatSan(uciToSan(drillFen(), card().solutionUci[0] ?? '') ?? '', notation())}.
-                      </span>
-                    </div>
-                  </Show>
+                  <div aria-live="polite">
+                    <Show when={drillStatus() === 'wrong'}>
+                      <div class="du-banner anim-error-shake" data-tone="error">
+                        <XCircle class="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span class="body-small">
+                          {tr('Prepared move:', 'Jugada preparada:')}{' '}
+                          <strong>
+                            {formatSan(uciToSan(drillFen(), card().solutionUci[0] ?? '') ?? '', notation())}
+                          </strong>
+                        </span>
+                      </div>
+                    </Show>
 
-                  <Show when={drillStatus() === 'solved'}>
-                    <div class="space-y-3">
-                      <div class="du-banner animation-spring-pop">
-                        <CheckCircle2
-                          class="h-4 w-4 shrink-0"
-                          style={{ color: 'var(--md-sys-color-success)' }}
-                        />
-                        <div>
-                          <div class="label-large" style={{ color: 'var(--md-sys-color-success)' }}>
-                            {tr('Exact', 'Exacto')}
+                    <Show when={drillStatus() === 'solved'}>
+                      <div class="space-y-3">
+                        <div class="du-banner">
+                          <CheckCircle2
+                            class="h-4 w-4 shrink-0"
+                            style={{ color: 'var(--md-sys-color-success)' }}
+                            aria-hidden="true"
+                          />
+                          <div>
+                            <div class="label-large" style={{ color: 'var(--md-sys-color-success)' }}>
+                              {tr('Exact', 'Exacto')}
+                            </div>
+                            <Show when={card().promptNote}>
+                              <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
+                                {card().promptNote}
+                              </p>
+                            </Show>
                           </div>
-                          <Show when={card().promptNote}>
-                            <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
-                              {card().promptNote}
-                            </p>
-                          </Show>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <button
+                            type="button"
+                            onClick={() => void submitDrillGrade(1)}
+                            class="style-7 slim rounded error-container on-error-container-text"
+                          >
+                            {tr('Again', 'Otra vez')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void submitDrillGrade(2)}
+                            class="style-7 slim rounded secondary-container on-secondary-container-text"
+                          >
+                            {tr('Hard', 'Difícil')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void submitDrillGrade(3)}
+                            class="style-7 slim rounded primary-container on-primary-container-text"
+                          >
+                            {tr('Good', 'Bien')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void submitDrillGrade(4)}
+                            class="style-7 slim rounded tertiary-container on-tertiary-container-text"
+                          >
+                            {tr('Easy', 'Fácil')}
+                          </button>
                         </div>
                       </div>
-
-                      <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        <button
-                          type="button"
-                          onClick={() => void submitDrillGrade(1)}
-                          class="style-7 slim rounded error-container on-error-container-text"
-                        >
-                          {tr('Again', 'Otra vez')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void submitDrillGrade(2)}
-                          class="style-7 slim rounded secondary-container on-secondary-container-text"
-                        >
-                          {tr('Hard', 'Difícil')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void submitDrillGrade(3)}
-                          class="style-7 slim rounded primary-container on-primary-container-text"
-                        >
-                          {tr('Good', 'Bien')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void submitDrillGrade(4)}
-                          class="style-7 slim rounded tertiary-container on-tertiary-container-text"
-                        >
-                          {tr('Easy', 'Fácil')}
-                        </button>
-                      </div>
-                    </div>
-                  </Show>
+                    </Show>
+                  </div>
                 </>
               )}
             </Show>
@@ -608,7 +653,7 @@ export function OpeningsModule() {
 
       {/* TAB 3: ECO & EXPLORER */}
       <Show when={tab() === 'explorer'}>
-        <div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+        <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
           <div class="space-y-3 xl:col-span-5">
             <div class="flex justify-center">
               <ChessboardSolid
@@ -644,11 +689,11 @@ export function OpeningsModule() {
             </div>
           </div>
 
-          <div class="space-y-4 xl:col-span-7">
-            <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
+          <div class="space-y-3.5 xl:col-span-7">
+            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
               <div class="simple-container justify-between align-center wrap gap-8">
-                <h3 class="title-small on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
-                  <Compass class="h-4 w-4 primary-text" />
+                <h3 class="label-large on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
+                  <Compass class="h-4 w-4 primary-text" aria-hidden="true" />
                   <span>{tr('Opening statistics', 'Estadísticas de apertura')}</span>
                 </h3>
                 <Show when={expData()?.opening}>
@@ -665,13 +710,13 @@ export function OpeningsModule() {
                 fallback={
                   <p class="body-small outline-text" style={{ margin: 0 }}>
                     {tr(
-                      'No games found for this position. Offline ECO search remains available below.',
+                      'No explorer games for this position. Offline ECO search remains available below.',
                       'Sin estadísticas para esta posición; el buscador ECO offline sigue disponible abajo.'
                     )}
                   </p>
                 }
               >
-                <div class="simple-container direction-column gap-6">
+                <div class="simple-container direction-column gap-4">
                   <For each={(expData()?.moves ?? []).slice(0, 8)}>
                     {(m) => {
                       const tot = Math.max(1, m.white + m.draws + m.black);
@@ -683,7 +728,7 @@ export function OpeningsModule() {
                             if (c.move(m.san)) setExpFen(c.fen());
                           }}
                           class="style-7 slim clear full-width justify-start anim-ripple"
-                          style={{ padding: '6px 10px' }}
+                          style={{ padding: '5px 8px' }}
                         >
                           <span class="w-12 text-left label-large on-surface-text">
                             {formatSan(m.san, notation())}
@@ -710,8 +755,8 @@ export function OpeningsModule() {
                     <div class="space-y-1.5 pt-1">
                       <For each={(expData()?.topGames ?? []).slice(0, 5)}>
                         {(g) => (
-                          <div class="flex items-center justify-between gap-2 rounded-xl background px-3 py-1.5">
-                            <span class="truncate body-small on-surface-text">
+                          <div class="flex items-center justify-between gap-2 rounded-lg background border border-[var(--border-hairline)] px-3 py-1.5">
+                            <span class="truncate body-small on-surface-text min-w-0">
                               <strong>{g.white.name}</strong> vs <strong>{g.black.name}</strong>
                               {g.year ? ` (${g.year})` : ''}
                             </span>
@@ -739,15 +784,17 @@ export function OpeningsModule() {
               </Show>
             </div>
 
-            <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
+            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
               <div class="d2-select-search">
                 <input
                   type="search"
+                  autocomplete="off"
+                  aria-label={tr('Search offline ECO openings', 'Buscar aperturas ECO offline')}
                   value={ecoSearch()}
                   onInput={(e) => setEcoSearch(e.currentTarget.value)}
                   placeholder={tr(
-                    'Search 3,865 offline ECO openings (e.g. Sicilian, Caro-Kann, C50)...',
-                    'Buscar en 3,865 aperturas ECO offline (ej. Siciliana, Caro-Kann, C50)...'
+                    'Search 3,865 offline ECO openings (e.g. Sicilian, C50)…',
+                    'Buscar en 3,865 aperturas ECO offline (ej. Siciliana, C50)…'
                   )}
                   class="d2-select-search-input"
                 />
@@ -755,7 +802,7 @@ export function OpeningsModule() {
                   <Search class="h-4 w-4" />
                 </span>
               </div>
-              <div class="max-h-56 overflow-y-auto simple-container direction-column gap-4">
+              <div class="max-h-56 overflow-y-auto space-y-1">
                 <For each={ecoResults()}>
                   {(op) => (
                     <button
@@ -769,18 +816,16 @@ export function OpeningsModule() {
                           // ignore
                         }
                       }}
-                      class="d2-select-opt"
-                      style={{ 'min-block-size': '40px', padding: '8px 14px' }}
+                      class="flex w-full min-w-0 items-center gap-2.5 rounded-[10px] bg-transparent px-3 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      style={{ border: 'none' }}
                     >
-                      <div class="d2-select-opt-row">
-                        <span class="status-chip shrink-0" data-tone="primary">
-                          {op.eco}
-                        </span>
-                        <span class="d2-select-opt-label on-surface-text">
-                          {lang() === 'es' ? op.nameEs || op.name : op.name}
-                        </span>
-                        <span class="d2-select-opt-hint max-w-[180px] truncate">{op.pgn}</span>
-                      </div>
+                      <span class="status-chip shrink-0" data-tone="primary">
+                        {op.eco}
+                      </span>
+                      <span class="min-w-0 flex-1 truncate text-[13px] font-medium on-surface-text">
+                        {lang() === 'es' ? op.nameEs || op.name : op.name}
+                      </span>
+                      <span class="max-w-[160px] shrink-0 truncate text-[12px] outline-text">{op.pgn}</span>
                     </button>
                   )}
                 </For>

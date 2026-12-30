@@ -9,7 +9,7 @@ import {
   Trash2,
   UserSearch,
 } from 'lucide-solid';
-import { createEffect, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { WdlBar } from '../../components/board/WdlBar';
 import {
   DuMatrixThinking,
@@ -18,7 +18,6 @@ import {
   DuPrettyDetails,
   DuPrettyTabs,
   DuSwitch,
-  DuTiltCard,
 } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
 import { tr } from '../../lib/i18n';
@@ -58,18 +57,24 @@ interface LocalReportCompat {
 }
 
 function OpponentMoveTreeRow(props: { node: OpponentMoveNode; notation: 'es' | 'en'; depth: number }) {
-  const moveLabel = () => {
+  const moveLabel = createMemo(() => {
     const moveNum = Math.ceil(props.node.ply / 2);
-    const prefix = props.node.ply % 2 === 1 ? `${moveNum}. ` : `${moveNum}... `;
+    const prefix = props.node.ply % 2 === 1 ? `${moveNum}. ` : `${moveNum}… `;
     return `${prefix}${formatSan(props.node.san, props.notation)}`;
-  };
+  });
 
   return (
-    <div style={{ 'padding-inline-start': `${props.depth * 14}px` }}>
+    <div
+      style={{
+        'padding-inline-start': `${props.depth * 14}px`,
+        'content-visibility': 'auto',
+        'contain-intrinsic-size': 'auto 38px',
+      }}
+    >
       <Show
         when={props.node.children.length > 0}
         fallback={
-          <div class="grid grid-cols-12 items-center gap-2 rounded-xl background px-3 py-2 text-xs">
+          <div class="grid grid-cols-12 items-center gap-2 rounded-lg background border border-[var(--border-hairline)] px-3 py-1.5 text-xs">
             <span class="col-span-3 label-medium on-surface-text truncate">
               {moveLabel()}
               <Show when={props.node.eco}>
@@ -139,6 +144,9 @@ function OpponentMoveTreeRow(props: { node: OpponentMoveNode; notation: 'es' | '
 
 export function DatabaseModule() {
   const notation = () => profile()?.notation ?? 'en';
+
+  let disposed = false;
+
   const [tab, setTab] = createSignal<'games' | 'report' | 'sync'>('games');
   const [games, setGames] = createSignal<GameRecord[]>([]);
   const [search, setSearch] = createSignal('');
@@ -164,22 +172,38 @@ export function DatabaseModule() {
   const [prepReport, setPrepReport] = createSignal<OpponentPrepReport | null>(null);
   const [prepLoading, setPrepLoading] = createSignal(false);
 
+  onMount(() => {
+    onCleanup(() => {
+      disposed = true;
+    });
+  });
+
   const loadGames = async () => {
-    const params = new URLSearchParams();
-    if (search().trim()) {
-      params.set('q', search().trim());
-      params.set('search', search().trim());
+    try {
+      const params = new URLSearchParams();
+      if (search().trim()) {
+        params.set('q', search().trim());
+        params.set('search', search().trim());
+      }
+      if (sourceFilter() !== 'all') params.set('source', sourceFilter());
+      const res = await api.get<{ games: GameRecord[] }>(`/api/games?${params.toString()}`);
+      if (!disposed) setGames(res.games);
+    } catch {
+      // ignore
     }
-    if (sourceFilter() !== 'all') params.set('source', sourceFilter());
-    const res = await api.get<{ games: GameRecord[] }>(`/api/games?${params.toString()}`);
-    setGames(res.games);
   };
 
   const loadReport = async (player?: string) => {
-    const trimmed = player?.trim() ?? '';
-    const q = trimmed ? `?username=${encodeURIComponent(trimmed)}&player=${encodeURIComponent(trimmed)}` : '';
-    const res = await api.get<LocalReportCompat>(`/api/games/report${q}`);
-    setReport(res);
+    try {
+      const trimmed = player?.trim() ?? '';
+      const q = trimmed
+        ? `?username=${encodeURIComponent(trimmed)}&player=${encodeURIComponent(trimmed)}`
+        : '';
+      const res = await api.get<LocalReportCompat>(`/api/games/report${q}`);
+      if (!disposed) setReport(res);
+    } catch {
+      // ignore
+    }
   };
 
   const runOpponentPrep = async () => {
@@ -192,6 +216,7 @@ export function DatabaseModule() {
         platform: prepPlatform(),
         max: 40,
       });
+      if (disposed) return;
       setPrepReport(res);
       showToast(
         tr(
@@ -206,7 +231,7 @@ export function DatabaseModule() {
         'err'
       );
     } finally {
-      setPrepLoading(false);
+      if (!disposed) setPrepLoading(false);
     }
   };
 
@@ -232,6 +257,7 @@ export function DatabaseModule() {
           tagAsOpponent: asOpponent(),
         }
       );
+      if (disposed) return;
       showToast(
         tr(
           `Lichess: imported ${res.imported} new games.`,
@@ -246,7 +272,7 @@ export function DatabaseModule() {
         'err'
       );
     } finally {
-      setSyncing(false);
+      if (!disposed) setSyncing(false);
     }
   };
 
@@ -262,6 +288,7 @@ export function DatabaseModule() {
           tagAsOpponent: asOpponent(),
         }
       );
+      if (disposed) return;
       showToast(
         tr(
           `Chess.com: imported ${res.imported} new games.`,
@@ -276,7 +303,7 @@ export function DatabaseModule() {
         'err'
       );
     } finally {
-      setSyncing(false);
+      if (!disposed) setSyncing(false);
     }
   };
 
@@ -302,39 +329,41 @@ export function DatabaseModule() {
   const reportAvgAcc = () => report()?.averageAccuracy ?? report()?.avgAccuracy ?? null;
 
   return (
-    <div class="space-y-5">
+    <div class="space-y-3.5">
       <DuPrettyTabs
         size="sm"
         ariaLabel={tr('Game library sections', 'Secciones de partidas')}
         value={tab()}
         onChange={setTab}
         options={[
-          { id: 'games', label: tr('Local Games', 'Base local'), badge: games().length },
+          { id: 'games', label: tr('Local Games', 'Base local'), badge: games().length || undefined },
           {
             id: 'report',
             label: tr('Opponent Prep & Stats', 'Preparación rival y reporte'),
-            icon: () => <BarChart3 class="h-3.5 w-3.5" />,
+            icon: () => <BarChart3 class="h-3.5 w-3.5" aria-hidden="true" />,
           },
           {
             id: 'sync',
             label: tr('Import Games', 'Importar partidas'),
-            icon: () => <CloudDownload class="h-3.5 w-3.5" />,
+            icon: () => <CloudDownload class="h-3.5 w-3.5" aria-hidden="true" />,
           },
         ]}
       />
 
       <Show when={tab() === 'games'}>
-        <div class="space-y-4">
+        <div class="space-y-3.5">
           <div class="flex flex-wrap items-center gap-2">
             <div class="d2-select-search min-w-[240px] flex-1">
               <input
                 type="search"
+                autocomplete="off"
+                aria-label={tr('Search saved games', 'Buscar partidas guardadas')}
                 value={search()}
                 onInput={(e) => setSearch(e.currentTarget.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void loadGames()}
                 placeholder={tr(
-                  'Search player, ECO opening, or event...',
-                  'Buscar jugador, apertura ECO o evento...'
+                  'Search player, ECO opening, or event…',
+                  'Buscar jugador, apertura ECO o evento…'
                 )}
                 class="d2-select-search-input"
               />
@@ -348,7 +377,7 @@ export function DatabaseModule() {
               aria-label={tr('Filter by source', 'Filtrar por origen')}
               onChange={(e) => setSourceFilter(e.currentTarget.value)}
               class="du-custom-select"
-              style={{ 'min-inline-size': '170px' }}
+              style={{ 'min-inline-size': '165px' }}
             >
               <option value="all">{tr('All sources', 'Todas las fuentes')}</option>
               <option value="sparring">{tr('Local play', 'Partidas locales')}</option>
@@ -370,20 +399,20 @@ export function DatabaseModule() {
           <Show
             when={games().length > 0}
             fallback={
-              <div class="content-box surface-container-low border-radius-24 padding-32 text-center gap-8">
+              <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-8 text-center gap-2">
                 <p class="body-medium outline-text" style={{ margin: 0 }}>
                   {tr('No games saved locally yet.', 'Todavía no hay partidas en tu biblioteca local.')}
                 </p>
                 <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
                   {tr(
-                    'Play a game or import your public Lichess / Chess.com history in the Import Games tab.',
-                    'Juega una partida o importa tu historial de Lichess / Chess.com en la pestaña Importar.'
+                    'Play a game or import public Lichess / Chess.com games from Import Games.',
+                    'Juega una partida o importa tu historial público de Lichess / Chess.com en Importar.'
                   )}
                 </p>
               </div>
             }
           >
-            <div class="du-table-wrap" style={{ 'max-block-size': '560px' }}>
+            <div class="du-table-wrap rounded-[14px]" style={{ 'max-block-size': '560px' }}>
               <table class="du-table">
                 <thead>
                   <tr>
@@ -401,7 +430,7 @@ export function DatabaseModule() {
                       <tr>
                         <td class="whitespace-nowrap tabular-nums on-surface-variant-text">{g.date}</td>
                         <th>
-                          <div class="label-large on-surface-text">
+                          <div class="label-medium on-surface-text">
                             {g.white} {g.whiteElo ? `(${g.whiteElo})` : ''} vs {g.black}{' '}
                             {g.blackElo ? `(${g.blackElo})` : ''}
                           </div>
@@ -426,7 +455,7 @@ export function DatabaseModule() {
                           g.accuracyBlack !== null &&
                           g.accuracyBlack !== undefined
                             ? `${g.accuracyWhite}% / ${g.accuracyBlack}%`
-                            : tr('Not reviewed', 'Sin revisar')}
+                            : '—'}
                         </td>
                         <td class="whitespace-nowrap" style={{ 'text-align': 'end' }}>
                           <div class="inline-flex items-center gap-1.5">
@@ -443,7 +472,7 @@ export function DatabaseModule() {
                               }
                               class="style-7 slim rounded surface-container anim-ripple"
                             >
-                              <Microscope class="h-3.5 w-3.5" />
+                              <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                               <span>{tr('Analyze', 'Analizar')}</span>
                             </button>
                             <button
@@ -452,7 +481,7 @@ export function DatabaseModule() {
                               class="style-7 for-icon small rounded clear error-text"
                               aria-label={tr('Delete game', 'Eliminar partida')}
                             >
-                              <Trash2 class="h-3.5 w-3.5" />
+                              <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
                           </div>
                         </td>
@@ -467,28 +496,23 @@ export function DatabaseModule() {
       </Show>
 
       <Show when={tab() === 'report'}>
-        <div class="space-y-6">
-          <section class="content-box surface-container-low border-radius-24 padding-20 gap-16">
-            <div>
-              <h3 class="title-medium on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
-                <UserSearch class="h-4 w-4 primary-text" />
-                <span>{tr('Opponent Prep (Lichess, Chess.com, or local)', 'Preparación contra rival')}</span>
-              </h3>
-              <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                {tr(
-                  'Opening breakdown with Win/Draw/Loss bars, average rating, and move tree to spot weaknesses.',
-                  'Desglose por apertura con barras V/E/D, Elo promedio y árbol de jugadas para detectar fugas.'
-                )}
-              </p>
-            </div>
+        <div class="space-y-4">
+          <section class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5">
+            <h3 class="title-small on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
+              <UserSearch class="h-4 w-4 primary-text" aria-hidden="true" />
+              <span>{tr('Opponent Prep', 'Preparación contra rival')}</span>
+            </h3>
 
             <div class="flex flex-wrap items-center gap-2">
               <input
                 type="text"
+                autocomplete="off"
+                spellcheck={false}
+                aria-label={tr('Public opponent username', 'Usuario público del rival')}
                 value={prepUser()}
                 onInput={(e) => setPrepUser(e.currentTarget.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void runOpponentPrep()}
-                placeholder={tr('Public opponent username...', 'Usuario público del rival...')}
+                placeholder={tr('Public opponent username…', 'Usuario público del rival…')}
                 class="style-2 min-w-[220px] flex-1"
               />
               <DuPrettyChoice
@@ -508,16 +532,13 @@ export function DatabaseModule() {
                   prepLoading() ? 'anim-shimmer-sweep' : ''
                 }`}
               >
-                {prepLoading() ? tr('Scouting...', 'Perfilando...') : tr('Scout opponent', 'Analizar rival')}
+                {prepLoading() ? tr('Scouting…', 'Perfilando…') : tr('Scout Opponent', 'Analizar rival')}
               </button>
             </div>
 
             <Show when={prepLoading()}>
               <DuMatrixThinking
-                label={tr(
-                  'Fetching games and building opening tree...',
-                  'Construyendo árbol de aperturas...'
-                )}
+                label={tr('Fetching games and building opening tree…', 'Construyendo árbol de aperturas…')}
               />
             </Show>
 
@@ -533,9 +554,9 @@ export function DatabaseModule() {
                     : (pr().moveTree?.asBlack ?? []);
 
                 return (
-                  <div class="space-y-4 pt-2 animation-spring-pop">
+                  <div class="space-y-3.5 pt-1">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                      <div class="title-small on-surface-text">
+                      <div class="title-small on-surface-text tabular-nums">
                         {pr().username} ({pr().source ?? pr().platform}) · {pr().gamesAnalyzed}{' '}
                         {tr('games', 'partidas')}
                       </div>
@@ -551,7 +572,7 @@ export function DatabaseModule() {
                     </div>
 
                     <Show when={pr().recommendations.length > 0}>
-                      <div class="content-box background border-radius-16 padding-12 gap-6">
+                      <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-3 gap-1.5">
                         <For each={pr().recommendations}>
                           {(rec) => (
                             <div class="body-small on-surface-variant-text flex items-start gap-2">
@@ -563,7 +584,7 @@ export function DatabaseModule() {
                       </div>
                     </Show>
 
-                    <div class="content-box background border-radius-16 padding-16 gap-10">
+                    <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-3.5 gap-2.5">
                       <div class="label-large on-surface-text">
                         {tr('Opening breakdown', 'Desglose de aperturas')} (
                         {prepColorTab() === 'asWhite' ? tr('White', 'Blancas') : tr('Black', 'Negras')})
@@ -579,7 +600,7 @@ export function DatabaseModule() {
                           </p>
                         }
                       >
-                        <div class="space-y-2">
+                        <div class="space-y-1.5">
                           <div class="grid grid-cols-12 items-center gap-2 px-1 body-small outline-text">
                             <span class="col-span-5">{tr('Opening', 'Apertura')}</span>
                             <span class="col-span-2 text-right">{tr('Games', 'Partidas')}</span>
@@ -588,7 +609,13 @@ export function DatabaseModule() {
                           </div>
                           <For each={breakdownList().slice(0, 8)}>
                             {(o) => (
-                              <div class="grid grid-cols-12 items-center gap-2 px-1 py-1 text-xs">
+                              <div
+                                class="grid grid-cols-12 items-center gap-2 px-1 py-1 text-xs"
+                                style={{
+                                  'content-visibility': 'auto',
+                                  'contain-intrinsic-size': 'auto 30px',
+                                }}
+                              >
                                 <div class="col-span-5 truncate on-surface-text">
                                   <span class="status-chip mr-1.5" data-tone="primary">
                                     {o.eco}
@@ -619,9 +646,9 @@ export function DatabaseModule() {
                     </div>
 
                     <Show when={treeNodes().length > 0}>
-                      <div class="content-box background border-radius-16 padding-16 gap-10">
+                      <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-3.5 gap-2.5">
                         <div class="simple-container align-center gap-6 label-large on-surface-text">
-                          <GitBranch class="h-4 w-4 primary-text" />
+                          <GitBranch class="h-4 w-4 primary-text" aria-hidden="true" />
                           <span>{tr('Move-by-move opening tree', 'Árbol jugada a jugada')}</span>
                         </div>
                         <div class="space-y-1.5">
@@ -637,15 +664,18 @@ export function DatabaseModule() {
             </Show>
           </section>
 
-          <div class="content-box surface-container-low border-radius-20 padding-16">
+          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-3.5">
             <div class="flex flex-wrap items-center gap-2">
               <input
                 type="text"
+                autocomplete="off"
+                aria-label={tr('Filter local report by player', 'Filtrar reporte local por jugador')}
                 value={reportPlayer()}
                 onInput={(e) => setReportPlayer(e.currentTarget.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void loadReport(reportPlayer())}
                 placeholder={tr(
-                  'Leave blank for your local report, or filter by player name...',
-                  'Déjalo vacío para tu reporte local, o filtra por nombre...'
+                  'Filter local report by player name (blank = all)…',
+                  'Filtrar reporte local por nombre (vacío = todas)…'
                 )}
                 class="style-2 min-w-[240px] flex-1"
               />
@@ -654,46 +684,52 @@ export function DatabaseModule() {
                 onClick={() => void loadReport(reportPlayer())}
                 class="style-7 slim rounded surface-container anim-ripple"
               >
-                {tr('Refresh local report', 'Actualizar reporte')}
+                {tr('Refresh Report', 'Actualizar reporte')}
               </button>
             </div>
           </div>
 
           <Show when={report()}>
             {(rep) => (
-              <div class="space-y-4">
-                <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <DuTiltCard class="padding-20">
+              <div class="space-y-3.5">
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-1">
                     <div class="label-small outline-text">{tr('Analyzed profile', 'Perfil analizado')}</div>
-                    <div class="title-large on-surface-text mt-1">
-                      {rep().playerLabel || profile()?.displayName || tr('Your local games', 'Tu base local')}
+                    <div class="title-medium on-surface-text truncate">
+                      {(() => {
+                        const raw = (rep().playerLabel || profile()?.displayName || '').trim();
+                        if (!raw || raw === 'Jugador' || raw === 'Player') {
+                          return tr('Player', 'Jugador');
+                        }
+                        return raw;
+                      })()}
                     </div>
-                    <div class="body-small on-surface-variant-text tabular-nums mt-1">
+                    <div class="body-small on-surface-variant-text tabular-nums">
                       {rep().totalGames} {tr('games', 'partidas')} · {tr('Accuracy:', 'Precisión:')}{' '}
-                      {reportAvgAcc() !== null ? `${reportAvgAcc()}%` : tr('Pending', 'Pendiente')}
+                      {reportAvgAcc() !== null ? `${reportAvgAcc()}%` : '—'}
                     </div>
-                  </DuTiltCard>
-                  <DuTiltCard class="padding-20 tabular-nums">
+                  </div>
+                  <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-1 tabular-nums">
                     <div class="label-small outline-text">
                       {tr('As White (W / D / L)', 'Con Blancas (V / E / D)')}
                     </div>
-                    <div class="headline-small on-surface-text mt-1">
+                    <div class="headline-small on-surface-text">
                       {whiteStats().wins} / {whiteStats().draws} / {whiteStats().losses}
                     </div>
-                  </DuTiltCard>
-                  <DuTiltCard class="padding-20 tabular-nums">
+                  </div>
+                  <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-1 tabular-nums">
                     <div class="label-small outline-text">
                       {tr('As Black (W / D / L)', 'Con Negras (V / E / D)')}
                     </div>
-                    <div class="headline-small on-surface-text mt-1">
+                    <div class="headline-small on-surface-text">
                       {blackStats().wins} / {blackStats().draws} / {blackStats().losses}
                     </div>
-                  </DuTiltCard>
+                  </div>
                 </div>
 
-                <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
-                  <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
-                    {tr('Opening performance in your local library', 'Rendimiento por apertura')}
+                <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
+                  <h3 class="label-large on-surface-text" style={{ margin: 0 }}>
+                    {tr('Opening performance', 'Rendimiento por apertura')}
                   </h3>
                   <Show
                     when={reportOpenings().length > 0}
@@ -706,7 +742,7 @@ export function DatabaseModule() {
                       </p>
                     }
                   >
-                    <div class="du-table-wrap" style={{ 'max-block-size': '360px' }}>
+                    <div class="du-table-wrap rounded-xl" style={{ 'max-block-size': '360px' }}>
                       <table class="du-table tabular-nums">
                         <thead>
                           <tr>
@@ -767,10 +803,10 @@ export function DatabaseModule() {
       </Show>
 
       <Show when={tab() === 'sync'}>
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div class="content-box surface-container-low border-radius-24 padding-20 gap-16">
-            <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-              {tr('Direct Sync (Public APIs, no password)', 'Sincronización directa (sin contraseñas)')}
+        <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5">
+            <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
+              {tr('Public Profile Sync', 'Sincronización directa')}
             </h3>
             <DuSwitch
               checked={asOpponent()}
@@ -786,9 +822,12 @@ export function DatabaseModule() {
                 <input
                   id="sync-lichess"
                   type="text"
+                  autocomplete="off"
+                  spellcheck={false}
                   value={lichessUser()}
                   onInput={(e) => setLichessUser(e.currentTarget.value)}
-                  placeholder={tr('Lichess username', 'Usuario en Lichess')}
+                  onKeyDown={(e) => e.key === 'Enter' && void syncLichess()}
+                  placeholder={tr('Lichess username…', 'Usuario en Lichess…')}
                   class="style-2 flex-1"
                 />
                 <button
@@ -810,9 +849,12 @@ export function DatabaseModule() {
                 <input
                   id="sync-chesscom"
                   type="text"
+                  autocomplete="off"
+                  spellcheck={false}
                   value={chesscomUser()}
                   onInput={(e) => setChesscomUser(e.currentTarget.value)}
-                  placeholder={tr('Chess.com username', 'Usuario en Chess.com')}
+                  onKeyDown={(e) => e.key === 'Enter' && void syncChesscom()}
+                  placeholder={tr('Chess.com username…', 'Usuario en Chess.com…')}
                   class="style-2 flex-1"
                 />
                 <button
@@ -827,15 +869,17 @@ export function DatabaseModule() {
             </div>
           </div>
 
-          <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
-            <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-              {tr('Paste PGN manually', 'Importar PGN manual')}
-            </h3>
+          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
+            <label class="title-small on-surface-text" for="db-manual-pgn">
+              {tr('Paste PGN', 'Pegar PGN')}
+            </label>
             <textarea
+              id="db-manual-pgn"
               rows={8}
+              spellcheck={false}
               value={pgnText()}
               onInput={(e) => setPgnText(e.currentTarget.value)}
-              placeholder='[Event "Club Game"]\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 ...'
+              placeholder={'[Event "Club Game"]\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5…'}
               class="style-2 du-autogrow full-width"
             />
             <button
@@ -843,7 +887,7 @@ export function DatabaseModule() {
               onClick={() => void importPgn()}
               class="style-7 rounded primary-container on-primary-container-text variant-bright anim-ripple"
             >
-              <Plus class="h-4 w-4" />
+              <Plus class="h-4 w-4" aria-hidden="true" />
               <span>{tr('Save PGN to Library', 'Guardar PGN en biblioteca')}</span>
             </button>
           </div>

@@ -1,7 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BOARD_THEMES, PIECE_SETS, tsBloodZobrist } from '@escaque/shared';
+import zlib from 'node:zlib';
+import {
+  BOARD_THEMES,
+  type EngineEvaluation,
+  type EngineWsServerMsg,
+  PIECE_SETS,
+  tsBloodZobrist,
+} from '@escaque/shared';
 import { Chess } from 'chess.js';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -12,8 +19,11 @@ import { ENDGAME_LESSONS } from './db/seeds/endgames.js';
 import { MASTER_THEORY_FALLBACK } from './db/seeds/explorer-fallback.js';
 import { INITIAL_REPERTOIRES } from './db/seeds/repertoires.js';
 import { closeDb, getDb, setDbPath } from './db/sqlite.js';
+import { WEB_DIST_DIR } from './paths.js';
 import { clearBroadcastCache } from './routes/broadcasts.js';
 import { clearExplorerCache } from './routes/openings.js';
+import { getCachedProfile } from './utils/cache.js';
+import { createEvalCoalescer } from './ws/engine-ws.js';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const TEST_DB_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'escaque-api-test-'));
@@ -1130,5 +1140,220 @@ describe('DevandChess Features (Customization Prefs, Broadcasts, Explorer, Oppon
     } finally {
       failSpy.mockRestore();
     }
+  });
+});
+
+describe('Performance & Caching Invariants (SQLite Pragmas, Cache-Control, Compression, Hot Caches, WS Coalescer)', () => {
+  it('activa todos los PRAGMAs de rendimiento en SQLite WAL', () => {
+    const db = getDb();
+    const journal = db.prepare('PRAGMA journal_mode').get() as { journal_mode?: string } | undefined;
+    const sync = db.prepare('PRAGMA synchronous').get() as { synchronous?: number } | undefined;
+    const cacheSize = db.prepare('PRAGMA cache_size').get() as { cache_size?: number } | undefined;
+    const tempStore = db.prepare('PRAGMA temp_store').get() as { temp_store?: number } | undefined;
+    const mmap = db.prepare('PRAGMA mmap_size').get() as { mmap_size?: number } | undefined;
+
+    expect(String(journal?.journal_mode ?? '').toLowerCase()).toBe('wal');
+    expect(Number(sync?.synchronous)).toBe(1); // NORMAL
+    expect(Number(cacheSize?.cache_size)).toBe(-16000);
+    expect(Number(tempStore?.temp_store)).toBe(2); // MEMORY
+    if (mmap?.mmap_size !== undefined) {
+      expect(Number(mmap.mmap_size)).toBe(67108864);
+    }
+  });
+
+  it('mantiene caché write-through en /api/profile e invalida limpiamente en mutaciones y cachés calientes de puzzles/ECO', async () => {
+    const db = getDb();
+
+    // 1. GET /api/profile populates the in-memory write-through cache
+    const first = await app.inject({ method: 'GET', url: '/api/profile' });
+    expect(first.statusCode).toBe(200);
+    const firstProfile = JSON.parse(first.body);
+    expect(getCachedProfile(db.dbPath)?.displayName).toBe(firstProfile.displayName);
+
+    // 2. PATCH /api/profile writes through immediately so next GET reflects the new value
+    const nextName = 'PerfCheckPlayer';
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { displayName: nextName },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    expect(getCachedProfile(db.dbPath)?.displayName).toBe(nextName);
+
+    const afterPatch = await app.inject({ method: 'GET', url: '/api/profile' });
+    expect(afterPatch.statusCode).toBe(200);
+    expect(JSON.parse(afterPatch.body).displayName).toBe(nextName);
+
+    // 3. Puzzle attempt mutates tactical_rating + daily_logs and invalidates both profile & puzzle stats caches
+    const statsBefore = JSON.parse((await app.inject({ method: 'GET', url: '/api/puzzles/stats' })).body);
+    const attemptRes = await app.inject({
+      method: 'POST',
+      url: '/api/puzzles/attempt',
+      payload: {
+        puzzleId: 'perf-cache-puz-1',
+        mode: 'adaptive',
+        solved: true,
+        timeMs: 1200,
+        puzzleRating: 1200,
+      },
+    });
+    expect(attemptRes.statusCode).toBe(200);
+    const attemptBody = JSON.parse(attemptRes.body);
+    expect(getCachedProfile(db.dbPath)).toBeNull();
+
+    const statsAfter = JSON.parse((await app.inject({ method: 'GET', url: '/api/puzzles/stats' })).body);
+    expect(statsAfter.solvedToday).toBe(statsBefore.solvedToday + 1);
+    expect(statsAfter.tacticalRating).toBe(attemptBody.ratingAfter);
+
+    const profileAfterAttempt = JSON.parse((await app.inject({ method: 'GET', url: '/api/profile' })).body);
+    expect(profileAfterAttempt.tacticalRating).toBe(attemptBody.ratingAfter);
+
+    // 4. ECO lookup & prefix search hit hot in-memory LRU cache (queryMs === 0 on repeat)
+    const ecoUrl = '/api/openings/eco/search?eco=C5&limit=10';
+    const ecoCold = JSON.parse((await app.inject({ method: 'GET', url: ecoUrl })).body);
+    expect(ecoCold.openings.length).toBeGreaterThan(0);
+    const ecoHot = JSON.parse((await app.inject({ method: 'GET', url: ecoUrl })).body);
+    expect(ecoHot.totalCount).toBe(ecoCold.totalCount);
+    expect(ecoHot.queryMs).toBe(0);
+
+    const italianFen = 'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3';
+    const lookupUrl = `/api/openings/eco/lookup?fen=${encodeURIComponent(italianFen)}`;
+    const lookupCold = JSON.parse((await app.inject({ method: 'GET', url: lookupUrl })).body);
+    expect(lookupCold.opening).not.toBeNull();
+    const lookupHot = JSON.parse((await app.inject({ method: 'GET', url: lookupUrl })).body);
+    expect(lookupHot.opening.eco).toBe(lookupCold.opening.eco);
+    expect(lookupHot.queryMs).toBe(0);
+
+    // Restore display name cleanly
+    await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { displayName: firstProfile.displayName },
+    });
+  });
+
+  it('aplica Cache-Control diferenciado (/assets, /pieces, /brand, index/SPA) y compresión Brotli/Gzip segura', async () => {
+    // 1. JSON > 1 KB compresses with Brotli & Gzip and sets Vary: Accept-Encoding
+    const plainEndgames = await app.inject({
+      method: 'GET',
+      url: '/api/endgames',
+      headers: { 'accept-encoding': 'identity' },
+    });
+    expect(plainEndgames.statusCode).toBe(200);
+    expect(plainEndgames.headers['content-encoding']).toBeUndefined();
+    expect(String(plainEndgames.headers.vary ?? '').toLowerCase()).toContain('accept-encoding');
+
+    const brEndgames = await app.inject({
+      method: 'GET',
+      url: '/api/endgames',
+      headers: { 'accept-encoding': 'br, gzip' },
+    });
+    expect(brEndgames.statusCode).toBe(200);
+    expect(brEndgames.headers['content-encoding']).toBe('br');
+    expect(brEndgames.rawPayload.byteLength).toBeLessThan(plainEndgames.rawPayload.byteLength);
+    expect(zlib.brotliDecompressSync(brEndgames.rawPayload).toString('utf8')).toBe(plainEndgames.body);
+
+    const gzEndgames = await app.inject({
+      method: 'GET',
+      url: '/api/endgames',
+      headers: { 'accept-encoding': 'gzip' },
+    });
+    expect(gzEndgames.statusCode).toBe(200);
+    expect(gzEndgames.headers['content-encoding']).toBe('gzip');
+    expect(zlib.gunzipSync(gzEndgames.rawPayload).toString('utf8')).toBe(plainEndgames.body);
+
+    // 2. Small JSON (< 1 KB) is NOT unnecessarily compressed
+    const smallHealth = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      headers: { 'accept-encoding': 'br, gzip' },
+    });
+    expect(smallHealth.statusCode).toBe(200);
+    expect(smallHealth.headers['content-encoding']).toBeUndefined();
+
+    // 3. Static asset Cache-Control headers & binary/text compression safety (when apps/web/dist exists)
+    if (fs.existsSync(WEB_DIST_DIR)) {
+      const pieceRes = await app.inject({
+        method: 'GET',
+        url: '/pieces/cburnett/wK.svg',
+        headers: { 'accept-encoding': 'br, gzip' },
+      });
+      expect(pieceRes.statusCode).toBe(200);
+      expect(pieceRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+
+      const brandRes = await app.inject({
+        method: 'GET',
+        url: '/brand/favicon-64.png',
+        headers: { 'accept-encoding': 'br, gzip' },
+      });
+      expect(brandRes.statusCode).toBe(200);
+      expect(brandRes.headers['cache-control']).toBe('public, max-age=86400');
+      // Binary PNG must NEVER be re-compressed
+      expect(brandRes.headers['content-encoding']).toBeUndefined();
+
+      const assetsDir = path.join(WEB_DIST_DIR, 'assets');
+      if (fs.existsSync(assetsDir)) {
+        const jsAsset = fs.readdirSync(assetsDir).find((f) => f.endsWith('.js'));
+        if (jsAsset) {
+          const assetRes = await app.inject({
+            method: 'GET',
+            url: `/assets/${jsAsset}`,
+            headers: { 'accept-encoding': 'br' },
+          });
+          expect(assetRes.statusCode).toBe(200);
+          expect(assetRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+          expect(assetRes.headers['content-encoding']).toBe('br');
+          expect(zlib.brotliDecompressSync(assetRes.rawPayload).byteLength).toBeGreaterThan(1024);
+        }
+      }
+
+      const rootRes = await app.inject({ method: 'GET', url: '/' });
+      expect(rootRes.statusCode).toBe(200);
+      expect(rootRes.headers['cache-control']).toBe('no-cache');
+
+      const spaFallbackRes = await app.inject({ method: 'GET', url: '/analyze' });
+      expect(spaFallbackRes.statusCode).toBe(200);
+      expect(spaFallbackRes.headers['cache-control']).toBe('no-cache');
+    }
+  });
+
+  it('coalesce ráfagas UCI en createEvalCoalescer y vacía bestmove inmediatamente sin perder la última profundidad', async () => {
+    const emitted: EngineWsServerMsg[] = [];
+    const coalescer = createEvalCoalescer('stockfish', 40, (msg) => emitted.push(msg));
+    const makeEval = (depth: number): EngineEvaluation => ({
+      fen: START_FEN,
+      depth,
+      nodes: depth * 1000,
+      nps: 5_000_000,
+      lines: [],
+      bestMoveUci: 'e2e4',
+      engineName: 'Stockfish 19 NNUE',
+      engineKind: 'stockfish',
+      backend: 'cpu-avx2',
+    });
+
+    // Simulate a 20-frame burst within < 2ms
+    for (let d = 1; d <= 20; d++) {
+      coalescer.enqueue('req-burst', makeEval(d));
+    }
+    // Leading frame (depth 1) emitted immediately; depths 2..20 coalesced into pending trailing timer
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].type === 'eval' && emitted[0].data.depth).toBe(1);
+
+    // Wait for trailing flush -> only latest depth (20) arrives, NOT 19 intermediate frames!
+    await new Promise((r) => setTimeout(r, 70));
+    expect(emitted).toHaveLength(2);
+    expect(emitted[1].type === 'eval' && emitted[1].data.depth).toBe(20);
+    expect(emitted[1].type === 'eval' && emitted[1].done).toBe(false);
+
+    // Queue another update then immediately flush final bestmove -> final flushes immediately, pending cancelled
+    coalescer.enqueue('req-burst', makeEval(21));
+    coalescer.flushFinal('req-burst', makeEval(22));
+    expect(emitted).toHaveLength(3);
+    expect(emitted[2].type === 'eval' && emitted[2].done).toBe(true);
+    expect(emitted[2].type === 'eval' && emitted[2].data.depth).toBe(22);
+
+    await new Promise((r) => setTimeout(r, 60));
+    expect(emitted).toHaveLength(3);
   });
 });

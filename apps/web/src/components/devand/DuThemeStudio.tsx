@@ -31,44 +31,44 @@ const NAV_LABELS: Record<NavStyleId, { en: string; es: string; descEn: string; d
   'style-1': {
     en: 'Classic',
     es: 'Clásica',
-    descEn: 'Clean left sidebar with subtle hairline border.',
+    descEn: 'Left sidebar with hairline divider.',
     descEs: 'Barra lateral clásica con separador fino.',
   },
   'style-2': {
     en: 'Pills',
     es: 'Píldoras',
-    descEn: 'Minimal floating pill links with generous breathing room.',
-    descEs: 'Píldoras flotantes minimalistas sin iconos.',
+    descEn: 'Minimal floating pill navigation.',
+    descEs: 'Píldoras flotantes minimalistas.',
   },
   'style-3': {
     en: 'Bottom Dock',
     es: 'Dock inferior',
-    descEn: 'Floating translucent dock along the bottom edge.',
-    descEs: 'Dock translúcido flotante en el borde inferior.',
+    descEn: 'Floating translucent bottom dock.',
+    descEs: 'Dock translúcido en el borde inferior.',
   },
   'style-4': {
     en: 'Framed',
     es: 'Enmarcada',
-    descEn: 'Airy sidebar paired with a softly framed main canvas.',
-    descEs: 'Barra lateral aireada con vista principal enmarcada.',
+    descEn: 'Sidebar paired with a framed canvas.',
+    descEs: 'Barra lateral con vista principal enmarcada.',
   },
   'style-5': {
     en: 'Icon Rail',
     es: 'Carril de iconos',
-    descEn: 'Compact 80px icon rail that gives maximum room to the board.',
-    descEs: 'Carril compacto de iconos para dar más espacio al tablero.',
+    descEn: 'Compact 80px rail for maximum board space.',
+    descEs: 'Carril compacto para dar máximo espacio al tablero.',
   },
   'style-6': {
     en: 'Soft Tint',
     es: 'Tinte suave',
-    descEn: 'Sidebar with gentle accent tinting on the active view.',
+    descEn: 'Sidebar with subtle active tint.',
     descEs: 'Barra lateral con tinte suave en la vista activa.',
   },
   'style-7': {
     en: 'Editorial',
     es: 'Editorial',
-    descEn: 'Typographic sidebar with subtle hover magnification.',
-    descEs: 'Navegación tipográfica con escala suave al pasar el cursor.',
+    descEn: 'Typographic sidebar with smooth hover scale.',
+    descEs: 'Navegación tipográfica con escala suave.',
   },
 };
 
@@ -102,7 +102,7 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
     setDevandTheme(id, true);
     const meta = ORDERED_THEMES.find((t) => t.id === id);
     showToast(tr(`Palette: ${meta?.label ?? id}`, `Paleta: ${meta?.label ?? id}`), 'info', {
-      duration: 2000,
+      duration: 1800,
     });
   };
 
@@ -117,21 +117,18 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
     setDevandNavStyle(id);
     const meta = NAV_LABELS[id];
     const label = lang() === 'es' ? meta.es : meta.en;
-    showToast(tr(`Navigation: ${label}`, `Navegación: ${label}`), 'info', { duration: 2000 });
+    showToast(tr(`Navigation: ${label}`, `Navegación: ${label}`), 'info', { duration: 1800 });
   };
 
   return (
-    <div class="simple-container direction-column gap-16">
-      {/* 1. Language & Chess Notation */}
-      <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
+    <div class="simple-container direction-column gap-12">
+      {/* 1. Language, Notation & Appearance */}
+      <div class="content-box surface-container-low gap-12" style={{ padding: '14px' }}>
         <div class="simple-container justify-between align-center wrap gap-12">
           <div>
             <div class="title-small on-surface-text">{tr('Interface Language', 'Idioma de la interfaz')}</div>
             <div class="body-small outline-text">
-              {tr(
-                'Switch immediately between English and Spanish.',
-                'Cambia al instante entre inglés y español.'
-              )}
+              {tr('Applies across all screens immediately.', 'Se aplica al instante en toda la aplicación.')}
             </div>
           </div>
           <DuPrettyChoice
@@ -142,14 +139,14 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
           />
         </div>
 
-        <div class="simple-container justify-between align-center wrap gap-12 pt-1">
+        <div
+          class="simple-container justify-between align-center wrap gap-12 pt-3"
+          style={{ 'border-block-start': '1px solid var(--border-hairline)' }}
+        >
           <div>
             <div class="title-small on-surface-text">{tr('Piece Notation', 'Notación de piezas')}</div>
             <div class="body-small outline-text">
-              {tr(
-                'International (K, Q, R, B, N) or Spanish algebraic (R, D, T, A, C).',
-                'Internacional (K, Q, R, B, N) o algebraica en español (R, D, T, A, C).'
-              )}
+              {tr('International (KQRBN) or Spanish (RDTAC).', 'Internacional (KQRBN) o español (RDTAC).')}
             </div>
           </div>
           <DuPrettyChoice
@@ -159,16 +156,16 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
             ariaLabel={tr('Chess move notation', 'Notación algebraica')}
           />
         </div>
-      </div>
 
-      {/* 2. Light / Dark / System */}
-      <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
-        <div class="simple-container justify-between align-center wrap gap-8">
+        <div
+          class="simple-container justify-between align-center wrap gap-12 pt-3"
+          style={{ 'border-block-start': '1px solid var(--border-hairline)' }}
+        >
           <div>
             <div class="title-small on-surface-text">{tr('Appearance', 'Apariencia')}</div>
             <div class="body-small outline-text">
-              {tr('Active:', 'Activo:')} <strong>{activeThemeObj().label}</strong> ·{' '}
-              {resolvedScheme() === 'dark' ? tr('Dark mode', 'Modo oscuro') : tr('Light mode', 'Modo claro')}
+              {activeThemeObj().label} ·{' '}
+              {resolvedScheme() === 'dark' ? tr('Dark', 'Oscuro') : tr('Light', 'Claro')}
             </div>
           </div>
           <DuPrettyChoice
@@ -180,19 +177,11 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
         </div>
       </div>
 
-      {/* 3. 19 Curated Palettes */}
-      <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
+      {/* 2. 19 Curated Palettes — clean swatch grid without duplicate pill row */}
+      <div class="content-box surface-container-low gap-12" style={{ padding: '14px' }}>
         <div class="simple-container justify-between align-center gap-8">
-          <div>
-            <div class="title-small on-surface-text">{tr('Color Palettes', 'Paletas de color')}</div>
-            <div class="body-small outline-text">
-              {tr(
-                '19 tuned palettes with light and dark surfaces.',
-                '19 paletas calibradas para modo claro y oscuro.'
-              )}
-            </div>
-          </div>
-          <span class="body-small outline-text tabular-nums shrink-0">19</span>
+          <div class="title-small on-surface-text">{tr('Color Palettes', 'Paletas de color')}</div>
+          <span class="body-small outline-text tabular-nums shrink-0">{activeThemeObj().label} · 19</span>
         </div>
 
         <fieldset
@@ -219,46 +208,12 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
             }}
           </For>
         </fieldset>
-
-        <div class="simple-container wrap gap-4">
-          <For each={ORDERED_THEMES}>
-            {(t) => (
-              <button
-                type="button"
-                onClick={() => handleSelectTheme(t.id)}
-                class="style-2 playful"
-                {...(devandTheme() === t.id ? { active: '' } : {})}
-                style={{ 'font-size': '12px', padding: '5px 10px' }}
-              >
-                <span
-                  style={{
-                    display: 'inline-block',
-                    'inline-size': '8px',
-                    'block-size': '8px',
-                    'border-radius': '50%',
-                    background: t.swatch,
-                    'box-shadow': '0 0 0 1.5px color-mix(in oklab, currentColor 55%, transparent)',
-                  }}
-                />
-                <span>{t.label}</span>
-              </button>
-            )}
-          </For>
-        </div>
       </div>
 
-      {/* 4. 7 Navigation Layouts */}
-      <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
+      {/* 3. 7 Navigation Layouts */}
+      <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
         <div class="simple-container justify-between align-center gap-8">
-          <div>
-            <div class="title-small on-surface-text">{tr('Navigation Layout', 'Estilo de navegación')}</div>
-            <div class="body-small outline-text">
-              {tr(
-                'Choose how the sidebar or dock sits around your workspace.',
-                'Elige cómo se organiza la barra lateral o el dock.'
-              )}
-            </div>
-          </div>
+          <div class="title-small on-surface-text">{tr('Navigation Layout', 'Estilo de navegación')}</div>
           <span class="body-small outline-text tabular-nums shrink-0">7</span>
         </div>
 
@@ -287,24 +242,16 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
         </fieldset>
 
         <Show when={!props.compact}>
-          <div class="body-small on-surface-variant-text">
+          <div class="body-small outline-text">
             {lang() === 'es' ? NAV_LABELS[devandNavStyle()].descEs : NAV_LABELS[devandNavStyle()].descEn}
           </div>
         </Show>
       </div>
 
-      {/* 5. Motion Speed & Reduced Motion */}
-      <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
+      {/* 4. Motion Speed & Reduced Motion */}
+      <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
         <div class="simple-container justify-between align-center wrap gap-12">
-          <div>
-            <div class="title-small on-surface-text">{tr('Motion & Transitions', 'Animaciones y ritmo')}</div>
-            <div class="body-small outline-text">
-              {tr(
-                'Adjust interface transition speed or minimize motion.',
-                'Ajusta la velocidad de las transiciones o reduce el movimiento.'
-              )}
-            </div>
-          </div>
+          <div class="title-small on-surface-text">{tr('Motion & Transitions', 'Animaciones y ritmo')}</div>
           <DuSwitch
             checked={reducedMotionOverride()}
             onChange={(checked) => setReducedMotionOverride(checked)}
@@ -312,13 +259,13 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
           />
         </div>
 
-        <div class="simple-container wrap gap-8">
+        <div class="simple-container wrap gap-1.5">
           <For each={motionPresets()}>
             {(p) => (
               <button
                 type="button"
-                class="style-7 slim rounded anim-ripple"
-                {...(Math.abs(motionScale() - p.value) < 0.05 ? { active: '' } : {})}
+                class="dc-filter-pill"
+                aria-pressed={Math.abs(motionScale() - p.value) < 0.05 ? 'true' : 'false'}
                 onClick={() => setMotionScaleValue(p.value)}
               >
                 {p.label}

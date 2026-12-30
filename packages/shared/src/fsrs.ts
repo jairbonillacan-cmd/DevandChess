@@ -1,11 +1,18 @@
-import { type Card, createEmptyCard, fsrs, type Grade, Rating, type State } from 'ts-fsrs';
+import { type Card, createEmptyCard, type FSRS, fsrs, type Grade, Rating, type State } from 'ts-fsrs';
 import type { FsrsCardRecord, FsrsGrade } from './types.js';
 
-const scheduler = fsrs({
-  request_retention: 0.9,
-  maximum_interval: 365,
-  enable_fuzz: true,
-});
+let cachedScheduler: FSRS | null = null;
+
+function getScheduler(): FSRS {
+  if (!cachedScheduler) {
+    cachedScheduler = fsrs({
+      request_retention: 0.9,
+      maximum_interval: 365,
+      enable_fuzz: true,
+    });
+  }
+  return cachedScheduler;
+}
 
 export function createInitialFsrsState(
   now = new Date()
@@ -70,7 +77,7 @@ export function reviewFsrsCard(
     4: Rating.Easy,
   };
 
-  const result = scheduler.next(card, now, ratingMap[grade]);
+  const result = getScheduler().next(card, now, ratingMap[grade]);
   const updated = result.card;
   const elapsedDays = record.lastReview
     ? Math.max(0, Math.round((now.getTime() - new Date(record.lastReview).getTime()) / 86_400_000))

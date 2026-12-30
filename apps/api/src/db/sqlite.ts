@@ -11,6 +11,11 @@ import {
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
 import { DB_PATH, ensureDirectories, findLc0Binary, findLc0Weights, findStockfishBinary } from '../paths.js';
+import {
+  invalidateAllApiCaches,
+  invalidateProfileCache,
+  invalidatePuzzleStatsCache,
+} from '../utils/cache.js';
 import { INITIAL_REPERTOIRES } from './seeds/repertoires.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -381,6 +386,16 @@ function seedInitialData(db: SqliteAdapter): void {
   }
 }
 
+function applySqlitePragmas(db: SqliteAdapter): void {
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA synchronous = NORMAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA cache_size = -16000;');
+  db.exec('PRAGMA temp_store = MEMORY;');
+  db.exec('PRAGMA mmap_size = 67108864;');
+}
+
 export function getDb(overridePath?: string): SqliteAdapter {
   const targetPath = overridePath ?? currentDbPath;
   if (dbInstance && dbInstance.dbPath === targetPath) {
@@ -389,6 +404,7 @@ export function getDb(overridePath?: string): SqliteAdapter {
   if (dbInstance) {
     dbInstance.close();
     dbInstance = null;
+    invalidateAllApiCaches();
   }
   ensureDirectories();
   const dir = path.dirname(targetPath);
@@ -397,6 +413,7 @@ export function getDb(overridePath?: string): SqliteAdapter {
   }
   currentDbPath = targetPath;
   const db = openNativeSqlite(targetPath);
+  applySqlitePragmas(db);
   db.exec(loadSchemaSql());
   migrateUserProfileSchema(db);
   seedInitialData(db);
@@ -405,6 +422,7 @@ export function getDb(overridePath?: string): SqliteAdapter {
 }
 
 export function closeDb(): void {
+  invalidateAllApiCaches();
   if (dbInstance) {
     dbInstance.close();
     dbInstance = null;
@@ -412,6 +430,7 @@ export function closeDb(): void {
 }
 
 export function setDbPath(nextPath: string): void {
+  invalidateAllApiCaches();
   if (dbInstance) {
     dbInstance.close();
     dbInstance = null;
@@ -471,6 +490,8 @@ export function touchDailyActivity(db: SqliteAdapter, delta: DailyActivityDelta)
         nextStreak,
         today
       );
+      invalidateProfileCache();
     }
   }
+  invalidatePuzzleStatsCache();
 }

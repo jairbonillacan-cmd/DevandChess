@@ -1,4 +1,4 @@
-import type { EngineWsClientMsg, EngineWsServerMsg } from '@escaque/shared';
+import type { EngineEvaluation, EngineWsClientMsg, EngineWsServerMsg } from '@escaque/shared';
 import type { FastifyInstance } from 'fastify';
 import { getDb } from '../db/sqlite.js';
 import { maiaService } from '../engines/maia-service.js';
@@ -16,6 +16,78 @@ interface EngineRow {
   hash_mb: number;
   multi_pv: number;
   nodes_limit: number;
+}
+
+export interface EvalLaneCoalescer {
+  enqueue(requestId: string, data: EngineEvaluation): void;
+  flushFinal(requestId: string, data: EngineEvaluation): void;
+  cancel(): void;
+}
+
+export const ENGINE_WS_COALESCE_MS = 75;
+
+/**
+ * Leading + trailing coalescer for high-frequency UCI `info` bursts.
+ * Guarantees at most ~1 frame per `intervalMs` while ALWAYS flushing the latest
+ * depth/MultiPV frame on the trailing edge and emitting `done: true` immediately.
+ */
+export function createEvalCoalescer(
+  engine: 'stockfish' | 'lc0',
+  intervalMs: number,
+  emit: (msg: EngineWsServerMsg) => void
+): EvalLaneCoalescer {
+  let latest: { requestId: string; data: EngineEvaluation } | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastSentAt = 0;
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  return {
+    enqueue(requestId: string, data: EngineEvaluation) {
+      latest = { requestId, data };
+      const now = Date.now();
+      const elapsed = now - lastSentAt;
+
+      if (elapsed >= intervalMs && timer === null) {
+        const next = latest;
+        latest = null;
+        lastSentAt = now;
+        emit({ type: 'eval', engine, requestId: next.requestId, done: false, data: next.data });
+        return;
+      }
+
+      if (timer === null) {
+        timer = setTimeout(
+          () => {
+            timer = null;
+            if (!latest) return;
+            const next = latest;
+            latest = null;
+            lastSentAt = Date.now();
+            emit({ type: 'eval', engine, requestId: next.requestId, done: false, data: next.data });
+          },
+          Math.max(1, intervalMs - elapsed)
+        );
+      }
+    },
+
+    flushFinal(requestId: string, data: EngineEvaluation) {
+      clearTimer();
+      latest = null;
+      lastSentAt = Date.now();
+      emit({ type: 'eval', engine, requestId, done: true, data });
+    },
+
+    cancel() {
+      clearTimer();
+      latest = null;
+    },
+  };
 }
 
 function loadEngineRow(id: string | undefined, fallbackKind: 'stockfish' | 'lc0'): EngineRow | null {
@@ -51,6 +123,9 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
         // ignore closed socket race
       }
     };
+
+    const sfCoalescer = createEvalCoalescer('stockfish', ENGINE_WS_COALESCE_MS, sendMsg);
+    const lc0Coalescer = createEvalCoalescer('lc0', ENGINE_WS_COALESCE_MS, sendMsg);
 
     const ensureStockfishSession = async (engineId?: string, multiPv?: number): Promise<UciSession> => {
       const row = loadEngineRow(engineId, 'stockfish');
@@ -123,11 +198,13 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
         const target = msg.engine ?? 'all';
         if (target === 'all' || target === 'stockfish') {
           sfSeq++;
+          sfCoalescer.cancel();
           sfSession?.stop();
           sendMsg({ type: 'status', engine: 'stockfish', state: 'idle' });
         }
         if (target === 'all' || target === 'lc0') {
           lc0Seq++;
+          lc0Coalescer.cancel();
           lc0Session?.stop();
           sendMsg({ type: 'status', engine: 'lc0', state: 'idle' });
         }
@@ -149,6 +226,7 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
         // Lane 1: Stockfish 19 CPU
         if (engines?.stockfish?.enabled) {
           const mySeq = ++sfSeq;
+          sfCoalescer.cancel();
           const sfCfg = engines.stockfish;
           void (async () => {
             try {
@@ -161,15 +239,16 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
                 multiPv: sfCfg.multiPv ?? 3,
                 onUpdate: (ev) => {
                   if (closed || mySeq !== sfSeq) return;
-                  sendMsg({ type: 'eval', engine: 'stockfish', requestId, done: false, data: ev });
+                  sfCoalescer.enqueue(requestId, ev);
                 },
               });
 
               if (closed || mySeq !== sfSeq) return;
-              sendMsg({ type: 'eval', engine: 'stockfish', requestId, done: true, data: finalEval });
+              sfCoalescer.flushFinal(requestId, finalEval);
               sendMsg({ type: 'status', engine: 'stockfish', state: 'idle' });
             } catch (err) {
               if (closed || mySeq !== sfSeq) return;
+              sfCoalescer.cancel();
               sendMsg({
                 type: 'error',
                 source: 'stockfish',
@@ -181,6 +260,7 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
           })();
         } else if (engines?.stockfish?.enabled === false) {
           sfSeq++;
+          sfCoalescer.cancel();
           sfSession?.stop();
           sendMsg({ type: 'status', engine: 'stockfish', state: 'idle' });
         }
@@ -188,6 +268,7 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
         // Lane 2: Lc0 DirectML GPU (opt-in, nodes-bounded)
         if (engines?.lc0?.enabled) {
           const mySeq = ++lc0Seq;
+          lc0Coalescer.cancel();
           const lc0Cfg = engines.lc0;
           void (async () => {
             try {
@@ -210,15 +291,16 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
                 multiPv: lc0Cfg.multiPv ?? 2,
                 onUpdate: (ev) => {
                   if (closed || mySeq !== lc0Seq) return;
-                  sendMsg({ type: 'eval', engine: 'lc0', requestId, done: false, data: ev });
+                  lc0Coalescer.enqueue(requestId, ev);
                 },
               });
 
               if (closed || mySeq !== lc0Seq) return;
-              sendMsg({ type: 'eval', engine: 'lc0', requestId, done: true, data: finalEval });
+              lc0Coalescer.flushFinal(requestId, finalEval);
               sendMsg({ type: 'status', engine: 'lc0', state: 'idle' });
             } catch (err) {
               if (closed || mySeq !== lc0Seq) return;
+              lc0Coalescer.cancel();
               sendMsg({
                 type: 'error',
                 source: 'lc0',
@@ -230,6 +312,7 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
           })();
         } else if (engines?.lc0?.enabled === false) {
           lc0Seq++;
+          lc0Coalescer.cancel();
           lc0Session?.stop();
           sendMsg({ type: 'status', engine: 'lc0', state: 'idle' });
         }
@@ -272,6 +355,8 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
       sfSeq++;
       lc0Seq++;
       maiaSeq++;
+      sfCoalescer.cancel();
+      lc0Coalescer.cancel();
       void sfSession?.quit();
       void lc0Session?.quit();
       sfSession = null;

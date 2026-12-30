@@ -6,9 +6,31 @@
    - Explicit CSS transitions only, full prefers-reduced-motion support
    ========================================================================== */
 
+@font-face {
+  font-family: 'DM Sans Fallback';
+  src: local('Arial'), local('Segoe UI'), local('Helvetica Neue');
+  size-adjust: 102%;
+  ascent-override: 99%;
+  descent-override: 31%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Geist Mono Fallback';
+  src: local('Consolas'), local('Menlo'), local('Courier New');
+  size-adjust: 104%;
+  ascent-override: 93%;
+  descent-override: 23%;
+  line-gap-override: 0%;
+}
+
 @layer showcase {
   :root {
     color-scheme: light dark;
+    --app-main-font: 'DM Sans', 'DM Sans Fallback', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+      sans-serif;
+    --app-mono-font: 'Geist Mono', 'Geist Mono Fallback', ui-monospace, SFMono-Regular, Menlo, Consolas,
+      monospace;
     --dc-container: 1120px;
     --dc-gutter: clamp(20px, 4vw, 40px);
     --dc-header-h: 64px;
@@ -17,6 +39,7 @@
     --fs-heading: clamp(1.625rem, 2.4vw, 2.125rem);
     --fs-body: 1rem;
     --fs-sm: 0.875rem;
+    --dc-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 
     --dc-hairline: color-mix(in oklab, var(--md-sys-color-on-surface) 9%, transparent);
     --dc-border: color-mix(in oklab, var(--md-sys-color-on-surface) 14%, transparent);
@@ -49,6 +72,7 @@
     background-color: var(--md-sys-color-background);
     color: var(--md-sys-color-on-background);
     font-family: var(--app-main-font);
+    font-optical-sizing: auto;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -121,9 +145,9 @@
     align-items: center;
     background: transparent;
     border-block-end: 1px solid transparent;
-    transition-property: background-color, border-color, backdrop-filter;
-    transition-duration: calc(0.2s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-property: background-color, border-color;
+    transition-duration: calc(0.18s * var(--motion-scale, 1));
+    transition-timing-function: var(--dc-ease-out);
   }
 
   .dc-header.is-scrolled {
@@ -193,15 +217,27 @@
     color: var(--md-sys-color-on-surface-variant);
     text-decoration: none;
     white-space: nowrap;
-    transition-property: color, background-color;
+    transition-property: color, background-color, transform;
     transition-duration: calc(0.15s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-nav__link:hover,
   .dc-nav__link:focus-visible {
     color: var(--md-sys-color-on-background);
     background: color-mix(in oklab, var(--md-sys-color-on-surface) 6%, transparent);
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dc-nav__link:hover {
+      color: var(--md-sys-color-on-background);
+      background: color-mix(in oklab, var(--md-sys-color-on-surface) 6%, transparent);
+    }
+  }
+
+  .dc-nav__link:active {
+    transform: scale(0.98);
   }
 
   .dc-header__actions {
@@ -233,13 +269,13 @@
     font-size: 0.8125rem;
     font-weight: 500;
     cursor: pointer;
-    transition-property: background-color, color;
-    transition-duration: calc(0.15s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-property: background-color, color, transform;
+    transition-duration: calc(0.14s * var(--motion-scale, 1));
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-lang-switch__btn:hover {
-    color: var(--md-sys-color-on-background);
+  .dc-lang-switch__btn:active {
+    transform: scale(0.97);
   }
 
   .dc-lang-switch__btn[aria-pressed='true'] {
@@ -262,14 +298,13 @@
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition-property: background-color, border-color;
-    transition-duration: calc(0.15s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-property: background-color, border-color, transform;
+    transition-duration: calc(0.14s * var(--motion-scale, 1));
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-theme-trigger:hover {
-    background: var(--md-sys-color-surface-container);
-    border-color: var(--dc-border-strong);
+  .dc-theme-trigger:active {
+    transform: scale(0.98);
   }
 
   .dc-theme-trigger__dot {
@@ -291,14 +326,13 @@
     background: var(--md-sys-color-surface-container-low);
     color: var(--md-sys-color-on-surface);
     cursor: pointer;
-    transition-property: background-color, border-color;
-    transition-duration: calc(0.15s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-property: background-color, border-color, transform;
+    transition-duration: calc(0.14s * var(--motion-scale, 1));
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-icon-btn:hover {
-    background: var(--md-sys-color-surface-container);
-    border-color: var(--dc-border-strong);
+  .dc-icon-btn:active {
+    transform: scale(0.96);
   }
 
   .dc-github-link {
@@ -315,14 +349,45 @@
     font-weight: 500;
     text-decoration: none;
     white-space: nowrap;
-    transition-property: background-color, border-color;
-    transition-duration: calc(0.15s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-property: background-color, border-color, transform;
+    transition-duration: calc(0.14s * var(--motion-scale, 1));
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-github-link:hover {
-    background: var(--md-sys-color-surface-container-low);
-    border-color: var(--dc-border-strong);
+  .dc-github-link:active {
+    transform: scale(0.98);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dc-lang-switch__btn:hover {
+      color: var(--md-sys-color-on-background);
+    }
+
+    .dc-theme-trigger:hover,
+    .dc-icon-btn:hover {
+      background: var(--md-sys-color-surface-container);
+      border-color: var(--dc-border-strong);
+    }
+
+    .dc-github-link:hover {
+      background: var(--md-sys-color-surface-container-low);
+      border-color: var(--dc-border-strong);
+    }
+  }
+
+  .dc-lang-switch__btn:focus-visible,
+  .dc-theme-trigger:focus-visible,
+  .dc-icon-btn:focus-visible,
+  .dc-github-link:focus-visible,
+  .dc-ghost-btn:focus-visible,
+  .dc-preset-btn:focus-visible,
+  .dc-cat-pill:focus-visible,
+  .dc-board-swatch:focus-visible,
+  .dc-piece-swatch:focus-visible,
+  .dc-nag-btn:focus-visible,
+  .dc-footer__btn:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: 2px;
   }
 
   /* ---------- Theme Studio Popover (19 .color-ball swatches + Light/Dark/System) ---------- */
@@ -334,10 +399,11 @@
     background: var(--md-sys-color-surface-container-low);
     color: var(--md-sys-color-on-surface);
     box-shadow: var(--dc-shadow-pop);
+    transform-origin: top right;
     opacity: 0;
     transition-property: opacity, transform, display, overlay;
     transition-duration: calc(0.18s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-timing-function: var(--dc-ease-out);
     transition-behavior: allow-discrete;
   }
 
@@ -450,7 +516,8 @@
 
   .dc-hero__title {
     margin: 0;
-    max-inline-size: 17ch;
+    inline-size: 100%;
+    max-inline-size: 740px;
     font-size: clamp(2.4rem, 5vw, 3.85rem);
     font-weight: 600;
     line-height: 1.04;
@@ -461,7 +528,8 @@
 
   .dc-hero__lead {
     margin: 0;
-    max-inline-size: 56ch;
+    inline-size: 100%;
+    max-inline-size: 615px;
     font-size: var(--fs-body);
     line-height: 1.6;
     color: var(--md-sys-color-on-surface-variant);
@@ -487,6 +555,10 @@
     padding: 11px 14px 11px 12px;
   }
 
+  .dc-hero__actions .btn-split__menu {
+    transform-origin: top right;
+  }
+
   .dc-ghost-btn {
     display: inline-flex;
     align-items: center;
@@ -499,14 +571,20 @@
     font-size: var(--fs-sm);
     font-weight: 500;
     text-decoration: none;
-    transition-property: background-color, border-color;
-    transition-duration: calc(0.15s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-property: background-color, border-color, transform;
+    transition-duration: calc(0.14s * var(--motion-scale, 1));
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-ghost-btn:hover {
-    background: var(--md-sys-color-surface-container-low);
-    border-color: var(--dc-border-strong);
+  @media (hover: hover) and (pointer: fine) {
+    .dc-ghost-btn:hover {
+      background: var(--md-sys-color-surface-container-low);
+      border-color: var(--dc-border-strong);
+    }
+  }
+
+  .dc-ghost-btn:active {
+    transform: scale(0.98);
   }
 
   /* Theme-aware architectural app window (no harsh black rectangle on light bg) */
@@ -527,6 +605,7 @@
     overflow: hidden;
     border: 1px solid var(--dc-border);
     background: var(--md-sys-color-surface-container);
+    box-shadow: inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.06));
   }
 
   .dc-app-window__bar {
@@ -563,11 +642,13 @@
 
   .dc-app-window__screen {
     position: relative;
+    aspect-ratio: 16 / 10;
     background: var(--md-sys-color-surface-container-lowest);
   }
 
   .dc-app-window__img {
     inline-size: 100%;
+    block-size: 100%;
     aspect-ratio: 16 / 10;
     object-fit: cover;
     object-position: top center;
@@ -587,6 +668,22 @@
     padding-block: clamp(64px, 7.5vw, 108px);
     border-block-start: 1px solid var(--dc-hairline);
     scroll-margin-top: calc(var(--dc-header-h) + 12px);
+  }
+
+  /* Defer off-screen rendering for below-the-fold sections without viewport-sticky children */
+  #features {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 1180px;
+  }
+
+  #preview {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 560px;
+  }
+
+  #changelog {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 620px;
   }
 
   .dc-section--surface {
@@ -664,14 +761,20 @@
     font-family: var(--app-main-font);
     text-align: start;
     cursor: pointer;
-    transition-property: border-color, background-color;
-    transition-duration: calc(0.15s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-property: border-color, background-color, transform;
+    transition-duration: calc(0.14s * var(--motion-scale, 1));
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-preset-btn:hover {
-    background: var(--md-sys-color-surface-container);
-    border-color: var(--dc-border);
+  @media (hover: hover) and (pointer: fine) {
+    .dc-preset-btn:hover {
+      background: var(--md-sys-color-surface-container);
+      border-color: var(--dc-border);
+    }
+  }
+
+  .dc-preset-btn:active {
+    transform: scale(0.98);
   }
 
   .dc-preset-btn[aria-pressed='true'] {
@@ -735,6 +838,7 @@
     aspect-ratio: 1 / 1;
     border-radius: 10px;
     overflow: hidden;
+    contain: layout style paint;
     background-color: var(--board-light, #dee3e6);
     background-image: repeating-conic-gradient(
       var(--board-dark, #8ca2ad) 0% 25%,
@@ -883,14 +987,13 @@
     font-size: var(--fs-sm);
     font-weight: 500;
     cursor: pointer;
-    transition-property: background-color, color, border-color;
+    transition-property: background-color, color, border-color, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-cat-pill:hover {
-    color: var(--md-sys-color-on-background);
-    background: var(--md-sys-color-surface-container-low);
+  .dc-cat-pill:active {
+    transform: scale(0.97);
   }
 
   .dc-cat-pill[aria-pressed='true'] {
@@ -920,14 +1023,13 @@
     font-weight: 500;
     text-align: start;
     cursor: pointer;
-    transition-property: border-color, background-color;
+    transition-property: border-color, background-color, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-board-swatch:hover {
-    background: var(--md-sys-color-surface-container);
-    border-color: var(--dc-border);
+  .dc-board-swatch:active {
+    transform: scale(0.98);
   }
 
   .dc-board-swatch[aria-pressed='true'] {
@@ -971,14 +1073,26 @@
     font-size: var(--fs-sm);
     font-weight: 500;
     cursor: pointer;
-    transition-property: border-color, background-color;
+    transition-property: border-color, background-color, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-piece-swatch:hover {
-    background: var(--md-sys-color-surface-container);
-    border-color: var(--dc-border);
+  .dc-piece-swatch:active {
+    transform: scale(0.98);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dc-cat-pill:hover {
+      color: var(--md-sys-color-on-background);
+      background: var(--md-sys-color-surface-container-low);
+    }
+
+    .dc-board-swatch:hover,
+    .dc-piece-swatch:hover {
+      background: var(--md-sys-color-surface-container);
+      border-color: var(--dc-border);
+    }
   }
 
   .dc-piece-swatch[aria-pressed='true'] {
@@ -1081,6 +1195,7 @@
     border: 1px solid var(--dc-border);
     background: var(--md-sys-color-surface-container-low);
     overflow: hidden;
+    contain: layout style paint;
   }
 
   .dc-tabs-strip {
@@ -1280,9 +1395,20 @@
     font-size: var(--fs-sm);
     font-weight: 500;
     cursor: pointer;
-    transition-property: background-color, color, border-color;
+    transition-property: background-color, color, border-color, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-timing-function: var(--dc-ease-out);
+  }
+
+  .dc-nag-btn:active {
+    transform: scale(0.96);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dc-nag-btn:hover {
+      border-color: var(--dc-border-strong);
+      background: var(--md-sys-color-surface-container);
+    }
   }
 
   .dc-nag-btn[aria-pressed='true'] {
@@ -1303,6 +1429,7 @@
     border: 1px solid var(--dc-border);
     background: var(--md-sys-color-surface-container-low);
     overflow: hidden;
+    contain: layout style paint;
   }
 
   .dc-ledger__row {
@@ -1391,6 +1518,7 @@
 
   .dc-capture-mat img {
     inline-size: 100%;
+    block-size: auto;
     aspect-ratio: 16 / 10;
     object-fit: cover;
     object-position: top center;
@@ -1624,6 +1752,8 @@
     padding-block: 32px;
     border-block-start: 1px solid var(--dc-hairline);
     background: var(--md-sys-color-background);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 96px;
   }
 
   .dc-footer__inner {
@@ -1671,14 +1801,20 @@
     font-family: var(--app-main-font);
     font-size: var(--fs-sm);
     cursor: pointer;
-    transition-property: color;
+    transition-property: color, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
-    transition-timing-function: var(--ease-out);
+    transition-timing-function: var(--dc-ease-out);
   }
 
-  .dc-footer__links a:hover,
-  .dc-footer__btn:hover {
-    color: var(--md-sys-color-on-background);
+  .dc-footer__btn:active {
+    transform: scale(0.98);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .dc-footer__links a:hover,
+    .dc-footer__btn:hover {
+      color: var(--md-sys-color-on-background);
+    }
   }
 
   /* ---------- Responsive Breakpoints (Tablet & 390px Mobile) ---------- */
@@ -1762,6 +1898,21 @@
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;
+    }
+
+    .dc-nav__link:active,
+    .dc-lang-switch__btn:active,
+    .dc-theme-trigger:active,
+    .dc-icon-btn:active,
+    .dc-github-link:active,
+    .dc-ghost-btn:active,
+    .dc-preset-btn:active,
+    .dc-cat-pill:active,
+    .dc-board-swatch:active,
+    .dc-piece-swatch:active,
+    .dc-nag-btn:active,
+    .dc-footer__btn:active {
+      transform: none;
     }
   }
 }

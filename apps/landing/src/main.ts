@@ -171,9 +171,17 @@ function renderBoardSwatchesHtml(state: AppState): string {
     .join('');
 }
 
-function buildAppHtml(state: AppState): string {
+function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string {
   const t = COPY[state.lang];
   const lang = state.lang;
+  const darkHeroAttrs =
+    resolvedScheme === 'dark'
+      ? 'fetchpriority="high" decoding="sync"'
+      : 'fetchpriority="low" loading="lazy" decoding="async"';
+  const lightHeroAttrs =
+    resolvedScheme === 'light'
+      ? 'fetchpriority="high" decoding="sync"'
+      : 'fetchpriority="low" loading="lazy" decoding="async"';
 
   const themeSwatchesHtml = ORDERED_THEMES.map(
     (theme) => `
@@ -200,7 +208,7 @@ function buildAppHtml(state: AppState): string {
         aria-pressed="${state.presetId === preset.id ? 'true' : 'false'}"
       >
         <span class="dc-preset-btn__preview" style="--sw-light: ${board.light}; --sw-dark: ${board.dark}">
-          <img src="/pieces/${escapeHtml(preset.pieceSetId)}/wN.svg" alt="" width="28" height="28" />
+          <img src="/pieces/${escapeHtml(preset.pieceSetId)}/wN.svg" alt="" width="28" height="28" loading="lazy" decoding="async" />
         </span>
         <span class="dc-preset-btn__name">${escapeHtml(preset.label[lang])}</span>
       </button>`;
@@ -225,7 +233,7 @@ function buildAppHtml(state: AppState): string {
         aria-pressed="${set.id === state.pieceSetId ? 'true' : 'false'}"
       >
         <span class="dc-piece-swatch__thumb">
-          <img src="/pieces/${escapeHtml(set.id)}/wN.svg" alt="" width="24" height="24" />
+          <img src="/pieces/${escapeHtml(set.id)}/wN.svg" alt="" width="24" height="24" loading="lazy" decoding="async" />
         </span>
         <span>${escapeHtml(set.label)}</span>
       </button>`
@@ -294,6 +302,7 @@ function buildAppHtml(state: AppState): string {
             alt="${escapeHtml(cap.alt[lang])}"
             width="1440"
             height="900"
+            loading="lazy"
             decoding="async"
           />
           <img
@@ -302,6 +311,7 @@ function buildAppHtml(state: AppState): string {
             alt="${escapeHtml(cap.alt[lang])}"
             width="1440"
             height="900"
+            loading="lazy"
             decoding="async"
           />
         </div>
@@ -376,6 +386,7 @@ function buildAppHtml(state: AppState): string {
             alt=""
             width="28"
             height="28"
+            decoding="async"
           />
           <span class="dc-brand__wordmark">DevandChess</span>
           <span class="dc-alpha-tag">${escapeHtml(t.nav.alphaBadge)}</span>
@@ -519,7 +530,7 @@ function buildAppHtml(state: AppState): string {
               <div class="dc-app-window">
                 <div class="dc-app-window__bar">
                   <span class="dc-app-window__title">
-                    <img src="/media/devandchess-logo.png" alt="" width="16" height="16" />
+                    <img src="/media/devandchess-logo.png" alt="" width="16" height="16" decoding="async" />
                     <span>${escapeHtml(t.hero.windowCaption)}</span>
                   </span>
                   <span class="dc-app-window__controls">${renderWindowControlsSvg()}</span>
@@ -531,7 +542,7 @@ function buildAppHtml(state: AppState): string {
                     alt="${escapeHtml(HERO_CAPTURE.alt[lang])}"
                     width="1440"
                     height="900"
-                    fetchpriority="high"
+                    ${darkHeroAttrs}
                   />
                   <img
                     class="dc-app-window__img dc-img-light"
@@ -539,7 +550,7 @@ function buildAppHtml(state: AppState): string {
                     alt="${escapeHtml(HERO_CAPTURE.alt[lang])}"
                     width="1440"
                     height="900"
-                    fetchpriority="high"
+                    ${lightHeroAttrs}
                   />
                 </div>
               </div>
@@ -785,7 +796,7 @@ function buildAppHtml(state: AppState): string {
     <footer class="dc-footer">
       <div class="dc-wrap dc-footer__inner">
         <div class="dc-footer__brand">
-          <img src="/media/devandchess-logo.png" alt="" width="20" height="20" />
+          <img src="/media/devandchess-logo.png" alt="" width="20" height="20" loading="lazy" decoding="async" />
           <strong>DevandChess</strong>
           <span>·</span>
           <span>${escapeHtml(t.footer.status)}</span>
@@ -900,6 +911,10 @@ function mountApp(): void {
 
   function syncThemeUi(themeId: ThemeId, scheme: ColorScheme, resolved: 'light' | 'dark'): void {
     document.documentElement.dataset.resolvedScheme = resolved;
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', resolved === 'light' ? '#ffffff' : '#090b10');
+    }
     const t = COPY[state.lang];
     const def = ORDERED_THEMES.find((item) => item.id === themeId) ?? ORDERED_THEMES[0];
 
@@ -952,7 +967,8 @@ function mountApp(): void {
     activeCleanups = [];
 
     syncDocumentHead();
-    root!.innerHTML = buildAppHtml(state);
+    const resolvedScheme = themeCtrl ? themeCtrl.getResolvedScheme() : 'dark';
+    root!.innerHTML = buildAppHtml(state, resolvedScheme);
     hydrateIcons(root!);
 
     if (themeCtrl) {
@@ -1180,6 +1196,26 @@ function mountApp(): void {
       });
     }
 
+    function applyBoardTheme(): void {
+      if (!liveBoardEl) return;
+      const activeBoard = BOARD_THEMES.find((b) => b.id === state.boardId) ?? BOARD_THEMES[0];
+      liveBoardEl.style.setProperty('--board-light', activeBoard.light);
+      liveBoardEl.style.setProperty('--board-dark', activeBoard.dark);
+      if (activeBoardNameEl) activeBoardNameEl.textContent = activeBoard.label[state.lang];
+    }
+
+    function applyPieceSet(): void {
+      if (!liveBoardEl) return;
+      const activePieceSet = PIECE_SETS.find((p) => p.id === state.pieceSetId) ?? PIECE_SETS[0];
+      liveBoardEl.querySelectorAll<HTMLImageElement>('.dc-piece-img[data-piece]').forEach((img) => {
+        const piece = img.dataset.piece;
+        if (piece) {
+          img.src = `/pieces/${activePieceSet.id}/${piece}.svg`;
+        }
+      });
+      if (activePieceNameEl) activePieceNameEl.textContent = activePieceSet.label;
+    }
+
     function renderBoard(): void {
       if (!liveBoardEl) return;
       const activeBoard = BOARD_THEMES.find((b) => b.id === state.boardId) ?? BOARD_THEMES[0];
@@ -1213,7 +1249,7 @@ function mountApp(): void {
           const rankLabel = fIdx === 0 ? `<span class="dc-coord-rank" aria-hidden="true">${rank}</span>` : '';
           const fileLabel = rIdx === 7 ? `<span class="dc-coord-file" aria-hidden="true">${file}</span>` : '';
           const pieceImg = piece
-            ? `<img class="dc-piece-img" src="/pieces/${escapeHtml(activePieceSet.id)}/${piece}.svg" alt="${piece} ${sq}" />`
+            ? `<img class="dc-piece-img" data-piece="${piece}" src="/pieces/${escapeHtml(activePieceSet.id)}/${piece}.svg" alt="${piece} ${sq}" width="48" height="48" loading="lazy" decoding="async" />`
             : '';
 
           cells.push(
@@ -1237,9 +1273,18 @@ function mountApp(): void {
     liveBoardEl?.addEventListener('click', (event) => {
       const sqBtn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('.dc-square');
       const sq = sqBtn?.dataset.square;
-      if (!sq) return;
-      state.selectedSquare = state.selectedSquare === sq ? null : sq;
-      renderBoard();
+      if (!sq || !sqBtn) return;
+
+      const prevSelected = liveBoardEl.querySelector<HTMLButtonElement>('.dc-square.is-selected');
+      if (state.selectedSquare === sq) {
+        state.selectedSquare = null;
+        sqBtn.classList.remove('is-selected');
+      } else {
+        prevSelected?.classList.remove('is-selected');
+        state.selectedSquare = sq;
+        sqBtn.classList.add('is-selected');
+      }
+
       if (squareNoteEl) {
         squareNoteEl.textContent = state.selectedSquare
           ? t.customizer.selectedSquare(state.selectedSquare)
@@ -1264,7 +1309,8 @@ function mountApp(): void {
       }
       syncPresetHighlight();
       syncBoardAndPieceSwatches();
-      renderBoard();
+      applyBoardTheme();
+      applyPieceSet();
       if (themeCtrl) {
         const ctrl = themeCtrl;
         runViewTransition(() => {
@@ -1301,7 +1347,7 @@ function mountApp(): void {
       state.presetId = null;
       syncPresetHighlight();
       syncBoardAndPieceSwatches();
-      renderBoard();
+      applyBoardTheme();
     });
 
     pieceSetGrid?.addEventListener('click', (event) => {
@@ -1313,7 +1359,7 @@ function mountApp(): void {
       state.presetId = null;
       syncPresetHighlight();
       syncBoardAndPieceSwatches();
-      renderBoard();
+      applyPieceSet();
     });
 
     const stopPosChoice = initPrettyChoice(document.getElementById('position-choice-group'), {

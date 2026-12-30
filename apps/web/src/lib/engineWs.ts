@@ -43,14 +43,67 @@ type ErrorListener = (msg: EngineErrorMessage) => void;
 class TripleEngineWsClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
+  private rafId: number | null = null;
   private seq = 0;
   private activeRequestId = '';
   private pendingAnalyzePayload: string | null = null;
+  private pendingEvalByLane = new Map<EngineLane, EngineEvalMessage>();
 
   private evalListeners = new Set<EvalListener>();
   private maiaListeners = new Set<MaiaListener>();
   private statusListeners = new Set<StatusListener>();
   private errorListeners = new Set<ErrorListener>();
+
+  private dispatchEval(payload: EngineEvalMessage): void {
+    if (payload.requestId && this.activeRequestId && payload.requestId !== this.activeRequestId) {
+      return;
+    }
+    for (const cb of this.evalListeners) cb(payload);
+  }
+
+  private cancelPendingFrames(lane?: EngineLane): void {
+    if (lane) {
+      this.pendingEvalByLane.delete(lane);
+      if (this.pendingEvalByLane.size === 0 && this.rafId !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+      return;
+    }
+    this.pendingEvalByLane.clear();
+    if (this.rafId !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  private scheduleEvalFrame(payload: EngineEvalMessage): void {
+    // Final depth / bestmove ALWAYS flushes immediately so status='idle' stays ordered
+    // and the final line never lags behind or gets overwritten by an earlier pending frame.
+    if (payload.done) {
+      this.cancelPendingFrames(payload.engine);
+      this.dispatchEval(payload);
+      return;
+    }
+
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      this.dispatchEval(payload);
+      return;
+    }
+
+    this.pendingEvalByLane.set(payload.engine, payload);
+    if (this.rafId !== null) return;
+
+    this.rafId = window.requestAnimationFrame(() => {
+      this.rafId = null;
+      if (this.pendingEvalByLane.size === 0) return;
+      const batch = [...this.pendingEvalByLane.values()];
+      this.pendingEvalByLane.clear();
+      for (const item of batch) {
+        this.dispatchEval(item);
+      }
+    });
+  }
 
   private connect(): void {
     if (typeof window === 'undefined') return;
@@ -84,7 +137,7 @@ class TripleEngineWsClient {
             done: Boolean(msg.done),
             data: msg.data as EngineEvaluation,
           };
-          for (const cb of this.evalListeners) cb(payload);
+          this.scheduleEvalFrame(payload);
           return;
         }
 
@@ -120,6 +173,7 @@ class TripleEngineWsClient {
 
     socket.onclose = () => {
       this.ws = null;
+      this.cancelPendingFrames();
       if (this.evalListeners.size > 0 || this.maiaListeners.size > 0) {
         if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
         this.reconnectTimer = window.setTimeout(() => {
@@ -144,6 +198,7 @@ class TripleEngineWsClient {
   analyze(req: AnalyzeEnginesRequest): string {
     const requestId = `req-${++this.seq}`;
     this.activeRequestId = requestId;
+    this.cancelPendingFrames();
     const payload = JSON.stringify({
       type: 'analyze',
       requestId,
@@ -162,6 +217,9 @@ class TripleEngineWsClient {
   stop(engine: 'stockfish' | 'lc0' | 'all' = 'all'): void {
     if (engine === 'all') {
       this.pendingAnalyzePayload = null;
+      this.cancelPendingFrames();
+    } else {
+      this.cancelPendingFrames(engine);
     }
     this.sendRaw(JSON.stringify({ type: 'stop', engine }));
   }
@@ -171,6 +229,9 @@ class TripleEngineWsClient {
     this.connect();
     return () => {
       this.evalListeners.delete(cb);
+      if (this.evalListeners.size === 0) {
+        this.cancelPendingFrames();
+      }
     };
   }
 

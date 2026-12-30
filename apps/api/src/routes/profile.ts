@@ -29,6 +29,12 @@ import {
   MEXICAN_ADULT_GUIDE,
 } from '../db/seeds/curriculum.js';
 import { getDb, touchDailyActivity } from '../db/sqlite.js';
+import {
+  getCachedProfile,
+  invalidateProfileCache,
+  invalidatePuzzleStatsCache,
+  setCachedProfile,
+} from '../utils/cache.js';
 import { sendApiError } from '../utils/http.js';
 
 function parseBoardPrefsJson(raw: unknown): Record<string, unknown> {
@@ -86,18 +92,25 @@ function mapProfile(row: Record<string, unknown>): UserProfile {
   };
 }
 
+function readProfileCached(): UserProfile {
+  const db = getDb();
+  const cached = getCachedProfile(db.dbPath);
+  if (cached) return cached;
+  const row = db.prepare('SELECT * FROM user_profile WHERE id = 1').get()!;
+  const mapped = mapProfile(row);
+  setCachedProfile(db.dbPath, mapped);
+  return mapped;
+}
+
 export async function registerProfileRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/profile', async () => {
-    const db = getDb();
-    const row = db.prepare('SELECT * FROM user_profile WHERE id = 1').get()!;
-    return mapProfile(row);
+    return readProfileCached();
   });
 
   app.patch('/api/profile', async (req, reply) => {
     const db = getDb();
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const existingRow = db.prepare('SELECT * FROM user_profile WHERE id = 1').get()!;
-    const current = mapProfile(existingRow);
+    const current = readProfileCached();
 
     const nextPrefs: BoardPreferences = {
       pieceSet: current.pieceSet,
@@ -272,15 +285,18 @@ export async function registerProfileRoutes(app: FastifyInstance): Promise<void>
 
     if (sets.length > 0) {
       db.prepare(`UPDATE user_profile SET ${sets.join(', ')} WHERE id = 1`).run(...vals);
+      invalidateProfileCache();
+      invalidatePuzzleStatsCache();
     }
     const row = db.prepare('SELECT * FROM user_profile WHERE id = 1').get()!;
-    return mapProfile(row);
+    const updated = mapProfile(row);
+    setCachedProfile(db.dbPath, updated);
+    return updated;
   });
 
   app.get('/api/dashboard', async () => {
     const db = getDb();
-    const profileRow = db.prepare('SELECT * FROM user_profile WHERE id = 1').get()!;
-    const profile = mapProfile(profileRow);
+    const profile = readProfileCached();
 
     const today = new Date().toISOString().slice(0, 10);
     const todayLog = (db.prepare('SELECT * FROM daily_logs WHERE date = ?').get(today) as
@@ -545,6 +561,8 @@ export async function registerProfileRoutes(app: FastifyInstance): Promise<void>
       SET estimated_elo = ?, tactical_rating = ?, stage = ?, diagnostic_completed = 1
       WHERE id = 1
     `).run(estimatedElo, estimatedElo, assignedStage);
+    invalidateProfileCache();
+    invalidatePuzzleStatsCache();
 
     touchDailyActivity(db, { study_minutes: 10 });
 

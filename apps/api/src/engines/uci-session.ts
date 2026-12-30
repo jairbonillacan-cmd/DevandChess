@@ -33,7 +33,9 @@ export interface UciSearchOptions {
   onUpdate?: (ev: EngineEvaluation) => void;
 }
 
-function parseUciInfoLine(line: string, fen: string): MultiPVLine | null {
+type RawMultiPVLine = Omit<MultiPVLine, 'pvSan'>;
+
+function parseUciInfoLine(line: string, isBlackToMove: boolean): RawMultiPVLine | null {
   if (!line.startsWith('info ')) return null;
   if (line.includes(' string ')) return null;
 
@@ -83,7 +85,6 @@ function parseUciInfoLine(line: string, fen: string): MultiPVLine | null {
   }
 
   // Normalize score & WDL universally to White's perspective
-  const isBlackToMove = fen.split(' ')[1] === 'b';
   if (isBlackToMove) {
     if (scoreCp !== undefined) scoreCp = -scoreCp;
     if (scoreMate !== undefined) scoreMate = -scoreMate;
@@ -100,7 +101,6 @@ function parseUciInfoLine(line: string, fen: string): MultiPVLine | null {
     scoreMate,
     wdl,
     pvUci: pvUci.slice(0, 14),
-    pvSan: uciListToSanList(fen, pvUci.slice(0, 14)),
   };
 }
 
@@ -329,15 +329,34 @@ export class UciSession {
       this.send('isready');
       await ready;
 
-      const lineMap = new Map<number, MultiPVLine>();
+      const isBlackToMove = fen.split(' ')[1] === 'b';
+      const lineMap = new Map<number, RawMultiPVLine>();
+      const sanCache = new Map<string, string[]>();
       let bestDepth = 0;
       let latestNodes = 0;
       let latestNps = 0;
       let lastEmitTs = 0;
-      const throttleMs = this.kind === 'lc0' ? 120 : 75;
+      let emitTimer: ReturnType<typeof setTimeout> | null = null;
+      const throttleMs = this.kind === 'lc0' ? 90 : 75;
+
+      const resolvePvSan = (pvUci: string[]): string[] => {
+        if (pvUci.length === 0) return [];
+        const key = pvUci.join(' ');
+        const cached = sanCache.get(key);
+        if (cached) return cached;
+        const computed = uciListToSanList(fen, pvUci);
+        if (sanCache.size > 128) sanCache.clear();
+        sanCache.set(key, computed);
+        return computed;
+      };
 
       const buildEval = (bestMoveUci?: string): EngineEvaluation => {
-        const lines = [...lineMap.values()].sort((a, b) => a.multipv - b.multipv);
+        const lines: MultiPVLine[] = [...lineMap.values()]
+          .sort((a, b) => a.multipv - b.multipv)
+          .map((raw) => ({
+            ...raw,
+            pvSan: resolvePvSan(raw.pvUci),
+          }));
         return {
           fen,
           depth: bestDepth,
@@ -353,10 +372,18 @@ export class UciSession {
 
       return new Promise<EngineEvaluation>((resolve) => {
         let settled = false;
+        const clearEmitTimer = () => {
+          if (emitTimer !== null) {
+            clearTimeout(emitTimer);
+            emitTimer = null;
+          }
+        };
+
         const timeoutMs = this.kind === 'lc0' ? 35000 : 30000;
         const timer = setTimeout(() => {
           if (settled) return;
           settled = true;
+          clearEmitTimer();
           this.lineListeners.delete(onLine);
           this.activeSearchCancel = null;
           this.send('stop');
@@ -367,6 +394,7 @@ export class UciSession {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
+          clearEmitTimer();
           this.lineListeners.delete(onLine);
           this.activeSearchCancel = null;
           const ev = buildEval(bestMove);
@@ -378,20 +406,37 @@ export class UciSession {
           finish();
         };
 
+        const scheduleUpdate = () => {
+          if (!opts.onUpdate || settled) return;
+          const now = Date.now();
+          const elapsed = now - lastEmitTs;
+          if (elapsed >= throttleMs && emitTimer === null) {
+            lastEmitTs = now;
+            opts.onUpdate(buildEval());
+            return;
+          }
+          if (emitTimer === null) {
+            emitTimer = setTimeout(
+              () => {
+                emitTimer = null;
+                if (settled || !opts.onUpdate) return;
+                lastEmitTs = Date.now();
+                opts.onUpdate(buildEval());
+              },
+              Math.max(1, throttleMs - elapsed)
+            );
+          }
+        };
+
         const onLine = (line: string) => {
           if (line.startsWith('info ')) {
-            const parsed = parseUciInfoLine(line, fen);
+            const parsed = parseUciInfoLine(line, isBlackToMove);
             if (parsed) {
               lineMap.set(parsed.multipv, parsed);
               if (parsed.depth > bestDepth) bestDepth = parsed.depth;
               if (parsed.nodes) latestNodes = parsed.nodes;
               if (parsed.nps) latestNps = parsed.nps;
-
-              const now = Date.now();
-              if (opts.onUpdate && now - lastEmitTs >= throttleMs) {
-                lastEmitTs = now;
-                opts.onUpdate(buildEval());
-              }
+              scheduleUpdate();
             }
           } else if (line.startsWith('bestmove ')) {
             const bestMove = line.split(/\s+/)[1];

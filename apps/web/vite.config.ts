@@ -21,5 +21,32 @@ export default defineConfig({
     target: 'esnext',
     outDir: 'dist',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('/node_modules/pdfjs-dist/')) {
+            return 'pdf-vendor';
+          }
+          if (
+            normalized.includes('/node_modules/chess.js/') ||
+            normalized.includes('/node_modules/chessground/')
+          ) {
+            return 'chess-vendor';
+          }
+          if (
+            normalized.includes('/vendor/devand-ui/') ||
+            normalized.includes('/node_modules/devand-ui/') ||
+            normalized.includes('/node_modules/lucide-solid/')
+          ) {
+            return 'ui-vendor';
+          }
+          if (normalized.includes('/node_modules/solid-js/')) {
+            return 'solid-vendor';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

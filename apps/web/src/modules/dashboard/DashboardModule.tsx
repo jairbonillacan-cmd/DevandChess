@@ -1,13 +1,13 @@
 import { Chess } from 'chess.js';
 import {
-  ArrowRight,
+  ArrowUpRight,
   CheckCircle2,
   Circle,
   Compass,
-  Flame,
   Microscope,
-  Palette,
   Play,
+  Radio,
+  RotateCcw,
   Sparkles,
   Swords,
   Target,
@@ -15,22 +15,17 @@ import {
 import { createMemo, createSignal, For, onMount, Show } from 'solid-js';
 import { ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { SkillRadar } from '../../components/charts/SkillRadar';
-import {
-  DuFlowGroup,
-  DuMatrixThinking,
-  DuPrettyChoice,
-  DuPrettyTabs,
-  DuRollingNumber,
-  DuTiltCard,
-} from '../../components/devand/DevandPrimitives';
+import { DuMatrixThinking, DuPrettyTabs, DuRollingNumber } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
 import { localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import {
   boardPrefs,
   loadProfile,
+  type NavDestination,
   type NavModule,
-  openCustomizeTab,
+  openInAnalysis,
+  prefetchDestination,
   setModule,
   showToast,
   updateProfile,
@@ -56,30 +51,6 @@ interface DashboardData {
     dailyGoalMinutes: 30 | 45 | 60;
     diagnosticCompleted: boolean;
     streakDays: number;
-  };
-  stageMeta?: {
-    stage: number;
-    title: string;
-    eloRange: string;
-    focus: string;
-    weeklySplit: {
-      tacticsPct: number;
-      sparringAndReviewPct: number;
-      endgamesPct: number;
-      openingsAndStrategyPct: number;
-    };
-  };
-  stageSummary?: {
-    stage: number;
-    title: string;
-    eloRange: string;
-    focus: string;
-    weeklySplit: {
-      tacticsPct: number;
-      sparringAndReviewPct: number;
-      endgamesPct: number;
-      openingsAndStrategyPct: number;
-    };
   };
   todayLog: {
     puzzles_solved?: number;
@@ -170,12 +141,82 @@ interface DiagnosticResult {
   }>;
 }
 
+interface StoredTabPreview {
+  title: string;
+  fen: string;
+  lastMove: [string, string] | null;
+  orientation: 'white' | 'black';
+  moveCount: number;
+  fromSavedTab: boolean;
+}
+
+const TABS_STORAGE_KEY = 'devandchess-analysis-tabs-v1';
+const CLASSIC_RUY_FEN = 'r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3';
+
+function readRecentAnalysisPreview(): StoredTabPreview {
+  try {
+    const raw = localStorage.getItem(TABS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        activeId?: string;
+        tabs?: Array<{
+          id?: string;
+          title?: string;
+          baseFen?: string;
+          currentPly?: number;
+          orientation?: 'white' | 'black';
+          moves?: Array<{ fen?: string; from?: string; to?: string }>;
+        }>;
+      };
+      const list = Array.isArray(parsed.tabs) ? parsed.tabs : [];
+      const active = list.find((item) => item.id === parsed.activeId) ?? list[0];
+      if (active) {
+        const moves = Array.isArray(active.moves) ? active.moves : [];
+        const ply = Math.max(0, Math.min(moves.length, Number(active.currentPly ?? moves.length)));
+        const current = ply > 0 ? moves[ply - 1] : null;
+        const fen = current?.fen || active.baseFen || '';
+        const hasRealPosition =
+          moves.length > 0 ||
+          (Boolean(active.baseFen) &&
+            active.baseFen !== 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+        if (hasRealPosition && fen) {
+          return {
+            title: active.title || 'Analysis 1',
+            fen,
+            lastMove: current?.from && current?.to ? [current.from, current.to] : null,
+            orientation: active.orientation === 'black' ? 'black' : 'white',
+            moveCount: moves.length,
+            fromSavedTab: true,
+          };
+        }
+      }
+    }
+  } catch {
+    // fallback to classic position
+  }
+
+  return {
+    title: 'Ruy Lopez · C60',
+    fen: CLASSIC_RUY_FEN,
+    lastMove: ['f1', 'b5'],
+    orientation: 'white',
+    moveCount: 5,
+    fromSavedTab: false,
+  };
+}
+
 export function DashboardModule() {
   const [tab, setTab] = createSignal<'overview' | 'plan' | 'diagnostic'>('overview');
   const [dash, setDash] = createSignal<DashboardData | null>(null);
   const [curriculum, setCurriculum] = createSignal<CurriculumData | null>(null);
   const [selectedStage, setSelectedStage] = createSignal<1 | 2 | 3 | 4>(1);
   const [loadError, setLoadError] = createSignal('');
+
+  const initialPreview = readRecentAnalysisPreview();
+  const [previewInfo] = createSignal<StoredTabPreview>(initialPreview);
+  const [previewFen, setPreviewFen] = createSignal(initialPreview.fen);
+  const [previewLast, setPreviewLast] = createSignal<[string, string] | null>(initialPreview.lastMove);
+  const [previewDirty, setPreviewDirty] = createSignal(false);
 
   const [diagQuestions, setDiagQuestions] = createSignal<DiagnosticQuestion[]>([]);
   const [diagIndex, setDiagIndex] = createSignal(0);
@@ -226,6 +267,32 @@ export function DashboardModule() {
         completed: l.completed ?? doneSet.has(l.id),
       }))
     );
+  };
+
+  const handleMiniBoardMove = (from: string, to: string, promo?: string) => {
+    const chess = new Chess(previewFen());
+    const mv = chess.move({ from, to, promotion: promo ?? 'q' });
+    if (!mv) return;
+    setPreviewFen(chess.fen());
+    setPreviewLast([mv.from, mv.to]);
+    setPreviewDirty(true);
+    playChessSound(
+      chess.inCheck() ? 'check' : mv.captured ? 'capture' : mv.san.startsWith('O-O') ? 'castle' : 'move',
+      boardPrefs().soundEnabled
+    );
+  };
+
+  const resumeInAnalyze = () => {
+    const info = previewInfo();
+    if (previewDirty() || !info.fromSavedTab) {
+      openInAnalysis({
+        fen: previewFen(),
+        title: previewDirty() ? tr('Quick Exploration', 'Exploración rápida') : info.title,
+        newTab: !info.fromSavedTab || previewDirty(),
+      });
+    } else {
+      setModule('analyze');
+    }
   };
 
   const startDiagnostic = async () => {
@@ -303,57 +370,57 @@ export function DashboardModule() {
       case 'daily-fsrs':
         return item.target > 0
           ? tr(`Spaced review (${item.target} due)`, `Repaso FSRS (${item.target} pendientes)`)
-          : tr('Spaced review (all caught up)', 'Repaso FSRS (al día)');
+          : tr('Spaced review (caught up)', 'Repaso FSRS (al día)');
       case 'daily-tactics':
-        return tr(
-          `Tactics & puzzles (${item.target} exercises)`,
-          `Táctica / Woodpecker (${item.target} ejercicios)`
-        );
+        return tr(`Tactics (${item.target} puzzles)`, `Táctica (${item.target} ejercicios)`);
       case 'daily-endgame':
         return tr(
-          `Endgame practice (${item.target} ${item.target === 1 ? 'position' : 'positions'})`,
-          `Práctica de finales (${item.target} ${item.target === 1 ? 'posición' : 'posiciones'})`
+          `Endgames (${item.target} ${item.target === 1 ? 'position' : 'positions'})`,
+          `Finales (${item.target} ${item.target === 1 ? 'posición' : 'posiciones'})`
         );
       case 'daily-sparring':
-        return tr('Play a focus game vs Maia-3 + review', '1 partida seria vs Maia-3 + revisión');
+        return tr('Focus game vs Maia-3 + review', 'Partida seria vs Maia-3 + revisión');
       default:
         return item.title;
     }
   };
 
-  const quickStartCards = createMemo(() => [
+  const quickActions = createMemo<
+    ReadonlyArray<{
+      id: string;
+      label: string;
+      icon: typeof Microscope;
+      prefetch: NavDestination;
+      onClick: () => void;
+    }>
+  >(() => [
     {
       id: 'analyze',
-      title: tr('Analyze a Game', 'Analizar partida'),
-      desc: tr(
-        'Open a clean board with Stockfish, Lc0, Maia-3, and an opening explorer.',
-        'Abre un tablero limpio con Stockfish, Lc0, Maia-3 y explorador de aperturas.'
-      ),
-      cta: tr('Open Analyze', 'Ir a Analizar'),
+      label: tr('New Analysis', 'Nuevo Análisis'),
       icon: Microscope,
+      prefetch: 'analyze',
       onClick: () => setModule('analyze'),
     },
     {
       id: 'play',
-      title: tr('Play a Game', 'Jugar una partida'),
-      desc: tr(
-        'Start a relaxed sparring match against human-like Maia-3 or Stockfish.',
-        'Empieza una partida tranquila contra Maia-3 humano o Stockfish.'
-      ),
-      cta: tr('Play Now', 'Jugar ahora'),
+      label: tr('Play Maia-3', 'Jugar Maia-3'),
       icon: Swords,
+      prefetch: 'play',
       onClick: () => setModule('play'),
     },
     {
       id: 'puzzles',
-      title: tr('Solve Puzzles', 'Resolver puzzles'),
-      desc: tr(
-        'Sharpen your tactics offline with adaptive puzzles, Woodpecker, or Storm.',
-        'Afina tu táctica sin conexión con puzzles adaptativos, Woodpecker o Storm.'
-      ),
-      cta: tr('Start Puzzles', 'Ir a Puzzles'),
+      label: tr('Solve Puzzles', 'Resolver Puzzles'),
       icon: Target,
+      prefetch: 'train',
       onClick: () => setModule('tactics'),
+    },
+    {
+      id: 'broadcasts',
+      label: tr('Live Broadcasts', 'Torneos en Vivo'),
+      icon: Radio,
+      prefetch: 'library',
+      onClick: () => setModule('broadcasts'),
     },
   ]);
 
@@ -367,28 +434,20 @@ export function DashboardModule() {
     <Show
       when={dash()}
       fallback={
-        <div class="content-box surface-container-low border-radius-24 padding-32 align-center justify-center">
+        <div class="content-box surface-container-low padding-32 align-center justify-center">
           <Show when={!loadError()} fallback={<p class="body-medium error-text">{loadError()}</p>}>
-            <DuMatrixThinking label={tr('Loading your chess studio...', 'Cargando tu estudio local...')} />
+            <DuMatrixThinking label={tr('Loading workspace…', 'Cargando espacio de trabajo…')} />
           </Show>
         </div>
       }
     >
       {(data) => (
-        <div class="space-y-6">
-          {/* Calm greeting + uncluttered view switcher */}
-          <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h2 class="headline-small on-background-text" style={{ margin: 0 }}>
-                {tr(`Welcome back${greetingName()}`, `Hola de nuevo${greetingName()}`)}
-              </h2>
-              <p class="body-medium on-surface-variant-text mt-1" style={{ margin: '4px 0 0' }}>
-                {tr(
-                  'Pick up a game, study a position, or solve a few puzzles at your own pace.',
-                  'Analiza una posición, juega una partida o resuelve puzzles a tu ritmo.'
-                )}
-              </p>
-            </div>
+        <div class="space-y-4">
+          {/* Compact Greeting + View Switcher (zero marketing subtitle) */}
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="title-large on-background-text" style={{ margin: 0, 'font-weight': '600' }}>
+              {tr(`Welcome back${greetingName()}`, `Hola de nuevo${greetingName()}`)}
+            </h2>
 
             <DuPrettyTabs
               size="sm"
@@ -405,211 +464,234 @@ export function DashboardModule() {
             />
           </div>
 
-          {/* ==================== TAB 1: CALM OVERVIEW ==================== */}
+          {/* ==================== TAB 1: CALM, AUTHENTIC HOME ==================== */}
           <Show when={tab() === 'overview'}>
-            <div class="space-y-6">
-              {/* 3 Clear Quick-Start Cards */}
-              <DuFlowGroup class="grid grid-cols-1 gap-4 md:grid-cols-3" stagger={50}>
-                <For each={quickStartCards()}>
-                  {(card) => {
-                    const Icon = card.icon;
+            <div class="space-y-4">
+              {/* Quick Launch Strip — 4 crisp hairline action buttons, zero marketing copy */}
+              <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <For each={quickActions()}>
+                  {(act) => {
+                    const Icon = act.icon;
                     return (
-                      <DuTiltCard
-                        class="padding-24 cursor-pointer flex flex-col justify-between gap-5"
-                        onClick={card.onClick}
+                      <button
+                        type="button"
+                        class="dc-quick-btn justify-between"
+                        onPointerEnter={() => prefetchDestination(act.prefetch)}
+                        onFocus={() => prefetchDestination(act.prefetch)}
+                        onClick={act.onClick}
                       >
-                        <div class="space-y-3">
-                          <div
-                            class="inline-flex h-10 w-10 items-center justify-center rounded-2xl"
-                            style={{
-                              background: 'var(--md-sys-color-primary-container)',
-                              color: 'var(--md-sys-color-on-primary-container)',
-                            }}
-                          >
-                            <Icon class="h-5 w-5" />
-                          </div>
-                          <div>
-                            <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                              {card.title}
-                            </h3>
-                            <p class="body-small on-surface-variant-text mt-1.5" style={{ margin: 0 }}>
-                              {card.desc}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div class="inline-flex items-center gap-1.5 label-large primary-text">
-                          <span>{card.cta}</span>
-                          <ArrowRight class="h-4 w-4" />
-                        </div>
-                      </DuTiltCard>
+                        <span class="inline-flex items-center gap-2 min-w-0">
+                          <Icon class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                          <span class="truncate">{act.label}</span>
+                        </span>
+                        <ArrowUpRight class="h-3.5 w-3.5 shrink-0 opacity-45" aria-hidden="true" />
+                      </button>
                     );
                   }}
                 </For>
-              </DuFlowGroup>
-
-              {/* Lightweight Progress Strip */}
-              <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <div class="content-box surface-container-low border-radius-20 padding-16 gap-4">
-                  <span class="body-small outline-text">{tr('Tactical rating', 'Rating táctico')}</span>
-                  <span class="headline-small on-surface-text tabular-nums">
-                    <DuRollingNumber value={data().profile.tacticalRating} />
-                  </span>
-                </div>
-
-                <div class="content-box surface-container-low border-radius-20 padding-16 gap-4">
-                  <span class="body-small outline-text">{tr('Puzzles today', 'Puzzles hoy')}</span>
-                  <span class="headline-small on-surface-text tabular-nums">
-                    <DuRollingNumber value={solvedToday()} />
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setModule('tactics')}
-                  class="content-box surface-container-low border-radius-20 padding-16 gap-4 text-left cursor-pointer transition-colors hover:bg-[var(--md-sys-color-surface-container)]"
-                  style={{ border: 'none' }}
-                >
-                  <span class="body-small outline-text">{tr('Due reviews', 'Repasos pendientes')}</span>
-                  <span class="headline-small on-surface-text tabular-nums">
-                    <DuRollingNumber value={dueFsrs()} />
-                  </span>
-                </button>
-
-                <div class="content-box surface-container-low border-radius-20 padding-16 gap-4">
-                  <span class="body-small outline-text">{tr('Daily streak', 'Racha diaria')}</span>
-                  <span class="headline-small on-surface-text inline-flex items-center gap-1.5 tabular-nums">
-                    <Flame class="h-5 w-5 primary-text" />
-                    <DuRollingNumber value={data().profile.streakDays} />
-                    <span class="title-small on-surface-variant-text">
-                      {data().profile.streakDays === 1 ? tr('day', 'día') : tr('days', 'días')}
-                    </span>
-                  </span>
-                </div>
               </div>
 
-              {/* Quiet Personalize + Optional Level Check row */}
-              <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                <div class="content-box surface-container-low border-radius-24 padding-20 justify-between gap-12 lg:col-span-7">
-                  <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                        {tr("Today's focus", 'Enfoque de hoy')}
-                      </h3>
-                      <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
-                        {tr(
-                          'A gentle checklist that adapts to your chosen daily pace.',
-                          'Una lista ligera adaptada al tiempo que quieras dedicar hoy.'
+              {/* Quiet Inline Stats Bar — factual, single hairline row, tabular-nums */}
+              <div class="dc-stats-bar">
+                <span class="inline-flex items-center gap-1.5">
+                  <span class="outline-text">{tr('Rating', 'Rating')}</span>
+                  <strong class="on-surface-text">
+                    {data().profile.tacticalRating.toLocaleString(localeTag())}
+                  </strong>
+                </span>
+                <span class="opacity-30" aria-hidden="true">
+                  ·
+                </span>
+                <span class="inline-flex items-center gap-1.5">
+                  <span class="outline-text">{tr('Streak', 'Racha')}</span>
+                  <strong class="on-surface-text">{data().profile.streakDays}d</strong>
+                </span>
+                <span class="opacity-30" aria-hidden="true">
+                  ·
+                </span>
+                <span class="inline-flex items-center gap-1.5">
+                  <span class="outline-text">{tr('Today', 'Hoy')}</span>
+                  <strong class="on-surface-text">
+                    {solvedToday()} {tr('puzzles', 'puzzles')}
+                  </strong>
+                </span>
+                <span class="opacity-30" aria-hidden="true">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onPointerEnter={() => prefetchDestination('train')}
+                  onClick={() => setModule('tactics')}
+                  class="inline-flex items-center gap-1.5 bg-transparent border-0 p-0 cursor-pointer text-inherit hover:underline"
+                >
+                  <span class="outline-text">{tr('Due reviews', 'Repasos pendientes')}</span>
+                  <strong class="primary-text">{dueFsrs().toLocaleString(localeTag())}</strong>
+                </button>
+              </div>
+
+              {/* Two Balanced Workspace Columns: Today's Practice + Jump Back In */}
+              <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+                {/* LEFT: Today's Practice — crisp hairline-divided rows, zero nested cards */}
+                <section
+                  class="content-box surface-container-low lg:col-span-7"
+                  style={{ padding: 0, gap: 0, overflow: 'hidden' }}
+                >
+                  <div
+                    class="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
+                    style={{ 'border-block-end': '1px solid var(--border-hairline)' }}
+                  >
+                    <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
+                      {tr("Today's Practice", 'Práctica de hoy')}
+                    </h3>
+
+                    <fieldset
+                      class="dc-toggle-group"
+                      aria-label={tr('Daily study pace', 'Ritmo diario de estudio')}
+                    >
+                      <For each={[30, 45, 60] as const}>
+                        {(mins) => (
+                          <button
+                            type="button"
+                            class="dc-toggle-chip tabular-nums"
+                            data-active={data().profile.dailyGoalMinutes === mins ? 'true' : 'false'}
+                            aria-pressed={data().profile.dailyGoalMinutes === mins ? 'true' : 'false'}
+                            onClick={() => void setGoalMinutes(mins)}
+                          >
+                            {mins}m
+                          </button>
                         )}
-                      </p>
-                    </div>
-                    <DuPrettyChoice
-                      ariaLabel={tr('Daily study goal', 'Meta diaria de estudio')}
-                      value={String(data().profile.dailyGoalMinutes)}
-                      onChange={(val) => void setGoalMinutes(Number(val) as 30 | 45 | 60)}
-                      options={[
-                        { id: '30', label: '30 min' },
-                        { id: '45', label: '45 min' },
-                        { id: '60', label: '60 min' },
-                      ]}
-                    />
+                      </For>
+                    </fieldset>
                   </div>
 
-                  <div class="simple-container direction-column gap-8">
+                  <div>
                     <For each={routineList().slice(0, 4)}>
                       {(item) => {
                         const pct = () =>
                           Math.min(100, Math.round((item.progress / Math.max(1, item.target)) * 100));
                         return (
-                          <div
-                            class="content-box background border-radius-16 padding-14 gap-8"
-                            style={{ padding: '14px' }}
-                          >
-                            <div class="flex items-center justify-between gap-3">
-                              <div class="flex items-center gap-2.5 min-w-0">
-                                <Show
-                                  when={item.done}
-                                  fallback={<Circle class="h-4 w-4 shrink-0 outline-text" />}
-                                >
-                                  <CheckCircle2
-                                    class="h-4 w-4 shrink-0"
-                                    style={{ color: 'var(--md-sys-color-success)' }}
+                          <div class="dc-list-row">
+                            <div class="flex min-w-0 flex-1 items-center gap-3">
+                              <Show
+                                when={item.done}
+                                fallback={<Circle class="h-4 w-4 shrink-0 outline-text" aria-hidden="true" />}
+                              >
+                                <CheckCircle2
+                                  class="h-4 w-4 shrink-0"
+                                  style={{ color: 'var(--md-sys-color-success)' }}
+                                  aria-hidden="true"
+                                />
+                              </Show>
+                              <div class="min-w-0 flex-1 space-y-1.5">
+                                <div class="flex items-center justify-between gap-2">
+                                  <span class="truncate label-medium on-surface-text">
+                                    {routineTitle(item)}
+                                  </span>
+                                  <span class="body-small outline-text tabular-nums shrink-0">
+                                    {Math.min(item.progress, item.target)}/{item.target} · {item.minutes}m
+                                  </span>
+                                </div>
+                                <div class="du-linear-progress" style={{ 'block-size': '3px' }}>
+                                  <div
+                                    class="du-linear-progress__bar"
+                                    style={{ 'inline-size': `${pct()}%` }}
                                   />
-                                </Show>
-                                <div class="min-w-0">
-                                  <div class="truncate label-large on-surface-text">{routineTitle(item)}</div>
-                                  <div class="body-small outline-text tabular-nums">
-                                    {item.minutes} min · {Math.min(item.progress, item.target)}/{item.target}
-                                  </div>
                                 </div>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => setModule(item.module)}
-                                class="style-7 slim rounded surface-container anim-ripple shrink-0"
-                              >
-                                <Play class="h-3 w-3" />
-                                <span>{tr('Start', 'Empezar')}</span>
-                              </button>
                             </div>
-                            <div class="du-linear-progress">
-                              <div class="du-linear-progress__bar" style={{ 'inline-size': `${pct()}%` }} />
-                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => setModule(item.module)}
+                              class="dc-tool-btn dc-tool-btn--compact shrink-0"
+                            >
+                              <Play class="h-3 w-3" aria-hidden="true" />
+                              <span>{tr('Start', 'Iniciar')}</span>
+                            </button>
                           </div>
                         );
                       }}
                     </For>
                   </div>
-                </div>
+                </section>
 
-                <div class="space-y-4 lg:col-span-5">
-                  <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
-                    <div class="flex items-start justify-between gap-3">
-                      <div>
-                        <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                          {tr('Make the board yours', 'Haz tuyo el tablero')}
+                {/* RIGHT: Jump Back In (real interactive mini board) + subtle Level Check row */}
+                <div class="space-y-3 lg:col-span-5">
+                  <section class="content-box surface-container-low gap-12" style={{ padding: '14px' }}>
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <h3 class="title-small on-surface-text truncate" style={{ margin: 0 }}>
+                          {tr('Jump Back In', 'Retomar análisis')}
                         </h3>
-                        <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                          {tr(
-                            'Try 6 one-click presets, 14 offline piece sets, 18 boards, and 19 color themes.',
-                            'Prueba 6 estilos en un clic, 14 sets de piezas offline, 18 tableros y 19 paletas.'
-                          )}
-                        </p>
+                        <div class="body-small outline-text truncate tabular-nums">
+                          {previewInfo().title}
+                          {previewInfo().fromSavedTab
+                            ? ` · ${previewInfo().moveCount} ${tr('ply', 'jug.')}`
+                            : ''}
+                        </div>
                       </div>
-                      <Palette class="h-5 w-5 shrink-0 primary-text" />
+
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <Show when={previewDirty()}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewFen(previewInfo().fen);
+                              setPreviewLast(previewInfo().lastMove);
+                              setPreviewDirty(false);
+                            }}
+                            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+                            aria-label={tr('Reset mini board', 'Restaurar tablero')}
+                            title={tr('Reset position', 'Restaurar posición')}
+                          >
+                            <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </Show>
+                        <button
+                          type="button"
+                          onPointerEnter={() => prefetchDestination('analyze')}
+                          onClick={resumeInAnalyze}
+                          class="style-7 slim rounded primary-container on-primary-container-text"
+                        >
+                          <span>{tr('Resume in Analyze', 'Abrir en Analizar')}</span>
+                          <ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openCustomizeTab('board')}
-                      class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple self-start"
-                    >
-                      <span>{tr('Open Customize', 'Abrir Personalizar')}</span>
-                      <ArrowRight class="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+
+                    <div class="flex justify-center">
+                      <ChessboardSolid
+                        fen={previewFen()}
+                        orientation={previewInfo().orientation}
+                        lastMove={previewLast()}
+                        onMove={handleMiniBoardMove}
+                        maxWidth={300}
+                      />
+                    </div>
+                  </section>
 
                   <Show when={!data().profile.diagnosticCompleted}>
-                    <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
-                      <div class="flex items-start justify-between gap-3">
-                        <div>
-                          <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                            {tr('Optional 3-minute level check', 'Evaluación opcional de 3 minutos')}
-                          </h3>
-                          <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                            {tr(
-                              'Solve 12 quick positions to tailor puzzle difficulty and suggested opponents.',
-                              'Resuelve 12 posiciones rápidas para ajustar tus puzzles y rivales sugeridos.'
-                            )}
-                          </p>
+                    <div
+                      class="content-box surface-container-low flex-row items-center justify-between gap-3"
+                      style={{ padding: '10px 14px' }}
+                    >
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <Sparkles class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                        <div class="min-w-0">
+                          <div class="label-medium on-surface-text truncate">
+                            {tr('Level Check', 'Evaluación de nivel')}
+                          </div>
+                          <div class="body-small outline-text truncate">
+                            {tr('12 positions · ~3 min', '12 posiciones · ~3 min')}
+                          </div>
                         </div>
-                        <Sparkles class="h-5 w-5 shrink-0 primary-text" />
                       </div>
                       <button
                         type="button"
                         onClick={() => void startDiagnostic()}
-                        class="style-7 slim rounded surface-container anim-ripple self-start"
+                        class="dc-tool-btn dc-tool-btn--compact shrink-0"
                       >
-                        <span>{tr('Start Level Check', 'Iniciar evaluación')}</span>
+                        {tr('Start', 'Iniciar')}
                       </button>
                     </div>
                   </Show>
@@ -620,125 +702,123 @@ export function DashboardModule() {
 
           {/* ==================== TAB 2: DAILY PLAN & 4-STAGE ROADMAP ==================== */}
           <Show when={tab() === 'plan'}>
-            <div class="space-y-6">
-              <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                <div class="content-box surface-container-low border-radius-24 padding-20 gap-12 lg:col-span-4">
-                  <div>
-                    <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                      {tr('Skill profile', 'Perfil de habilidades')}
-                    </h3>
-                    <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                      {tr(
-                        'Updated automatically from your puzzles, reviews, and endgames.',
-                        'Se actualiza con tus puzzles, repasos FSRS y finales.'
-                      )}
-                    </p>
-                  </div>
-                  <SkillRadar skills={data().skillRadar} />
-                  <div class="body-small outline-text tabular-nums text-center">
-                    {tr('Estimated level:', 'Nivel estimado:')}{' '}
-                    <strong class="on-surface-text">
-                      {data().profile.estimatedElo.toLocaleString(localeTag())} Elo
-                    </strong>{' '}
-                    · {tr('Endgames:', 'Finales:')} {data().counts?.completedEndgames ?? 0}/
-                    {data().counts?.totalEndgames ?? 32}
-                  </div>
+            <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div class="content-box surface-container-low gap-12 lg:col-span-4" style={{ padding: '16px' }}>
+                <div>
+                  <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
+                    {tr('Skill Profile', 'Perfil de habilidades')}
+                  </h3>
+                  <p class="body-small outline-text mt-0.5" style={{ margin: 0 }}>
+                    {tr(
+                      'Updated from puzzles, reviews and endgames.',
+                      'Actualizado con puzzles, repasos y finales.'
+                    )}
+                  </p>
                 </div>
+                <SkillRadar skills={data().skillRadar} />
+                <div class="body-small outline-text tabular-nums text-center">
+                  {tr('Estimated:', 'Estimado:')}{' '}
+                  <strong class="on-surface-text">
+                    {data().profile.estimatedElo.toLocaleString(localeTag())}&nbsp;Elo
+                  </strong>{' '}
+                  · {tr('Endgames:', 'Finales:')} {data().counts?.completedEndgames ?? 0}/
+                  {data().counts?.totalEndgames ?? 32}
+                </div>
+              </div>
 
-                <div class="space-y-4 lg:col-span-8">
-                  <Show when={curriculum()}>
-                    {(cur) => (
-                      <>
-                        <div
-                          class="du-stepper flex-wrap"
-                          role="tablist"
-                          aria-label={tr('Learning stages', 'Etapas de aprendizaje')}
-                        >
-                          <For each={cur().stages}>
-                            {(st) => {
-                              const stageLessons = () => allLessons().filter((l) => l.stage === st.stage);
-                              const doneCount = () => stageLessons().filter((l) => l.completed).length;
-                              const isActive = () => selectedStage() === st.stage;
-                              const isDone = () =>
-                                stageLessons().length > 0 && doneCount() === stageLessons().length;
-                              return (
+              <div class="space-y-3 lg:col-span-8">
+                <Show when={curriculum()}>
+                  {(cur) => (
+                    <>
+                      <div
+                        class="du-stepper flex-wrap"
+                        role="tablist"
+                        aria-label={tr('Learning stages', 'Etapas de aprendizaje')}
+                      >
+                        <For each={cur().stages}>
+                          {(st) => {
+                            const stageLessons = () => allLessons().filter((l) => l.stage === st.stage);
+                            const doneCount = () => stageLessons().filter((l) => l.completed).length;
+                            const isActive = () => selectedStage() === st.stage;
+                            const isDone = () =>
+                              stageLessons().length > 0 && doneCount() === stageLessons().length;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedStage(st.stage)}
+                                class={`du-step ${isActive() ? 'is-current' : isDone() ? 'is-done' : ''}`}
+                                aria-current={isActive() ? 'step' : undefined}
+                              >
+                                <span>
+                                  {tr('Stage', 'Etapa')} {st.stage}
+                                </span>
+                                <span class="tabular-nums">· {st.eloRange}</span>
+                                <span class="du-badge">
+                                  {doneCount()}/{stageLessons().length}
+                                </span>
+                              </button>
+                            );
+                          }}
+                        </For>
+                      </div>
+
+                      <div
+                        class="content-box surface-container-low"
+                        style={{ padding: 0, gap: 0, overflow: 'hidden' }}
+                      >
+                        <For each={allLessons().filter((l) => l.stage === selectedStage())}>
+                          {(lesson) => (
+                            <div class="dc-list-row">
+                              <div class="flex min-w-0 flex-1 items-start gap-2.5">
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedStage(st.stage)}
-                                  class={`du-step ${isActive() ? 'is-current' : isDone() ? 'is-done' : ''}`}
-                                  aria-current={isActive() ? 'step' : undefined}
+                                  onClick={() => void toggleLesson(lesson.id)}
+                                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
+                                  style={{ border: 'none' }}
+                                  aria-label={tr('Toggle lesson completed', 'Marcar lección completada')}
                                 >
-                                  <span>
-                                    {tr('Stage', 'Etapa')} {st.stage}
-                                  </span>
-                                  <span>· {st.eloRange}</span>
-                                  <span class="du-badge">
-                                    {doneCount()}/{stageLessons().length}
-                                  </span>
-                                </button>
-                              );
-                            }}
-                          </For>
-                        </div>
-
-                        <div class="simple-container direction-column gap-10">
-                          <For each={allLessons().filter((l) => l.stage === selectedStage())}>
-                            {(lesson) => (
-                              <div class="content-box surface-container-low border-radius-20 padding-16 gap-10">
-                                <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                                  <div class="flex items-start gap-3">
-                                    <button
-                                      type="button"
-                                      onClick={() => void toggleLesson(lesson.id)}
-                                      class="style-7 for-icon small rounded clear shrink-0"
-                                      aria-label={tr('Toggle lesson completed', 'Marcar lección completada')}
-                                    >
-                                      <Show
-                                        when={lesson.completed}
-                                        fallback={<Circle class="h-5 w-5 outline-text" />}
-                                      >
-                                        <CheckCircle2
-                                          class="h-5 w-5"
-                                          style={{ color: 'var(--md-sys-color-success)' }}
-                                        />
-                                      </Show>
-                                    </button>
-                                    <div>
-                                      <h4 class="title-small on-surface-text" style={{ margin: 0 }}>
-                                        {lesson.title}
-                                      </h4>
-                                      <p
-                                        class="body-small on-surface-variant-text mt-1"
-                                        style={{ margin: 0 }}
-                                      >
-                                        {lesson.summary}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => setModule(lesson.actionModule)}
-                                    class="style-7 slim rounded surface-container anim-ripple shrink-0"
+                                  <Show
+                                    when={lesson.completed}
+                                    fallback={<Circle class="h-4 w-4 outline-text" aria-hidden="true" />}
                                   >
-                                    <Compass class="h-3.5 w-3.5" />
-                                    <span>{tr('Open', 'Abrir')}</span>
-                                  </button>
+                                    <CheckCircle2
+                                      class="h-4 w-4"
+                                      style={{ color: 'var(--md-sys-color-success)' }}
+                                      aria-hidden="true"
+                                    />
+                                  </Show>
+                                </button>
+                                <div class="min-w-0">
+                                  <h4 class="label-large on-surface-text" style={{ margin: 0 }}>
+                                    {lesson.title}
+                                  </h4>
+                                  <p class="body-small outline-text mt-0.5" style={{ margin: 0 }}>
+                                    {lesson.summary}
+                                  </p>
                                 </div>
                               </div>
-                            )}
-                          </For>
-                        </div>
-                      </>
-                    )}
-                  </Show>
-                </div>
+                              <button
+                                type="button"
+                                onClick={() => setModule(lesson.actionModule)}
+                                class="dc-tool-btn dc-tool-btn--compact shrink-0"
+                              >
+                                <Compass class="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>{tr('Open', 'Abrir')}</span>
+                              </button>
+                            </div>
+                          )}
+                        </For>
+                      </div>
+                    </>
+                  )}
+                </Show>
               </div>
             </div>
           </Show>
 
           {/* ==================== TAB 3: LEVEL CHECK ==================== */}
           <Show when={tab() === 'diagnostic'}>
-            <div class="content-box surface-container-low border-radius-24 padding-20 gap-16">
+            <div class="content-box surface-container-low gap-16" style={{ padding: '16px' }}>
               <Show
                 when={diagResult()}
                 fallback={
@@ -749,7 +829,7 @@ export function DashboardModule() {
                         <button
                           type="button"
                           onClick={() => void startDiagnostic()}
-                          class="style-7 rounded primary-container on-primary-container-text variant-bright animation-spring-pop"
+                          class="style-7 rounded primary-container on-primary-container-text"
                         >
                           {tr('Start Level Check', 'Comenzar evaluación')}
                         </button>
@@ -766,7 +846,7 @@ export function DashboardModule() {
                               orientation={side()}
                               movableColor={side()}
                               onMove={(f, t, p) => void handleDiagnosticMove(f, t, p)}
-                              maxWidth={500}
+                              maxWidth={480}
                             />
                           </div>
                           <div class="space-y-4 lg:col-span-6">
@@ -775,10 +855,10 @@ export function DashboardModule() {
                                 {tr('Position', 'Posición')} {diagIndex() + 1} / {diagQuestions().length}
                               </span>
                               <span class="status-chip" data-tone="primary">
-                                ~{q().difficultyElo} Elo
+                                ~{q().difficultyElo}&nbsp;Elo
                               </span>
                             </div>
-                            <h3 class="headline-small on-surface-text" style={{ margin: 0 }}>
+                            <h3 class="title-large on-surface-text" style={{ margin: 0 }}>
                               {q().title}
                             </h3>
                             <p class="body-medium on-surface-variant-text">{q().prompt}</p>
@@ -792,8 +872,8 @@ export function DashboardModule() {
                             </div>
                             <p class="body-small outline-text">
                               {tr(
-                                'Play the best move directly on the board. No timer — take your time.',
-                                'Mueve la pieza directamente sobre el tablero. Sin reloj, calcula con calma.'
+                                'Play the best move directly on the board. Untimed.',
+                                'Mueve la pieza directamente sobre el tablero. Sin reloj.'
                               )}
                             </p>
                           </div>
@@ -807,16 +887,16 @@ export function DashboardModule() {
                   const items = () => res().details ?? res().breakdown ?? [];
                   const hits = () => res().correct ?? res().score ?? 0;
                   return (
-                    <div class="space-y-5">
+                    <div class="space-y-4">
                       <div class="flex flex-wrap items-center justify-between gap-4">
                         <div>
-                          <h3 class="headline-small on-surface-text" style={{ margin: 0 }}>
+                          <h3 class="title-large on-surface-text tabular-nums" style={{ margin: 0 }}>
                             {tr('Estimated level:', 'Nivel estimado:')}{' '}
                             <DuRollingNumber value={res().estimatedElo} /> Elo
                           </h3>
-                          <p class="body-medium on-surface-variant-text mt-1">
+                          <p class="body-small outline-text mt-1" style={{ margin: 0 }}>
                             {tr(
-                              `You solved ${hits()} of ${res().total} positions.`,
+                              `Solved ${hits()} of ${res().total} positions.`,
                               `Acertaste ${hits()} de ${res().total} posiciones.`
                             )}
                           </p>
@@ -825,32 +905,31 @@ export function DashboardModule() {
                           <button
                             type="button"
                             onClick={() => setTab('overview')}
-                            class="style-7 rounded primary-container on-primary-container-text variant-bright"
+                            class="style-7 slim rounded primary-container on-primary-container-text"
                           >
                             {tr('Back to Home', 'Volver al inicio')}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => void startDiagnostic()}
-                            class="style-7 rounded surface-container"
-                          >
+                          <button type="button" onClick={() => void startDiagnostic()} class="dc-tool-btn">
                             {tr('Retake', 'Repetir')}
                           </button>
                         </div>
                       </div>
 
-                      <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <div class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                         <For each={items()}>
                           {(d) => (
-                            <div class="content-box background border-radius-16 padding-12 gap-4">
+                            <div class="dc-row-card space-y-1">
                               <div class="flex items-center justify-between gap-2">
-                                <span class="label-large on-surface-text">{d.title}</span>
-                                <span class="status-chip" data-tone={d.correct ? 'success' : 'error'}>
+                                <span class="label-medium on-surface-text">{d.title}</span>
+                                <span
+                                  class="status-chip tabular-nums"
+                                  data-tone={d.correct ? 'success' : 'error'}
+                                >
                                   {d.correct ? tr('Correct', 'Correcto') : tr('Review', 'Reforzar')} ·{' '}
                                   {d.difficultyElo}
                                 </span>
                               </div>
-                              <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
+                              <p class="body-small outline-text" style={{ margin: 0 }}>
                                 {d.explanation}
                               </p>
                             </div>

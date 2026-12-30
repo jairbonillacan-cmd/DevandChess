@@ -4,198 +4,198 @@
    board themes and corner coordinates are never overridden.
    ========================================================================== */
 
-/* 1. Cburnett */
-.piece-set-cburnett .cg-wrap piece.king.white { background-image: url("/pieces/cburnett/wK.svg"); }
-.piece-set-cburnett .cg-wrap piece.queen.white { background-image: url("/pieces/cburnett/wQ.svg"); }
-.piece-set-cburnett .cg-wrap piece.rook.white { background-image: url("/pieces/cburnett/wR.svg"); }
-.piece-set-cburnett .cg-wrap piece.bishop.white { background-image: url("/pieces/cburnett/wB.svg"); }
-.piece-set-cburnett .cg-wrap piece.knight.white { background-image: url("/pieces/cburnett/wN.svg"); }
-.piece-set-cburnett .cg-wrap piece.pawn.white { background-image: url("/pieces/cburnett/wP.svg"); }
-.piece-set-cburnett .cg-wrap piece.king.black { background-image: url("/pieces/cburnett/bK.svg"); }
-.piece-set-cburnett .cg-wrap piece.queen.black { background-image: url("/pieces/cburnett/bQ.svg"); }
-.piece-set-cburnett .cg-wrap piece.rook.black { background-image: url("/pieces/cburnett/bR.svg"); }
-.piece-set-cburnett .cg-wrap piece.bishop.black { background-image: url("/pieces/cburnett/bB.svg"); }
-.piece-set-cburnett .cg-wrap piece.knight.black { background-image: url("/pieces/cburnett/bN.svg"); }
-.piece-set-cburnett .cg-wrap piece.pawn.black { background-image: url("/pieces/cburnett/bP.svg"); }
+/* 1. Cburnett (default fallback for all .cg-wrap boards + .piece-set-cburnett) */
+.cg-wrap piece.king.white { background-image: url("/pieces/cburnett/wK.svg"); }
+.cg-wrap piece.queen.white { background-image: url("/pieces/cburnett/wQ.svg"); }
+.cg-wrap piece.rook.white { background-image: url("/pieces/cburnett/wR.svg"); }
+.cg-wrap piece.bishop.white { background-image: url("/pieces/cburnett/wB.svg"); }
+.cg-wrap piece.knight.white { background-image: url("/pieces/cburnett/wN.svg"); }
+.cg-wrap piece.pawn.white { background-image: url("/pieces/cburnett/wP.svg"); }
+.cg-wrap piece.king.black { background-image: url("/pieces/cburnett/bK.svg"); }
+.cg-wrap piece.queen.black { background-image: url("/pieces/cburnett/bQ.svg"); }
+.cg-wrap piece.rook.black { background-image: url("/pieces/cburnett/bR.svg"); }
+.cg-wrap piece.bishop.black { background-image: url("/pieces/cburnett/bB.svg"); }
+.cg-wrap piece.knight.black { background-image: url("/pieces/cburnett/bN.svg"); }
+.cg-wrap piece.pawn.black { background-image: url("/pieces/cburnett/bP.svg"); }
 
 /* 2. Merida */
-.piece-set-merida .cg-wrap piece.king.white { background-image: url("/pieces/merida/wK.svg"); }
-.piece-set-merida .cg-wrap piece.queen.white { background-image: url("/pieces/merida/wQ.svg"); }
-.piece-set-merida .cg-wrap piece.rook.white { background-image: url("/pieces/merida/wR.svg"); }
-.piece-set-merida .cg-wrap piece.bishop.white { background-image: url("/pieces/merida/wB.svg"); }
-.piece-set-merida .cg-wrap piece.knight.white { background-image: url("/pieces/merida/wN.svg"); }
-.piece-set-merida .cg-wrap piece.pawn.white { background-image: url("/pieces/merida/wP.svg"); }
-.piece-set-merida .cg-wrap piece.king.black { background-image: url("/pieces/merida/bK.svg"); }
-.piece-set-merida .cg-wrap piece.queen.black { background-image: url("/pieces/merida/bQ.svg"); }
-.piece-set-merida .cg-wrap piece.rook.black { background-image: url("/pieces/merida/bR.svg"); }
-.piece-set-merida .cg-wrap piece.bishop.black { background-image: url("/pieces/merida/bB.svg"); }
-.piece-set-merida .cg-wrap piece.knight.black { background-image: url("/pieces/merida/bN.svg"); }
-.piece-set-merida .cg-wrap piece.pawn.black { background-image: url("/pieces/merida/bP.svg"); }
+.piece-set-merida piece.king.white { background-image: url("/pieces/merida/wK.svg"); }
+.piece-set-merida piece.queen.white { background-image: url("/pieces/merida/wQ.svg"); }
+.piece-set-merida piece.rook.white { background-image: url("/pieces/merida/wR.svg"); }
+.piece-set-merida piece.bishop.white { background-image: url("/pieces/merida/wB.svg"); }
+.piece-set-merida piece.knight.white { background-image: url("/pieces/merida/wN.svg"); }
+.piece-set-merida piece.pawn.white { background-image: url("/pieces/merida/wP.svg"); }
+.piece-set-merida piece.king.black { background-image: url("/pieces/merida/bK.svg"); }
+.piece-set-merida piece.queen.black { background-image: url("/pieces/merida/bQ.svg"); }
+.piece-set-merida piece.rook.black { background-image: url("/pieces/merida/bR.svg"); }
+.piece-set-merida piece.bishop.black { background-image: url("/pieces/merida/bB.svg"); }
+.piece-set-merida piece.knight.black { background-image: url("/pieces/merida/bN.svg"); }
+.piece-set-merida piece.pawn.black { background-image: url("/pieces/merida/bP.svg"); }
 
 /* 3. Alpha */
-.piece-set-alpha .cg-wrap piece.king.white { background-image: url("/pieces/alpha/wK.svg"); }
-.piece-set-alpha .cg-wrap piece.queen.white { background-image: url("/pieces/alpha/wQ.svg"); }
-.piece-set-alpha .cg-wrap piece.rook.white { background-image: url("/pieces/alpha/wR.svg"); }
-.piece-set-alpha .cg-wrap piece.bishop.white { background-image: url("/pieces/alpha/wB.svg"); }
-.piece-set-alpha .cg-wrap piece.knight.white { background-image: url("/pieces/alpha/wN.svg"); }
-.piece-set-alpha .cg-wrap piece.pawn.white { background-image: url("/pieces/alpha/wP.svg"); }
-.piece-set-alpha .cg-wrap piece.king.black { background-image: url("/pieces/alpha/bK.svg"); }
-.piece-set-alpha .cg-wrap piece.queen.black { background-image: url("/pieces/alpha/bQ.svg"); }
-.piece-set-alpha .cg-wrap piece.rook.black { background-image: url("/pieces/alpha/bR.svg"); }
-.piece-set-alpha .cg-wrap piece.bishop.black { background-image: url("/pieces/alpha/bB.svg"); }
-.piece-set-alpha .cg-wrap piece.knight.black { background-image: url("/pieces/alpha/bN.svg"); }
-.piece-set-alpha .cg-wrap piece.pawn.black { background-image: url("/pieces/alpha/bP.svg"); }
+.piece-set-alpha piece.king.white { background-image: url("/pieces/alpha/wK.svg"); }
+.piece-set-alpha piece.queen.white { background-image: url("/pieces/alpha/wQ.svg"); }
+.piece-set-alpha piece.rook.white { background-image: url("/pieces/alpha/wR.svg"); }
+.piece-set-alpha piece.bishop.white { background-image: url("/pieces/alpha/wB.svg"); }
+.piece-set-alpha piece.knight.white { background-image: url("/pieces/alpha/wN.svg"); }
+.piece-set-alpha piece.pawn.white { background-image: url("/pieces/alpha/wP.svg"); }
+.piece-set-alpha piece.king.black { background-image: url("/pieces/alpha/bK.svg"); }
+.piece-set-alpha piece.queen.black { background-image: url("/pieces/alpha/bQ.svg"); }
+.piece-set-alpha piece.rook.black { background-image: url("/pieces/alpha/bR.svg"); }
+.piece-set-alpha piece.bishop.black { background-image: url("/pieces/alpha/bB.svg"); }
+.piece-set-alpha piece.knight.black { background-image: url("/pieces/alpha/bN.svg"); }
+.piece-set-alpha piece.pawn.black { background-image: url("/pieces/alpha/bP.svg"); }
 
 /* 4. Staunty */
-.piece-set-staunty .cg-wrap piece.king.white { background-image: url("/pieces/staunty/wK.svg"); }
-.piece-set-staunty .cg-wrap piece.queen.white { background-image: url("/pieces/staunty/wQ.svg"); }
-.piece-set-staunty .cg-wrap piece.rook.white { background-image: url("/pieces/staunty/wR.svg"); }
-.piece-set-staunty .cg-wrap piece.bishop.white { background-image: url("/pieces/staunty/wB.svg"); }
-.piece-set-staunty .cg-wrap piece.knight.white { background-image: url("/pieces/staunty/wN.svg"); }
-.piece-set-staunty .cg-wrap piece.pawn.white { background-image: url("/pieces/staunty/wP.svg"); }
-.piece-set-staunty .cg-wrap piece.king.black { background-image: url("/pieces/staunty/bK.svg"); }
-.piece-set-staunty .cg-wrap piece.queen.black { background-image: url("/pieces/staunty/bQ.svg"); }
-.piece-set-staunty .cg-wrap piece.rook.black { background-image: url("/pieces/staunty/bR.svg"); }
-.piece-set-staunty .cg-wrap piece.bishop.black { background-image: url("/pieces/staunty/bB.svg"); }
-.piece-set-staunty .cg-wrap piece.knight.black { background-image: url("/pieces/staunty/bN.svg"); }
-.piece-set-staunty .cg-wrap piece.pawn.black { background-image: url("/pieces/staunty/bP.svg"); }
+.piece-set-staunty piece.king.white { background-image: url("/pieces/staunty/wK.svg"); }
+.piece-set-staunty piece.queen.white { background-image: url("/pieces/staunty/wQ.svg"); }
+.piece-set-staunty piece.rook.white { background-image: url("/pieces/staunty/wR.svg"); }
+.piece-set-staunty piece.bishop.white { background-image: url("/pieces/staunty/wB.svg"); }
+.piece-set-staunty piece.knight.white { background-image: url("/pieces/staunty/wN.svg"); }
+.piece-set-staunty piece.pawn.white { background-image: url("/pieces/staunty/wP.svg"); }
+.piece-set-staunty piece.king.black { background-image: url("/pieces/staunty/bK.svg"); }
+.piece-set-staunty piece.queen.black { background-image: url("/pieces/staunty/bQ.svg"); }
+.piece-set-staunty piece.rook.black { background-image: url("/pieces/staunty/bR.svg"); }
+.piece-set-staunty piece.bishop.black { background-image: url("/pieces/staunty/bB.svg"); }
+.piece-set-staunty piece.knight.black { background-image: url("/pieces/staunty/bN.svg"); }
+.piece-set-staunty piece.pawn.black { background-image: url("/pieces/staunty/bP.svg"); }
 
 /* 5. California */
-.piece-set-california .cg-wrap piece.king.white { background-image: url("/pieces/california/wK.svg"); }
-.piece-set-california .cg-wrap piece.queen.white { background-image: url("/pieces/california/wQ.svg"); }
-.piece-set-california .cg-wrap piece.rook.white { background-image: url("/pieces/california/wR.svg"); }
-.piece-set-california .cg-wrap piece.bishop.white { background-image: url("/pieces/california/wB.svg"); }
-.piece-set-california .cg-wrap piece.knight.white { background-image: url("/pieces/california/wN.svg"); }
-.piece-set-california .cg-wrap piece.pawn.white { background-image: url("/pieces/california/wP.svg"); }
-.piece-set-california .cg-wrap piece.king.black { background-image: url("/pieces/california/bK.svg"); }
-.piece-set-california .cg-wrap piece.queen.black { background-image: url("/pieces/california/bQ.svg"); }
-.piece-set-california .cg-wrap piece.rook.black { background-image: url("/pieces/california/bR.svg"); }
-.piece-set-california .cg-wrap piece.bishop.black { background-image: url("/pieces/california/bB.svg"); }
-.piece-set-california .cg-wrap piece.knight.black { background-image: url("/pieces/california/bN.svg"); }
-.piece-set-california .cg-wrap piece.pawn.black { background-image: url("/pieces/california/bP.svg"); }
+.piece-set-california piece.king.white { background-image: url("/pieces/california/wK.svg"); }
+.piece-set-california piece.queen.white { background-image: url("/pieces/california/wQ.svg"); }
+.piece-set-california piece.rook.white { background-image: url("/pieces/california/wR.svg"); }
+.piece-set-california piece.bishop.white { background-image: url("/pieces/california/wB.svg"); }
+.piece-set-california piece.knight.white { background-image: url("/pieces/california/wN.svg"); }
+.piece-set-california piece.pawn.white { background-image: url("/pieces/california/wP.svg"); }
+.piece-set-california piece.king.black { background-image: url("/pieces/california/bK.svg"); }
+.piece-set-california piece.queen.black { background-image: url("/pieces/california/bQ.svg"); }
+.piece-set-california piece.rook.black { background-image: url("/pieces/california/bR.svg"); }
+.piece-set-california piece.bishop.black { background-image: url("/pieces/california/bB.svg"); }
+.piece-set-california piece.knight.black { background-image: url("/pieces/california/bN.svg"); }
+.piece-set-california piece.pawn.black { background-image: url("/pieces/california/bP.svg"); }
 
 /* 6. Maestro */
-.piece-set-maestro .cg-wrap piece.king.white { background-image: url("/pieces/maestro/wK.svg"); }
-.piece-set-maestro .cg-wrap piece.queen.white { background-image: url("/pieces/maestro/wQ.svg"); }
-.piece-set-maestro .cg-wrap piece.rook.white { background-image: url("/pieces/maestro/wR.svg"); }
-.piece-set-maestro .cg-wrap piece.bishop.white { background-image: url("/pieces/maestro/wB.svg"); }
-.piece-set-maestro .cg-wrap piece.knight.white { background-image: url("/pieces/maestro/wN.svg"); }
-.piece-set-maestro .cg-wrap piece.pawn.white { background-image: url("/pieces/maestro/wP.svg"); }
-.piece-set-maestro .cg-wrap piece.king.black { background-image: url("/pieces/maestro/bK.svg"); }
-.piece-set-maestro .cg-wrap piece.queen.black { background-image: url("/pieces/maestro/bQ.svg"); }
-.piece-set-maestro .cg-wrap piece.rook.black { background-image: url("/pieces/maestro/bR.svg"); }
-.piece-set-maestro .cg-wrap piece.bishop.black { background-image: url("/pieces/maestro/bB.svg"); }
-.piece-set-maestro .cg-wrap piece.knight.black { background-image: url("/pieces/maestro/bN.svg"); }
-.piece-set-maestro .cg-wrap piece.pawn.black { background-image: url("/pieces/maestro/bP.svg"); }
+.piece-set-maestro piece.king.white { background-image: url("/pieces/maestro/wK.svg"); }
+.piece-set-maestro piece.queen.white { background-image: url("/pieces/maestro/wQ.svg"); }
+.piece-set-maestro piece.rook.white { background-image: url("/pieces/maestro/wR.svg"); }
+.piece-set-maestro piece.bishop.white { background-image: url("/pieces/maestro/wB.svg"); }
+.piece-set-maestro piece.knight.white { background-image: url("/pieces/maestro/wN.svg"); }
+.piece-set-maestro piece.pawn.white { background-image: url("/pieces/maestro/wP.svg"); }
+.piece-set-maestro piece.king.black { background-image: url("/pieces/maestro/bK.svg"); }
+.piece-set-maestro piece.queen.black { background-image: url("/pieces/maestro/bQ.svg"); }
+.piece-set-maestro piece.rook.black { background-image: url("/pieces/maestro/bR.svg"); }
+.piece-set-maestro piece.bishop.black { background-image: url("/pieces/maestro/bB.svg"); }
+.piece-set-maestro piece.knight.black { background-image: url("/pieces/maestro/bN.svg"); }
+.piece-set-maestro piece.pawn.black { background-image: url("/pieces/maestro/bP.svg"); }
 
 /* 7. Neo */
-.piece-set-neo .cg-wrap piece.king.white { background-image: url("/pieces/neo/wK.svg"); }
-.piece-set-neo .cg-wrap piece.queen.white { background-image: url("/pieces/neo/wQ.svg"); }
-.piece-set-neo .cg-wrap piece.rook.white { background-image: url("/pieces/neo/wR.svg"); }
-.piece-set-neo .cg-wrap piece.bishop.white { background-image: url("/pieces/neo/wB.svg"); }
-.piece-set-neo .cg-wrap piece.knight.white { background-image: url("/pieces/neo/wN.svg"); }
-.piece-set-neo .cg-wrap piece.pawn.white { background-image: url("/pieces/neo/wP.svg"); }
-.piece-set-neo .cg-wrap piece.king.black { background-image: url("/pieces/neo/bK.svg"); }
-.piece-set-neo .cg-wrap piece.queen.black { background-image: url("/pieces/neo/bQ.svg"); }
-.piece-set-neo .cg-wrap piece.rook.black { background-image: url("/pieces/neo/bR.svg"); }
-.piece-set-neo .cg-wrap piece.bishop.black { background-image: url("/pieces/neo/bB.svg"); }
-.piece-set-neo .cg-wrap piece.knight.black { background-image: url("/pieces/neo/bN.svg"); }
-.piece-set-neo .cg-wrap piece.pawn.black { background-image: url("/pieces/neo/bP.svg"); }
+.piece-set-neo piece.king.white { background-image: url("/pieces/neo/wK.svg"); }
+.piece-set-neo piece.queen.white { background-image: url("/pieces/neo/wQ.svg"); }
+.piece-set-neo piece.rook.white { background-image: url("/pieces/neo/wR.svg"); }
+.piece-set-neo piece.bishop.white { background-image: url("/pieces/neo/wB.svg"); }
+.piece-set-neo piece.knight.white { background-image: url("/pieces/neo/wN.svg"); }
+.piece-set-neo piece.pawn.white { background-image: url("/pieces/neo/wP.svg"); }
+.piece-set-neo piece.king.black { background-image: url("/pieces/neo/bK.svg"); }
+.piece-set-neo piece.queen.black { background-image: url("/pieces/neo/bQ.svg"); }
+.piece-set-neo piece.rook.black { background-image: url("/pieces/neo/bR.svg"); }
+.piece-set-neo piece.bishop.black { background-image: url("/pieces/neo/bB.svg"); }
+.piece-set-neo piece.knight.black { background-image: url("/pieces/neo/bN.svg"); }
+.piece-set-neo piece.pawn.black { background-image: url("/pieces/neo/bP.svg"); }
 
 /* 8. Cardinal */
-.piece-set-cardinal .cg-wrap piece.king.white { background-image: url("/pieces/cardinal/wK.svg"); }
-.piece-set-cardinal .cg-wrap piece.queen.white { background-image: url("/pieces/cardinal/wQ.svg"); }
-.piece-set-cardinal .cg-wrap piece.rook.white { background-image: url("/pieces/cardinal/wR.svg"); }
-.piece-set-cardinal .cg-wrap piece.bishop.white { background-image: url("/pieces/cardinal/wB.svg"); }
-.piece-set-cardinal .cg-wrap piece.knight.white { background-image: url("/pieces/cardinal/wN.svg"); }
-.piece-set-cardinal .cg-wrap piece.pawn.white { background-image: url("/pieces/cardinal/wP.svg"); }
-.piece-set-cardinal .cg-wrap piece.king.black { background-image: url("/pieces/cardinal/bK.svg"); }
-.piece-set-cardinal .cg-wrap piece.queen.black { background-image: url("/pieces/cardinal/bQ.svg"); }
-.piece-set-cardinal .cg-wrap piece.rook.black { background-image: url("/pieces/cardinal/bR.svg"); }
-.piece-set-cardinal .cg-wrap piece.bishop.black { background-image: url("/pieces/cardinal/bB.svg"); }
-.piece-set-cardinal .cg-wrap piece.knight.black { background-image: url("/pieces/cardinal/bN.svg"); }
-.piece-set-cardinal .cg-wrap piece.pawn.black { background-image: url("/pieces/cardinal/bP.svg"); }
+.piece-set-cardinal piece.king.white { background-image: url("/pieces/cardinal/wK.svg"); }
+.piece-set-cardinal piece.queen.white { background-image: url("/pieces/cardinal/wQ.svg"); }
+.piece-set-cardinal piece.rook.white { background-image: url("/pieces/cardinal/wR.svg"); }
+.piece-set-cardinal piece.bishop.white { background-image: url("/pieces/cardinal/wB.svg"); }
+.piece-set-cardinal piece.knight.white { background-image: url("/pieces/cardinal/wN.svg"); }
+.piece-set-cardinal piece.pawn.white { background-image: url("/pieces/cardinal/wP.svg"); }
+.piece-set-cardinal piece.king.black { background-image: url("/pieces/cardinal/bK.svg"); }
+.piece-set-cardinal piece.queen.black { background-image: url("/pieces/cardinal/bQ.svg"); }
+.piece-set-cardinal piece.rook.black { background-image: url("/pieces/cardinal/bR.svg"); }
+.piece-set-cardinal piece.bishop.black { background-image: url("/pieces/cardinal/bB.svg"); }
+.piece-set-cardinal piece.knight.black { background-image: url("/pieces/cardinal/bN.svg"); }
+.piece-set-cardinal piece.pawn.black { background-image: url("/pieces/cardinal/bP.svg"); }
 
 /* 9. Fresca */
-.piece-set-fresca .cg-wrap piece.king.white { background-image: url("/pieces/fresca/wK.svg"); }
-.piece-set-fresca .cg-wrap piece.queen.white { background-image: url("/pieces/fresca/wQ.svg"); }
-.piece-set-fresca .cg-wrap piece.rook.white { background-image: url("/pieces/fresca/wR.svg"); }
-.piece-set-fresca .cg-wrap piece.bishop.white { background-image: url("/pieces/fresca/wB.svg"); }
-.piece-set-fresca .cg-wrap piece.knight.white { background-image: url("/pieces/fresca/wN.svg"); }
-.piece-set-fresca .cg-wrap piece.pawn.white { background-image: url("/pieces/fresca/wP.svg"); }
-.piece-set-fresca .cg-wrap piece.king.black { background-image: url("/pieces/fresca/bK.svg"); }
-.piece-set-fresca .cg-wrap piece.queen.black { background-image: url("/pieces/fresca/bQ.svg"); }
-.piece-set-fresca .cg-wrap piece.rook.black { background-image: url("/pieces/fresca/bR.svg"); }
-.piece-set-fresca .cg-wrap piece.bishop.black { background-image: url("/pieces/fresca/bB.svg"); }
-.piece-set-fresca .cg-wrap piece.knight.black { background-image: url("/pieces/fresca/bN.svg"); }
-.piece-set-fresca .cg-wrap piece.pawn.black { background-image: url("/pieces/fresca/bP.svg"); }
+.piece-set-fresca piece.king.white { background-image: url("/pieces/fresca/wK.svg"); }
+.piece-set-fresca piece.queen.white { background-image: url("/pieces/fresca/wQ.svg"); }
+.piece-set-fresca piece.rook.white { background-image: url("/pieces/fresca/wR.svg"); }
+.piece-set-fresca piece.bishop.white { background-image: url("/pieces/fresca/wB.svg"); }
+.piece-set-fresca piece.knight.white { background-image: url("/pieces/fresca/wN.svg"); }
+.piece-set-fresca piece.pawn.white { background-image: url("/pieces/fresca/wP.svg"); }
+.piece-set-fresca piece.king.black { background-image: url("/pieces/fresca/bK.svg"); }
+.piece-set-fresca piece.queen.black { background-image: url("/pieces/fresca/bQ.svg"); }
+.piece-set-fresca piece.rook.black { background-image: url("/pieces/fresca/bR.svg"); }
+.piece-set-fresca piece.bishop.black { background-image: url("/pieces/fresca/bB.svg"); }
+.piece-set-fresca piece.knight.black { background-image: url("/pieces/fresca/bN.svg"); }
+.piece-set-fresca piece.pawn.black { background-image: url("/pieces/fresca/bP.svg"); }
 
 /* 10. Tatiana */
-.piece-set-tatiana .cg-wrap piece.king.white { background-image: url("/pieces/tatiana/wK.svg"); }
-.piece-set-tatiana .cg-wrap piece.queen.white { background-image: url("/pieces/tatiana/wQ.svg"); }
-.piece-set-tatiana .cg-wrap piece.rook.white { background-image: url("/pieces/tatiana/wR.svg"); }
-.piece-set-tatiana .cg-wrap piece.bishop.white { background-image: url("/pieces/tatiana/wB.svg"); }
-.piece-set-tatiana .cg-wrap piece.knight.white { background-image: url("/pieces/tatiana/wN.svg"); }
-.piece-set-tatiana .cg-wrap piece.pawn.white { background-image: url("/pieces/tatiana/wP.svg"); }
-.piece-set-tatiana .cg-wrap piece.king.black { background-image: url("/pieces/tatiana/bK.svg"); }
-.piece-set-tatiana .cg-wrap piece.queen.black { background-image: url("/pieces/tatiana/bQ.svg"); }
-.piece-set-tatiana .cg-wrap piece.rook.black { background-image: url("/pieces/tatiana/bR.svg"); }
-.piece-set-tatiana .cg-wrap piece.bishop.black { background-image: url("/pieces/tatiana/bB.svg"); }
-.piece-set-tatiana .cg-wrap piece.knight.black { background-image: url("/pieces/tatiana/bN.svg"); }
-.piece-set-tatiana .cg-wrap piece.pawn.black { background-image: url("/pieces/tatiana/bP.svg"); }
+.piece-set-tatiana piece.king.white { background-image: url("/pieces/tatiana/wK.svg"); }
+.piece-set-tatiana piece.queen.white { background-image: url("/pieces/tatiana/wQ.svg"); }
+.piece-set-tatiana piece.rook.white { background-image: url("/pieces/tatiana/wR.svg"); }
+.piece-set-tatiana piece.bishop.white { background-image: url("/pieces/tatiana/wB.svg"); }
+.piece-set-tatiana piece.knight.white { background-image: url("/pieces/tatiana/wN.svg"); }
+.piece-set-tatiana piece.pawn.white { background-image: url("/pieces/tatiana/wP.svg"); }
+.piece-set-tatiana piece.king.black { background-image: url("/pieces/tatiana/bK.svg"); }
+.piece-set-tatiana piece.queen.black { background-image: url("/pieces/tatiana/bQ.svg"); }
+.piece-set-tatiana piece.rook.black { background-image: url("/pieces/tatiana/bR.svg"); }
+.piece-set-tatiana piece.bishop.black { background-image: url("/pieces/tatiana/bB.svg"); }
+.piece-set-tatiana piece.knight.black { background-image: url("/pieces/tatiana/bN.svg"); }
+.piece-set-tatiana piece.pawn.black { background-image: url("/pieces/tatiana/bP.svg"); }
 
 /* 11. Governor */
-.piece-set-governor .cg-wrap piece.king.white { background-image: url("/pieces/governor/wK.svg"); }
-.piece-set-governor .cg-wrap piece.queen.white { background-image: url("/pieces/governor/wQ.svg"); }
-.piece-set-governor .cg-wrap piece.rook.white { background-image: url("/pieces/governor/wR.svg"); }
-.piece-set-governor .cg-wrap piece.bishop.white { background-image: url("/pieces/governor/wB.svg"); }
-.piece-set-governor .cg-wrap piece.knight.white { background-image: url("/pieces/governor/wN.svg"); }
-.piece-set-governor .cg-wrap piece.pawn.white { background-image: url("/pieces/governor/wP.svg"); }
-.piece-set-governor .cg-wrap piece.king.black { background-image: url("/pieces/governor/bK.svg"); }
-.piece-set-governor .cg-wrap piece.queen.black { background-image: url("/pieces/governor/bQ.svg"); }
-.piece-set-governor .cg-wrap piece.rook.black { background-image: url("/pieces/governor/bR.svg"); }
-.piece-set-governor .cg-wrap piece.bishop.black { background-image: url("/pieces/governor/bB.svg"); }
-.piece-set-governor .cg-wrap piece.knight.black { background-image: url("/pieces/governor/bN.svg"); }
-.piece-set-governor .cg-wrap piece.pawn.black { background-image: url("/pieces/governor/bP.svg"); }
+.piece-set-governor piece.king.white { background-image: url("/pieces/governor/wK.svg"); }
+.piece-set-governor piece.queen.white { background-image: url("/pieces/governor/wQ.svg"); }
+.piece-set-governor piece.rook.white { background-image: url("/pieces/governor/wR.svg"); }
+.piece-set-governor piece.bishop.white { background-image: url("/pieces/governor/wB.svg"); }
+.piece-set-governor piece.knight.white { background-image: url("/pieces/governor/wN.svg"); }
+.piece-set-governor piece.pawn.white { background-image: url("/pieces/governor/wP.svg"); }
+.piece-set-governor piece.king.black { background-image: url("/pieces/governor/bK.svg"); }
+.piece-set-governor piece.queen.black { background-image: url("/pieces/governor/bQ.svg"); }
+.piece-set-governor piece.rook.black { background-image: url("/pieces/governor/bR.svg"); }
+.piece-set-governor piece.bishop.black { background-image: url("/pieces/governor/bB.svg"); }
+.piece-set-governor piece.knight.black { background-image: url("/pieces/governor/bN.svg"); }
+.piece-set-governor piece.pawn.black { background-image: url("/pieces/governor/bP.svg"); }
 
 /* 12. Dubrovny */
-.piece-set-dubrovny .cg-wrap piece.king.white { background-image: url("/pieces/dubrovny/wK.svg"); }
-.piece-set-dubrovny .cg-wrap piece.queen.white { background-image: url("/pieces/dubrovny/wQ.svg"); }
-.piece-set-dubrovny .cg-wrap piece.rook.white { background-image: url("/pieces/dubrovny/wR.svg"); }
-.piece-set-dubrovny .cg-wrap piece.bishop.white { background-image: url("/pieces/dubrovny/wB.svg"); }
-.piece-set-dubrovny .cg-wrap piece.knight.white { background-image: url("/pieces/dubrovny/wN.svg"); }
-.piece-set-dubrovny .cg-wrap piece.pawn.white { background-image: url("/pieces/dubrovny/wP.svg"); }
-.piece-set-dubrovny .cg-wrap piece.king.black { background-image: url("/pieces/dubrovny/bK.svg"); }
-.piece-set-dubrovny .cg-wrap piece.queen.black { background-image: url("/pieces/dubrovny/bQ.svg"); }
-.piece-set-dubrovny .cg-wrap piece.rook.black { background-image: url("/pieces/dubrovny/bR.svg"); }
-.piece-set-dubrovny .cg-wrap piece.bishop.black { background-image: url("/pieces/dubrovny/bB.svg"); }
-.piece-set-dubrovny .cg-wrap piece.knight.black { background-image: url("/pieces/dubrovny/bN.svg"); }
-.piece-set-dubrovny .cg-wrap piece.pawn.black { background-image: url("/pieces/dubrovny/bP.svg"); }
+.piece-set-dubrovny piece.king.white { background-image: url("/pieces/dubrovny/wK.svg"); }
+.piece-set-dubrovny piece.queen.white { background-image: url("/pieces/dubrovny/wQ.svg"); }
+.piece-set-dubrovny piece.rook.white { background-image: url("/pieces/dubrovny/wR.svg"); }
+.piece-set-dubrovny piece.bishop.white { background-image: url("/pieces/dubrovny/wB.svg"); }
+.piece-set-dubrovny piece.knight.white { background-image: url("/pieces/dubrovny/wN.svg"); }
+.piece-set-dubrovny piece.pawn.white { background-image: url("/pieces/dubrovny/wP.svg"); }
+.piece-set-dubrovny piece.king.black { background-image: url("/pieces/dubrovny/bK.svg"); }
+.piece-set-dubrovny piece.queen.black { background-image: url("/pieces/dubrovny/bQ.svg"); }
+.piece-set-dubrovny piece.rook.black { background-image: url("/pieces/dubrovny/bR.svg"); }
+.piece-set-dubrovny piece.bishop.black { background-image: url("/pieces/dubrovny/bB.svg"); }
+.piece-set-dubrovny piece.knight.black { background-image: url("/pieces/dubrovny/bN.svg"); }
+.piece-set-dubrovny piece.pawn.black { background-image: url("/pieces/dubrovny/bP.svg"); }
 
 /* 13. Kosal */
-.piece-set-kosal .cg-wrap piece.king.white { background-image: url("/pieces/kosal/wK.svg"); }
-.piece-set-kosal .cg-wrap piece.queen.white { background-image: url("/pieces/kosal/wQ.svg"); }
-.piece-set-kosal .cg-wrap piece.rook.white { background-image: url("/pieces/kosal/wR.svg"); }
-.piece-set-kosal .cg-wrap piece.bishop.white { background-image: url("/pieces/kosal/wB.svg"); }
-.piece-set-kosal .cg-wrap piece.knight.white { background-image: url("/pieces/kosal/wN.svg"); }
-.piece-set-kosal .cg-wrap piece.pawn.white { background-image: url("/pieces/kosal/wP.svg"); }
-.piece-set-kosal .cg-wrap piece.king.black { background-image: url("/pieces/kosal/bK.svg"); }
-.piece-set-kosal .cg-wrap piece.queen.black { background-image: url("/pieces/kosal/bQ.svg"); }
-.piece-set-kosal .cg-wrap piece.rook.black { background-image: url("/pieces/kosal/bR.svg"); }
-.piece-set-kosal .cg-wrap piece.bishop.black { background-image: url("/pieces/kosal/bB.svg"); }
-.piece-set-kosal .cg-wrap piece.knight.black { background-image: url("/pieces/kosal/bN.svg"); }
-.piece-set-kosal .cg-wrap piece.pawn.black { background-image: url("/pieces/kosal/bP.svg"); }
+.piece-set-kosal piece.king.white { background-image: url("/pieces/kosal/wK.svg"); }
+.piece-set-kosal piece.queen.white { background-image: url("/pieces/kosal/wQ.svg"); }
+.piece-set-kosal piece.rook.white { background-image: url("/pieces/kosal/wR.svg"); }
+.piece-set-kosal piece.bishop.white { background-image: url("/pieces/kosal/wB.svg"); }
+.piece-set-kosal piece.knight.white { background-image: url("/pieces/kosal/wN.svg"); }
+.piece-set-kosal piece.pawn.white { background-image: url("/pieces/kosal/wP.svg"); }
+.piece-set-kosal piece.king.black { background-image: url("/pieces/kosal/bK.svg"); }
+.piece-set-kosal piece.queen.black { background-image: url("/pieces/kosal/bQ.svg"); }
+.piece-set-kosal piece.rook.black { background-image: url("/pieces/kosal/bR.svg"); }
+.piece-set-kosal piece.bishop.black { background-image: url("/pieces/kosal/bB.svg"); }
+.piece-set-kosal piece.knight.black { background-image: url("/pieces/kosal/bN.svg"); }
+.piece-set-kosal piece.pawn.black { background-image: url("/pieces/kosal/bP.svg"); }
 
 /* 14. Companion */
-.piece-set-companion .cg-wrap piece.king.white { background-image: url("/pieces/companion/wK.svg"); }
-.piece-set-companion .cg-wrap piece.queen.white { background-image: url("/pieces/companion/wQ.svg"); }
-.piece-set-companion .cg-wrap piece.rook.white { background-image: url("/pieces/companion/wR.svg"); }
-.piece-set-companion .cg-wrap piece.bishop.white { background-image: url("/pieces/companion/wB.svg"); }
-.piece-set-companion .cg-wrap piece.knight.white { background-image: url("/pieces/companion/wN.svg"); }
-.piece-set-companion .cg-wrap piece.pawn.white { background-image: url("/pieces/companion/wP.svg"); }
-.piece-set-companion .cg-wrap piece.king.black { background-image: url("/pieces/companion/bK.svg"); }
-.piece-set-companion .cg-wrap piece.queen.black { background-image: url("/pieces/companion/bQ.svg"); }
-.piece-set-companion .cg-wrap piece.rook.black { background-image: url("/pieces/companion/bR.svg"); }
-.piece-set-companion .cg-wrap piece.bishop.black { background-image: url("/pieces/companion/bB.svg"); }
-.piece-set-companion .cg-wrap piece.knight.black { background-image: url("/pieces/companion/bN.svg"); }
-.piece-set-companion .cg-wrap piece.pawn.black { background-image: url("/pieces/companion/bP.svg"); }
+.piece-set-companion piece.king.white { background-image: url("/pieces/companion/wK.svg"); }
+.piece-set-companion piece.queen.white { background-image: url("/pieces/companion/wQ.svg"); }
+.piece-set-companion piece.rook.white { background-image: url("/pieces/companion/wR.svg"); }
+.piece-set-companion piece.bishop.white { background-image: url("/pieces/companion/wB.svg"); }
+.piece-set-companion piece.knight.white { background-image: url("/pieces/companion/wN.svg"); }
+.piece-set-companion piece.pawn.white { background-image: url("/pieces/companion/wP.svg"); }
+.piece-set-companion piece.king.black { background-image: url("/pieces/companion/bK.svg"); }
+.piece-set-companion piece.queen.black { background-image: url("/pieces/companion/bQ.svg"); }
+.piece-set-companion piece.rook.black { background-image: url("/pieces/companion/bR.svg"); }
+.piece-set-companion piece.bishop.black { background-image: url("/pieces/companion/bB.svg"); }
+.piece-set-companion piece.knight.black { background-image: url("/pieces/companion/bN.svg"); }
+.piece-set-companion piece.pawn.black { background-image: url("/pieces/companion/bP.svg"); }

@@ -1,6 +1,6 @@
-import type { BoardAnimMs, BoardCoords, BoardRadius } from '@escaque/shared';
+import type { BoardAnimMs, BoardCoords, BoardRadius, PieceSet } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { RotateCcw, Sparkles, Volume2 } from 'lucide-solid';
+import { RotateCcw, Volume2 } from 'lucide-solid';
 import { createMemo, createSignal, For } from 'solid-js';
 import {
   BOARD_THEME_CATALOG,
@@ -8,7 +8,6 @@ import {
   CURATED_PRESETS,
   getBoardThemeLabel,
   getBoardThemeMeta,
-  getPieceSetSubtitle,
   PIECE_SET_CATALOG,
   pieceSvgUrl,
 } from '../../lib/boardPrefs';
@@ -23,7 +22,7 @@ import {
   showToast,
   updateBoardPrefs,
 } from '../../store/appStore';
-import { DuHoldConfirmButton, DuPrettyChoice, DuSwitch } from '../devand/DevandPrimitives';
+import { DuHoldConfirmButton, DuSwitch } from '../devand/DevandPrimitives';
 import { ChessboardSolid } from './ChessboardSolid';
 
 export interface BoardStudioProps {
@@ -31,6 +30,34 @@ export interface BoardStudioProps {
 }
 
 const PREVIEW_FEN = 'r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w KQ - 4 8';
+
+/** Concise 1-2 word descriptors guaranteed never to clip at any viewport width */
+const PIECE_SET_TAGS: Record<PieceSet, { en: string; es: string }> = {
+  cburnett: { en: 'Tournament', es: 'Torneo' },
+  cardinal: { en: 'Modern', es: 'Moderno' },
+  merida: { en: 'Editorial', es: 'Editorial' },
+  fresca: { en: 'Balanced', es: 'Equilibrado' },
+  maestro: { en: 'Sculpted', es: 'Esculpido' },
+  tatiana: { en: 'Classical', es: 'Clásico' },
+  staunty: { en: '3D Relief', es: 'Relieve 3D' },
+  alpha: { en: 'Contrast', es: 'Contraste' },
+  california: { en: 'Club', es: 'Club' },
+  neo: { en: 'Minimal', es: 'Minimal' },
+  governor: { en: 'Bold', es: 'Sólido' },
+  dubrovny: { en: 'Vintage', es: 'Vintage' },
+  kosal: { en: 'Flat', es: 'Plano' },
+  companion: { en: 'Rounded', es: 'Suave' },
+};
+
+/** Short single-row preset titles & compact mode tags so all 6 fit cleanly in 1 row */
+const PRESET_SHORT: Record<string, { en: string; es: string; tagEn: string; tagEs: string }> = {
+  'nordic-ice': { en: 'Nordic Ice', es: 'Hielo Azul', tagEn: 'Dark', tagEs: 'Oscuro' },
+  'tournament-classic': { en: 'Tournament', es: 'Torneo', tagEn: 'Dark', tagEs: 'Oscuro' },
+  'warm-walnut': { en: 'Warm Walnut', es: 'Nogal', tagEn: 'Light', tagEs: 'Claro' },
+  'midnight-studio': { en: 'Midnight', es: 'Nocturno', tagEn: 'Dark', tagEs: 'Oscuro' },
+  'editorial-linen': { en: 'Linen', es: 'Lino', tagEn: 'Light', tagEs: 'Claro' },
+  'royal-indigo': { en: 'Royal Indigo', es: 'Índigo', tagEn: 'Dark', tagEs: 'Oscuro' },
+};
 
 export function BoardStudio(props: BoardStudioProps) {
   const [previewFen, setPreviewFen] = createSignal(PREVIEW_FEN);
@@ -43,11 +70,11 @@ export function BoardStudio(props: BoardStudioProps) {
     { id: 'hidden', label: tr('Hidden', 'Ocultas') },
   ]);
 
-  const animOptions = createMemo<ReadonlyArray<{ id: string; label: string }>>(() => [
-    { id: '0', label: tr('Instant', 'Instant.') },
-    { id: '100', label: tr('Fast', 'Rápida') },
-    { id: '180', label: tr('Smooth', 'Suave') },
-    { id: '280', label: tr('Calm', 'Pausada') },
+  const animOptions = createMemo<ReadonlyArray<{ id: BoardAnimMs; label: string }>>(() => [
+    { id: 0, label: tr('Off', 'No') },
+    { id: 100, label: tr('Fast', 'Rápida') },
+    { id: 180, label: tr('Smooth', 'Suave') },
+    { id: 280, label: tr('Calm', 'Lenta') },
   ]);
 
   const radiusOptions = createMemo<ReadonlyArray<{ id: BoardRadius; label: string }>>(() => [
@@ -82,26 +109,31 @@ export function BoardStudio(props: BoardStudioProps) {
     );
   };
 
+  const pieceTag = (id: PieceSet) => {
+    const entry = PIECE_SET_TAGS[id];
+    return lang() === 'es' ? entry.es : entry.en;
+  };
+
   return (
-    <div class="space-y-5">
-      {/* ==================== 6 ONE-CLICK CURATED PRESETS ("INSTANT LOOK") ==================== */}
-      <section class="content-box surface-container-low border-radius-24 padding-16 gap-12">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 class="title-small on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
-              <Sparkles class="h-4 w-4 primary-text" />
-              <span>{tr('Instant Look Presets', 'Estilos en un clic')}</span>
-            </h3>
-            <p class="body-small outline-text mt-0.5" style={{ margin: 0 }}>
-              {tr(
-                'Set board, pieces, app palette, and light or dark mode together in one click.',
-                'Aplica tablero, piezas, paleta y modo claro u oscuro en armonía con un solo clic.'
-              )}
-            </p>
-          </div>
+    <div class="space-y-4">
+      {/* ==================== 6 ONE-CLICK PRESETS IN ONE SINGLE 6-COLUMN ROW ==================== */}
+      <section class="content-box surface-container-low gap-10" style={{ padding: '12px 14px' }}>
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
+            {tr('Instant Look Presets', 'Estilos en un clic')}
+          </h3>
+          <span class="body-small outline-text">
+            {tr('Board · Pieces · Theme', 'Tablero · Piezas · Tema')}
+          </span>
         </div>
 
-        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+        <div
+          class={
+            props.compact
+              ? 'grid grid-cols-2 gap-2 sm:grid-cols-3'
+              : 'grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6'
+          }
+        >
           <For each={CURATED_PRESETS}>
             {(preset) => {
               const boardMeta = getBoardThemeMeta(preset.boardTheme);
@@ -110,17 +142,27 @@ export function BoardStudio(props: BoardStudioProps) {
                 boardPrefs().pieceSet === preset.pieceSet &&
                 devandTheme() === preset.devandTheme &&
                 resolvedScheme() === preset.scheme;
-              const label = () => (lang() === 'es' ? preset.labelEs : preset.labelEn);
-              const note = () => (lang() === 'es' ? preset.noteEs : preset.noteEn);
+              const shortMeta = PRESET_SHORT[preset.id];
+              const label = () =>
+                shortMeta
+                  ? lang() === 'es'
+                    ? shortMeta.es
+                    : shortMeta.en
+                  : lang() === 'es'
+                    ? preset.labelEs
+                    : preset.labelEn;
+              const sub = () =>
+                shortMeta ? (lang() === 'es' ? shortMeta.tagEs : shortMeta.tagEn) : preset.scheme;
               return (
                 <button
                   type="button"
                   data-active={isActive() ? 'true' : 'false'}
                   aria-pressed={isActive() ? 'true' : 'false'}
                   onClick={() => void applyCuratedPreset(preset)}
-                  class="dc-preset-card anim-ripple"
+                  class="dc-preset-tile"
+                  title={lang() === 'es' ? preset.noteEs : preset.noteEn}
                 >
-                  <div class="relative grid h-12 w-12 shrink-0 grid-cols-2 overflow-hidden rounded-xl shadow-sm">
+                  <div class="relative grid h-9 w-9 shrink-0 grid-cols-2 overflow-hidden rounded-lg shadow-xs">
                     <span style={{ background: boardMeta.light }} />
                     <span style={{ background: boardMeta.dark }} />
                     <span style={{ background: boardMeta.dark }} />
@@ -128,19 +170,21 @@ export function BoardStudio(props: BoardStudioProps) {
                     <img
                       src={pieceSvgUrl(preset.pieceSet, 'wN')}
                       alt=""
-                      class="pointer-events-none absolute top-0.5 left-0.5 h-5 w-5 object-contain"
+                      width="16"
+                      height="16"
+                      class="pointer-events-none absolute top-0.5 left-0.5 h-4 w-4 object-contain"
                     />
                     <img
                       src={pieceSvgUrl(preset.pieceSet, 'bK')}
                       alt=""
-                      class="pointer-events-none absolute right-0.5 bottom-0.5 h-5 w-5 object-contain"
+                      width="16"
+                      height="16"
+                      class="pointer-events-none absolute right-0.5 bottom-0.5 h-4 w-4 object-contain"
                     />
                   </div>
                   <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-1.5">
-                      <span class="truncate label-large on-surface-text">{label()}</span>
-                    </div>
-                    <div class="truncate body-small outline-text">{note()}</div>
+                    <div class="label-medium on-surface-text leading-tight">{label()}</div>
+                    <div class="body-small outline-text leading-tight mt-0.5">{sub()}</div>
                   </div>
                 </button>
               );
@@ -149,16 +193,19 @@ export function BoardStudio(props: BoardStudioProps) {
         </div>
       </section>
 
-      <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-        {/* Left column: Live Interactive Preview + Simple Behavior Controls */}
-        <div class={`space-y-4 lg:col-span-5 ${props.compact ? '' : 'lg:sticky lg:top-[76px]'}`}>
-          <div class="content-box surface-container-low border-radius-24 padding-16 gap-12 items-center">
-            <div class="flex w-full flex-wrap items-center justify-between gap-3">
-              <div class="min-w-0 flex-1">
-                <div class="title-small on-surface-text">{tr('Live preview', 'Vista previa')}</div>
-                <div class="body-small outline-text">
-                  {tr('Move pieces to test feel and sound', 'Mueve piezas para probar tacto y sonido')}
-                </div>
+      <div class={props.compact ? 'space-y-4' : 'grid grid-cols-1 items-start gap-4 lg:grid-cols-12'}>
+        {/* Left column (or top 2-col row in compact modal): Live Interactive Preview + Board Feel */}
+        <div
+          class={
+            props.compact
+              ? 'grid grid-cols-1 items-start gap-3 md:grid-cols-2'
+              : 'space-y-3 lg:col-span-5 lg:sticky lg:top-[68px]'
+          }
+        >
+          <div class="content-box surface-container-low gap-10 items-center" style={{ padding: '14px' }}>
+            <div class="flex w-full items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="title-small on-surface-text">{tr('Live Preview', 'Vista previa')}</div>
               </div>
               <button
                 type="button"
@@ -166,9 +213,9 @@ export function BoardStudio(props: BoardStudioProps) {
                   setPreviewFen(PREVIEW_FEN);
                   setPreviewLast(['c7', 'c5']);
                 }}
-                class="style-7 slim rounded surface-container anim-ripple shrink-0"
+                class="dc-tool-btn dc-tool-btn--compact shrink-0"
               >
-                <RotateCcw class="h-3.5 w-3.5" />
+                <RotateCcw class="h-3 w-3" aria-hidden="true" />
                 <span>{tr('Reset', 'Restaurar')}</span>
               </button>
             </div>
@@ -178,44 +225,79 @@ export function BoardStudio(props: BoardStudioProps) {
               lastMove={previewLast()}
               arrows={[{ from: 'f3', to: 'e5', brush: 'green' }]}
               onMove={handlePreviewMove}
-              maxWidth={props.compact ? 300 : 370}
+              maxWidth={props.compact ? 250 : 350}
             />
           </div>
 
-          <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
-            <div class="title-small on-surface-text">{tr('Board feel', 'Comportamiento del tablero')}</div>
+          <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
+            <div class="title-small on-surface-text">{tr('Board Feel', 'Comportamiento')}</div>
 
+            {/* Compact single-row segmented groups — never wrap an orphan option onto row 2 */}
             <div class="space-y-2.5">
-              <div class="simple-container justify-between align-center wrap gap-8">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="body-small on-surface-variant-text">{tr('Coordinates', 'Coordenadas')}</span>
-                <DuPrettyChoice
-                  ariaLabel={tr('Coordinate placement', 'Ubicación de coordenadas')}
-                  value={boardPrefs().boardCoords}
-                  onChange={(v) => void updateBoardPrefs({ boardCoords: v })}
-                  options={coordsOptions()}
-                />
+                <fieldset
+                  class="dc-toggle-group"
+                  aria-label={tr('Coordinate placement', 'Ubicación de coordenadas')}
+                >
+                  <For each={coordsOptions()}>
+                    {(opt) => (
+                      <button
+                        type="button"
+                        class="dc-toggle-chip"
+                        data-active={boardPrefs().boardCoords === opt.id ? 'true' : 'false'}
+                        aria-pressed={boardPrefs().boardCoords === opt.id ? 'true' : 'false'}
+                        onClick={() => void updateBoardPrefs({ boardCoords: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    )}
+                  </For>
+                </fieldset>
               </div>
 
-              <div class="simple-container justify-between align-center wrap gap-8">
-                <span class="body-small on-surface-variant-text">
-                  {tr('Move animation', 'Animación de pieza')}
-                </span>
-                <DuPrettyChoice
-                  ariaLabel={tr('Piece animation speed', 'Velocidad de animación de piezas')}
-                  value={String(boardPrefs().boardAnimMs)}
-                  onChange={(v) => void updateBoardPrefs({ boardAnimMs: Number(v) as BoardAnimMs })}
-                  options={animOptions()}
-                />
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="body-small on-surface-variant-text">{tr('Move speed', 'Velocidad')}</span>
+                <fieldset
+                  class="dc-toggle-group"
+                  aria-label={tr('Piece animation speed', 'Velocidad de animación de piezas')}
+                >
+                  <For each={animOptions()}>
+                    {(opt) => (
+                      <button
+                        type="button"
+                        class="dc-toggle-chip"
+                        data-active={boardPrefs().boardAnimMs === opt.id ? 'true' : 'false'}
+                        aria-pressed={boardPrefs().boardAnimMs === opt.id ? 'true' : 'false'}
+                        onClick={() => void updateBoardPrefs({ boardAnimMs: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    )}
+                  </For>
+                </fieldset>
               </div>
 
-              <div class="simple-container justify-between align-center wrap gap-8">
-                <span class="body-small on-surface-variant-text">{tr('Board corners', 'Esquinas')}</span>
-                <DuPrettyChoice
-                  ariaLabel={tr('Board frame corners', 'Radio del marco del tablero')}
-                  value={boardPrefs().boardRadius}
-                  onChange={(v) => void updateBoardPrefs({ boardRadius: v })}
-                  options={radiusOptions()}
-                />
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="body-small on-surface-variant-text">{tr('Corners', 'Esquinas')}</span>
+                <fieldset
+                  class="dc-toggle-group"
+                  aria-label={tr('Board frame corners', 'Radio del marco del tablero')}
+                >
+                  <For each={radiusOptions()}>
+                    {(opt) => (
+                      <button
+                        type="button"
+                        class="dc-toggle-chip"
+                        data-active={boardPrefs().boardRadius === opt.id ? 'true' : 'false'}
+                        aria-pressed={boardPrefs().boardRadius === opt.id ? 'true' : 'false'}
+                        onClick={() => void updateBoardPrefs({ boardRadius: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    )}
+                  </For>
+                </fieldset>
               </div>
             </div>
 
@@ -223,18 +305,18 @@ export function BoardStudio(props: BoardStudioProps) {
               <DuSwitch
                 checked={boardPrefs().showDestinations}
                 onChange={(checked) => void updateBoardPrefs({ showDestinations: checked })}
-                label={tr('Show legal move dots', 'Mostrar destinos legales')}
+                label={tr('Legal move dots', 'Destinos legales')}
               />
               <DuSwitch
                 checked={boardPrefs().showLastMove}
                 onChange={(checked) => void updateBoardPrefs({ showLastMove: checked })}
-                label={tr('Highlight last move', 'Resaltar última jugada')}
+                label={tr('Last move highlight', 'Resaltar última jugada')}
               />
               <div class="simple-container justify-between align-center wrap gap-8">
                 <DuSwitch
                   checked={boardPrefs().soundEnabled}
                   onChange={(checked) => void updateBoardPrefs({ soundEnabled: checked })}
-                  label={tr('Board sound effects', 'Sonido del tablero')}
+                  label={tr('Board audio', 'Sonido del tablero')}
                 />
                 <button
                   type="button"
@@ -242,10 +324,10 @@ export function BoardStudio(props: BoardStudioProps) {
                     playChessSound('capture', true);
                     window.setTimeout(() => playChessSound('check', true), 180);
                   }}
-                  class="style-7 slim rounded surface-container anim-ripple"
+                  class="dc-tool-btn dc-tool-btn--compact"
                 >
-                  <Volume2 class="h-3.5 w-3.5" />
-                  <span>{tr('Test sound', 'Probar')}</span>
+                  <Volume2 class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{tr('Test', 'Probar')}</span>
                 </button>
               </div>
             </div>
@@ -262,26 +344,24 @@ export function BoardStudio(props: BoardStudioProps) {
           </div>
         </div>
 
-        {/* Right column: 14 Offline Piece Sets + 18 Categorized Board Themes */}
-        <div class="space-y-4 lg:col-span-7">
-          {/* 14 Piece Sets */}
-          <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
+        {/* Right column (or full-width below in compact modal): 14 Piece Sets + 18 Board Themes */}
+        <div class={props.compact ? 'space-y-4' : 'space-y-4 lg:col-span-7'}>
+          {/* 14 Piece Sets — generous card width so zero names or tags ever clip */}
+          <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
             <div class="simple-container justify-between align-center gap-8">
-              <div>
-                <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
-                  {tr('Piece Sets', 'Sets de Piezas')}
-                </h3>
-                <p class="body-small outline-text mt-0.5" style={{ margin: 0 }}>
-                  {tr(
-                    '14 crisp offline SVG sets. Changes apply everywhere instantly.',
-                    '14 sets SVG offline. El cambio se aplica al instante en toda la app.'
-                  )}
-                </p>
-              </div>
-              <span class="body-small outline-text tabular-nums shrink-0">14</span>
+              <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
+                {tr('Piece Sets', 'Sets de Piezas')}
+              </h3>
+              <span class="body-small outline-text tabular-nums shrink-0">14 SVG</span>
             </div>
 
-            <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-4">
+            <div
+              class={
+                props.compact
+                  ? 'grid grid-cols-2 gap-2 sm:grid-cols-3'
+                  : 'grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4'
+              }
+            >
               <For each={PIECE_SET_CATALOG}>
                 {(set) => {
                   const selected = () => boardPrefs().pieceSet === set.id;
@@ -293,13 +373,13 @@ export function BoardStudio(props: BoardStudioProps) {
                       onClick={() => {
                         void updateBoardPrefs({ pieceSet: set.id });
                         showToast(tr(`Pieces: ${set.label}`, `Piezas: ${set.label}`), 'info', {
-                          duration: 1600,
+                          duration: 1500,
                         });
                       }}
-                      class="dc-swatch-card anim-ripple"
+                      class="dc-swatch-card dc-cv-item"
                     >
                       <div
-                        class="grid grid-cols-4 items-center justify-items-center rounded-xl p-1.5"
+                        class="grid grid-cols-4 items-center justify-items-center rounded-lg p-1"
                         style={{
                           background:
                             'linear-gradient(135deg, rgba(226,231,236,0.95) 50%, rgba(142,162,175,0.95) 50%)',
@@ -308,27 +388,43 @@ export function BoardStudio(props: BoardStudioProps) {
                         <img
                           src={pieceSvgUrl(set.id, 'wK')}
                           alt={`${set.label} ${tr('White King', 'Rey blanco')}`}
-                          class="h-7 w-7 object-contain"
+                          width="26"
+                          height="26"
+                          loading="lazy"
+                          decoding="async"
+                          class="h-6 w-6 object-contain"
                         />
                         <img
                           src={pieceSvgUrl(set.id, 'wQ')}
                           alt={`${set.label} ${tr('White Queen', 'Dama blanca')}`}
-                          class="h-7 w-7 object-contain"
+                          width="26"
+                          height="26"
+                          loading="lazy"
+                          decoding="async"
+                          class="h-6 w-6 object-contain"
                         />
                         <img
                           src={pieceSvgUrl(set.id, 'wN')}
                           alt={`${set.label} ${tr('White Knight', 'Caballo blanco')}`}
-                          class="h-7 w-7 object-contain"
+                          width="26"
+                          height="26"
+                          loading="lazy"
+                          decoding="async"
+                          class="h-6 w-6 object-contain"
                         />
                         <img
                           src={pieceSvgUrl(set.id, 'bN')}
                           alt={`${set.label} ${tr('Black Knight', 'Caballo negro')}`}
-                          class="h-7 w-7 object-contain"
+                          width="26"
+                          height="26"
+                          loading="lazy"
+                          decoding="async"
+                          class="h-6 w-6 object-contain"
                         />
                       </div>
                       <div class="min-w-0">
-                        <div class="truncate label-large on-surface-text">{set.label}</div>
-                        <div class="truncate body-small outline-text">{getPieceSetSubtitle(set)}</div>
+                        <div class="label-medium on-surface-text leading-tight">{set.label}</div>
+                        <div class="body-small outline-text leading-tight mt-0.5">{pieceTag(set.id)}</div>
                       </div>
                     </button>
                   );
@@ -337,20 +433,12 @@ export function BoardStudio(props: BoardStudioProps) {
             </div>
           </div>
 
-          {/* 18 Curated Board Themes with Category Filters */}
-          <div class="content-box surface-container-low border-radius-24 padding-16 gap-12">
+          {/* 18 Curated Board Themes — 4 spacious columns (~134px inner text) so 0/18 names ever clip */}
+          <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
-                  {tr('Board Themes', 'Temas de Tablero')}
-                </h3>
-                <p class="body-small outline-text mt-0.5" style={{ margin: 0 }}>
-                  {tr(
-                    '18 balanced high-contrast boards designed for long sessions.',
-                    '18 tableros equilibrados de alto contraste para sesiones largas.'
-                  )}
-                </p>
-              </div>
+              <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
+                {tr('Board Themes', 'Temas de Tablero')}
+              </h3>
               <span class="body-small outline-text tabular-nums shrink-0">{visibleBoards().length}/18</span>
             </div>
 
@@ -373,7 +461,7 @@ export function BoardStudio(props: BoardStudioProps) {
               </For>
             </fieldset>
 
-            <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
               <For each={visibleBoards()}>
                 {(theme) => {
                   const selected = () => boardPrefs().boardTheme === theme.id;
@@ -386,18 +474,18 @@ export function BoardStudio(props: BoardStudioProps) {
                       onClick={() => {
                         void updateBoardPrefs({ boardTheme: theme.id });
                         showToast(tr(`Board: ${label()}`, `Tablero: ${label()}`), 'info', {
-                          duration: 1600,
+                          duration: 1500,
                         });
                       }}
-                      class="dc-swatch-card anim-ripple"
+                      class="dc-swatch-card dc-cv-item"
                     >
-                      <div class="grid aspect-square w-full grid-cols-2 overflow-hidden rounded-xl shadow-sm">
+                      <div class="grid h-12 w-full grid-cols-2 overflow-hidden rounded-lg">
                         <span style={{ background: theme.light }} />
                         <span style={{ background: theme.dark }} />
                         <span style={{ background: theme.dark }} />
                         <span style={{ background: theme.light }} />
                       </div>
-                      <div class="truncate label-medium on-surface-text">{label()}</div>
+                      <div class="label-small on-surface-text leading-tight">{label()}</div>
                     </button>
                   );
                 }}

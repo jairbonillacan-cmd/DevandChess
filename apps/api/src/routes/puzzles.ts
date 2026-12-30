@@ -11,6 +11,12 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { duckdb } from '../db/duckdb.js';
 import { getDb, touchDailyActivity } from '../db/sqlite.js';
+import {
+  getCachedPuzzleStats,
+  invalidateProfileCache,
+  invalidatePuzzleStatsCache,
+  setCachedPuzzleStats,
+} from '../utils/cache.js';
 import { sendApiError } from '../utils/http.js';
 
 function mapFsrsCard(row: Record<string, unknown>): FsrsCardRecord {
@@ -53,8 +59,11 @@ function mapCycle(row: Record<string, unknown>): WoodpeckerCycle {
 export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/puzzles/stats', async () => {
     const db = getDb();
-    const meta = await duckdb.getPuzzleMetadata();
     const today = new Date().toISOString().slice(0, 10);
+    const cached = getCachedPuzzleStats(db.dbPath, today);
+    if (cached) return cached;
+
+    const meta = await duckdb.getPuzzleMetadata();
     const todayRow = db.prepare('SELECT puzzles_solved FROM daily_logs WHERE date = ?').get(today) as
       | { puzzles_solved: number }
       | undefined;
@@ -71,7 +80,7 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
     const accuracy7d =
       Number(accRow.total) > 0 ? Math.round((Number(accRow.ok) / Number(accRow.total)) * 100) : 0;
 
-    return {
+    const snapshot = {
       totalInParquet: meta.totalInParquet,
       minRating: meta.minRating,
       maxRating: meta.maxRating,
@@ -80,6 +89,8 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       tacticalRating: Number(profile?.tactical_rating ?? 1000),
       ratingBuckets: meta.ratingBuckets,
     };
+    setCachedPuzzleStats(db.dbPath, today, snapshot);
+    return snapshot;
   });
 
   app.get('/api/puzzles/themes', async () => {
@@ -175,6 +186,8 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
     );
 
     db.prepare('UPDATE user_profile SET tactical_rating = ? WHERE id = 1').run(ratingAfter);
+    invalidateProfileCache();
+    invalidatePuzzleStatsCache();
     touchDailyActivity(db, {
       puzzles_solved: 1,
       puzzles_correct: score,

@@ -27,6 +27,12 @@ Initial public early alpha release of DevandChess for Windows.
   - Local game database (PGN, Lichess, and Chess.com sync), opponent opening prep, live tournament broadcasts, study notebooks, and a side-by-side PDF reader with ONNX diagram-to-FEN scanning.
 - **Native Windows Desktop Shell**: Electrobun + Edge WebView2 wrapper with silent local server startup, custom multi-size icon, and reproducible engine bootstrap (`scripts/setup-engines.ps1`).
 
+### Performance & Polish
+- **Route & Feature Code-Splitting**: Split primary views, training modules, library tabs, customization panels, and `pdfjs-dist` into lazy on-demand chunks with pointer and focus prefetching, reducing the initial web entry bundle from `1,032 KB` to `58 KB` (`~19 KB` gzipped).
+- **Engine Streaming & Local Caching**: Added server-side evaluation coalescing and client `requestAnimationFrame` batching for smooth multi-engine updates, alongside SQLite WAL tuning, hot-route caching, Brotli/Gzip compression, and immutable cache headers for static assets and piece SVGs.
+- **Streamlined Desktop Workspace**: Refined the Home dashboard, top header bar, unified multi-tab Analysis toolbar, single-row Board Studio presets, board-first Play layout, Live Broadcasts view, and single-row mobile header for sharper hierarchy across Light and Dark modes.
+- **Faster Desktop & Website Startup**: Tuned Electrobun health-probe backoff (`40ms` to `100ms`) for quicker cold starts, and added Cloudflare edge caching (`_headers`), scheme-matched hero preloading, lazy offscreen imagery, and metric-matched font fallbacks on `chess.devand.net`.
+
 ### Planned for Upcoming Alpha Builds
 - Signed standalone Windows installers and automatic update channels.
 - Native macOS and Linux desktop builds.

@@ -7,6 +7,7 @@ import {
   initTooltipsAndToggletips,
   installInvokerCommandsFallback,
   openModal,
+  THEMES,
   wireAccessibleDialog,
 } from 'devand-ui';
 import {
@@ -31,16 +32,29 @@ import {
   VolumeX,
   X,
 } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, For, type JSX, onCleanup, onMount, Show } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  type JSX,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from 'solid-js';
 import { lang, t, tr } from '../../lib/i18n';
 import {
   activeDestination,
   boardPrefs,
   commandOpen,
   devandNavStyle,
+  devandTheme,
   type NavDestination,
   type NavModule,
   openCustomizeTab,
+  prefetchDestination,
   profile,
   resolvedScheme,
   setCommandOpen,
@@ -50,30 +64,26 @@ import {
   toggleUiTheme,
   updateBoardPrefs,
 } from '../../store/appStore';
-import { BoardStudio } from '../board/BoardStudio';
-import { DuPrettyTabs } from '../devand/DevandPrimitives';
-import { DuThemeStudio } from '../devand/DuThemeStudio';
+import { DuPrettyTabs, DuTooltip } from '../devand/DevandPrimitives';
+
+const LazyBoardStudio = lazy(() => import('../board/BoardStudio').then((m) => ({ default: m.BoardStudio })));
+const LazyDuThemeStudio = lazy(() =>
+  import('../devand/DuThemeStudio').then((m) => ({ default: m.DuThemeStudio }))
+);
 
 interface PrimaryNavItem {
   id: NavDestination;
   icon: typeof Home;
   labelKey: 'nav.home' | 'nav.analyze' | 'nav.play' | 'nav.train' | 'nav.library' | 'nav.customize';
-  descKey:
-    | 'nav.home.desc'
-    | 'nav.analyze.desc'
-    | 'nav.play.desc'
-    | 'nav.train.desc'
-    | 'nav.library.desc'
-    | 'nav.customize.desc';
 }
 
 export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
-  { id: 'home', icon: Home, labelKey: 'nav.home', descKey: 'nav.home.desc' },
-  { id: 'analyze', icon: Microscope, labelKey: 'nav.analyze', descKey: 'nav.analyze.desc' },
-  { id: 'play', icon: Swords, labelKey: 'nav.play', descKey: 'nav.play.desc' },
-  { id: 'train', icon: Target, labelKey: 'nav.train', descKey: 'nav.train.desc' },
-  { id: 'library', icon: Library, labelKey: 'nav.library', descKey: 'nav.library.desc' },
-  { id: 'customize', icon: SlidersHorizontal, labelKey: 'nav.customize', descKey: 'nav.customize.desc' },
+  { id: 'home', icon: Home, labelKey: 'nav.home' },
+  { id: 'analyze', icon: Microscope, labelKey: 'nav.analyze' },
+  { id: 'play', icon: Swords, labelKey: 'nav.play' },
+  { id: 'train', icon: Target, labelKey: 'nav.train' },
+  { id: 'library', icon: Library, labelKey: 'nav.library' },
+  { id: 'customize', icon: SlidersHorizontal, labelKey: 'nav.customize' },
 ];
 
 interface CommandEntry {
@@ -86,6 +96,7 @@ interface CommandEntry {
   groupEs: string;
   keywords: string;
   icon: typeof Home;
+  prefetch?: NavDestination;
   run: () => void;
 }
 
@@ -109,6 +120,10 @@ export function AppShell(props: AppShellProps) {
     () => PRIMARY_NAV_ITEMS.find((n) => n.id === activeDestination()) ?? PRIMARY_NAV_ITEMS[0]
   );
 
+  const activeThemeSwatch = createMemo(
+    () => THEMES.find((item) => item.id === devandTheme())?.swatch ?? 'var(--md-sys-color-primary)'
+  );
+
   const selectDestination = (target: NavModule) => {
     setModule(target);
     setCommandOpen(false);
@@ -130,24 +145,26 @@ export function AppShell(props: AppShellProps) {
       id: 'home',
       labelEn: 'Home',
       labelEs: 'Inicio',
-      descEn: 'Daily overview and quick-start cards',
-      descEs: 'Resumen diario y accesos rápidos',
+      descEn: 'Quick launch, practice, and recent board',
+      descEs: 'Accesos rápidos, práctica y último tablero',
       groupEn: 'Core',
       groupEs: 'Principal',
       keywords: 'home inicio dashboard panel rutina daily',
       icon: Home,
+      prefetch: 'home',
       run: () => selectDestination('home'),
     },
     {
       id: 'analyze',
       labelEn: 'Analyze',
       labelEs: 'Analizar',
-      descEn: 'Multi-tab analysis, engines, explorer and notes',
+      descEn: 'Multi-tab board, engines, explorer and notes',
       descEs: 'Análisis multi-pestaña, motores, explorador y notas',
       groupEn: 'Core',
       groupEs: 'Principal',
       keywords: 'analyze analizar analysis laboratorio stockfish lc0 maia pgn fen explorer',
       icon: Microscope,
+      prefetch: 'analyze',
       run: () => selectDestination('analyze'),
     },
     {
@@ -160,6 +177,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Principal',
       keywords: 'play jugar sparring bot maia stockfish tournament torneo',
       icon: Swords,
+      prefetch: 'play',
       run: () => selectDestination('play'),
     },
     {
@@ -172,6 +190,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Entrenar',
       keywords: 'train entrenar puzzles tactics tactica woodpecker storm fsrs',
       icon: Target,
+      prefetch: 'train',
       run: () => selectDestination('tactics'),
     },
     {
@@ -184,6 +203,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Entrenar',
       keywords: 'openings aperturas repertoire repertorio eco drill',
       icon: Compass,
+      prefetch: 'train',
       run: () => selectDestination('openings'),
     },
     {
@@ -196,6 +216,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Entrenar',
       keywords: 'endgames finales syzygy tablebase',
       icon: Crown,
+      prefetch: 'train',
       run: () => selectDestination('endgames'),
     },
     {
@@ -208,6 +229,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Entrenar',
       keywords: 'vision calculation calculo coordinates coordenadas kotov hanging',
       icon: Eye,
+      prefetch: 'train',
       run: () => selectDestination('calculation'),
     },
     {
@@ -220,6 +242,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Biblioteca',
       keywords: 'library biblioteca games partidas database lichess chess.com opponent prep',
       icon: Database,
+      prefetch: 'library',
       run: () => selectDestination('database'),
     },
     {
@@ -232,6 +255,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Biblioteca',
       keywords: 'live broadcasts torneos en vivo fide gm',
       icon: Radio,
+      prefetch: 'library',
       run: () => selectDestination('broadcasts'),
     },
     {
@@ -244,6 +268,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Biblioteca',
       keywords: 'studies estudios classics clasicas guess move notebooks',
       icon: Library,
+      prefetch: 'library',
       run: () => selectDestination('studies'),
     },
     {
@@ -256,6 +281,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Biblioteca',
       keywords: 'pdf books libros scanner escaner onnx diagram vision',
       icon: BookOpen,
+      prefetch: 'library',
       run: () => selectDestination('books'),
     },
     {
@@ -268,6 +294,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Personalizar',
       keywords: 'customize personalizar board tablero pieces piezas presets themes temas',
       icon: Palette,
+      prefetch: 'customize',
       run: () => {
         openCustomizeTab('board');
         setCommandOpen(false);
@@ -284,6 +311,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Personalizar',
       keywords: 'theme tema language idioma english spanish nav layout dark light',
       icon: SlidersHorizontal,
+      prefetch: 'customize',
       run: () => {
         openCustomizeTab('appearance');
         setCommandOpen(false);
@@ -300,6 +328,7 @@ export function AppShell(props: AppShellProps) {
       groupEs: 'Personalizar',
       keywords: 'engines motores stockfish lc0 maia uci llm ollama blood core profile settings ajustes',
       icon: Cpu,
+      prefetch: 'customize',
       run: () => {
         openCustomizeTab('engines');
         setCommandOpen(false);
@@ -389,40 +418,53 @@ export function AppShell(props: AppShellProps) {
         <div class="app-view">
           <div class="du-scroll-progress" aria-hidden="true" />
 
+          {/* Calm, sleek 52px single-row header — single title + uniform 32px quiet hairline controls */}
           <header class="app-header">
-            <div class="simple-container align-center gap-10" style={{ 'min-inline-size': '0' }}>
-              <img src="/brand/devandchess-logo.png" alt="DevandChess" class="dc-brand-icon sm:hidden" />
+            <div class="simple-container align-center gap-2 min-w-0 flex-1">
+              <img
+                src="/brand/devandchess-logo.png"
+                alt="DevandChess"
+                width="24"
+                height="24"
+                class="dc-brand-icon sm:hidden"
+              />
               <h1 class="app-header-title truncate">{t(activeNav().labelKey)}</h1>
-              <span class="hidden xl:inline body-small outline-text truncate">{t(activeNav().descKey)}</span>
             </div>
 
-            <div class="simple-container align-center gap-8 wrap">
-              <button
-                type="button"
-                onClick={() => {
-                  setCmdTriggerSource('pointer');
-                  setCommandOpen(true);
-                }}
-                class="hidden sm:inline-flex style-7 slim rounded surface-container anim-ripple"
-                title={tr('Quick jump (Ctrl+K)', 'Ir rápido (Ctrl+K)')}
-              >
-                <Search class="h-3.5 w-3.5" />
-                <span>{t('shell.jumpTo')}</span>
-                <kbd class="cmdk-kbd">Ctrl K</kbd>
-              </button>
+            <div class="simple-container align-center gap-1.5 shrink-0">
+              <DuTooltip text={tr('Quick jump (Ctrl+K)', 'Ir rápido (Ctrl+K)')}>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    onClick={() => {
+                      setCmdTriggerSource('pointer');
+                      setCommandOpen(true);
+                    }}
+                    class="hidden sm:inline-flex dc-tool-btn"
+                    aria-label={tr('Open command palette', 'Abrir paleta de comandos')}
+                  >
+                    <Search class="h-3.5 w-3.5 opacity-75" aria-hidden="true" />
+                    <span class="hidden md:inline">{t('shell.jumpTo')}</span>
+                    <kbd class="cmdk-kbd" style={{ padding: '1px 5px', 'font-size': '10px' }}>
+                      Ctrl&nbsp;K
+                    </kbd>
+                  </button>
+                )}
+              </DuTooltip>
 
-              {/* Crisp EN | ES Language Switcher */}
+              {/* Uniform 32px EN | ES Language Switcher */}
               <fieldset
                 class="dc-lang-switch"
                 aria-label={tr('Interface language', 'Idioma de la interfaz')}
-                style={{ border: 'none', margin: 0 }}
+                style={{ margin: 0 }}
               >
                 <button
                   type="button"
                   class="dc-lang-switch__btn"
                   aria-pressed={lang() === 'en' ? 'true' : 'false'}
                   onClick={() => void switchLanguage('en')}
-                  title="English"
+                  aria-label="English"
                 >
                   EN
                 </button>
@@ -431,60 +473,107 @@ export function AppShell(props: AppShellProps) {
                   class="dc-lang-switch__btn"
                   aria-pressed={lang() === 'es' ? 'true' : 'false'}
                   onClick={() => void switchLanguage('es')}
-                  title="Español"
+                  aria-label="Español"
                 >
                   ES
                 </button>
               </fieldset>
 
-              <button
-                type="button"
-                onClick={() => void toggleNotation()}
-                class="hidden md:inline-flex style-7 slim rounded surface-container anim-ripple"
-                title={tr(
-                  'Toggle piece notation: International (KQRBN) / Spanish (RDTAC)',
-                  'Cambiar notación: Internacional (KQRBN) / Español (RDTAC)'
+              <DuTooltip
+                text={tr(
+                  'Piece notation: International (KQRBN) / Spanish (RDTAC)',
+                  'Notación: Internacional (KQRBN) / Español (RDTAC)'
                 )}
               >
-                <span class="tabular-nums">{notationDisplay()}</span>
-              </button>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    onClick={() => void toggleNotation()}
+                    class="hidden md:inline-flex dc-tool-btn tabular-nums"
+                    aria-label={tr('Toggle piece notation', 'Cambiar notación de piezas')}
+                    style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '11.5px' }}
+                  >
+                    {notationDisplay()}
+                  </button>
+                )}
+              </DuTooltip>
 
-              <button
-                type="button"
-                onClick={() => void updateBoardPrefs({ soundEnabled: !boardPrefs().soundEnabled })}
-                class="style-7 for-icon small rounded surface-container anim-ripple"
-                aria-label={tr('Toggle board sound', 'Alternar sonido del tablero')}
-                title={tr('Board sound', 'Sonido del tablero')}
+              <DuTooltip
+                text={
+                  boardPrefs().soundEnabled
+                    ? tr('Mute board sound', 'Silenciar sonido del tablero')
+                    : tr('Enable board sound', 'Activar sonido del tablero')
+                }
               >
-                <Show when={!boardPrefs().soundEnabled} fallback={<Volume2 class="h-4 w-4" />}>
-                  <VolumeX class="h-4 w-4" />
-                </Show>
-              </button>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    onClick={() => void updateBoardPrefs({ soundEnabled: !boardPrefs().soundEnabled })}
+                    class="dc-tool-btn dc-tool-btn--icon"
+                    aria-label={tr('Toggle board sound', 'Alternar sonido del tablero')}
+                    aria-pressed={boardPrefs().soundEnabled ? 'true' : 'false'}
+                  >
+                    <Show
+                      when={!boardPrefs().soundEnabled}
+                      fallback={<Volume2 class="h-3.5 w-3.5" aria-hidden="true" />}
+                    >
+                      <VolumeX class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+                    </Show>
+                  </button>
+                )}
+              </DuTooltip>
 
-              <button
-                type="button"
-                onClick={() => void toggleUiTheme()}
-                class="style-7 for-icon small rounded surface-container anim-ripple"
-                aria-label={tr('Toggle light or dark mode', 'Alternar modo claro u oscuro')}
-                title={tr('Light / Dark mode', 'Modo Claro / Oscuro')}
+              <DuTooltip
+                text={
+                  resolvedScheme() === 'light'
+                    ? tr('Switch to dark mode', 'Cambiar a modo oscuro')
+                    : tr('Switch to light mode', 'Cambiar a modo claro')
+                }
               >
-                <Show when={resolvedScheme() === 'light'} fallback={<Sun class="h-4 w-4" />}>
-                  <Moon class="h-4 w-4" />
-                </Show>
-              </button>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    onClick={() => void toggleUiTheme()}
+                    class="dc-tool-btn dc-tool-btn--icon"
+                    aria-label={tr('Toggle light or dark mode', 'Alternar modo claro u oscuro')}
+                  >
+                    <Show
+                      when={resolvedScheme() === 'light'}
+                      fallback={<Sun class="h-3.5 w-3.5" aria-hidden="true" />}
+                    >
+                      <Moon class="h-3.5 w-3.5" aria-hidden="true" />
+                    </Show>
+                  </button>
+                )}
+              </DuTooltip>
 
-              <button
-                type="button"
-                onClick={(e) => openQuickCustomize(e.currentTarget)}
-                class="style-7 slim rounded primary-container on-primary-container-text variant-bright animation-spring-pop anim-ripple"
-                title={tr(
-                  'Quick Customize: presets, 14 piece sets, 18 boards, 19 palettes',
-                  'Personalizar rápido: estilos, 14 sets de piezas, 18 tableros, 19 paletas'
+              {/* Tasteful demoted ghost swatch button — never competes with the chessboard */}
+              <DuTooltip
+                text={tr(
+                  'Quick Customize: presets, piece sets, boards & themes',
+                  'Personalizar rápido: estilos, piezas, tableros y temas'
                 )}
               >
-                <Palette class="h-3.5 w-3.5" />
-                <span class="hidden sm:inline">{t('shell.customize')}</span>
-              </button>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    onClick={(e) => openQuickCustomize(e.currentTarget)}
+                    class="dc-tool-btn dc-tool-btn--swatch"
+                    aria-label={t('shell.quickCustomize')}
+                  >
+                    <span
+                      class="dc-swatch-dot"
+                      style={{ background: activeThemeSwatch() }}
+                      aria-hidden="true"
+                    />
+                    <span class="hidden sm:inline">{t('shell.customize')}</span>
+                  </button>
+                )}
+              </DuTooltip>
             </div>
           </header>
 
@@ -493,17 +582,33 @@ export function AppShell(props: AppShellProps) {
           </main>
         </div>
 
-        {/* Calm, airy 6-destination Navigation (supports all 7 devand-ui nav styles + mobile dock) */}
+        {/* Calm, airy 6-destination Navigation with instant hover/focus chunk prefetch */}
         <nav class={`app-nav ${devandNavStyle()} mobile-style-1`} aria-label={tr('Primary', 'Principal')}>
           <button
             type="button"
             class="nav-button first-button"
+            onPointerEnter={() => prefetchDestination('home')}
+            onFocus={() => prefetchDestination('home')}
             onClick={() => selectDestination('home')}
             title={`DevandChess · ${t('app.tagline')} (${t('app.alpha')})`}
           >
-            <img src="/brand/devandchess-logo.png" alt="DevandChess" class="brand-mark-mini dc-brand-icon" />
-            <img src="/brand/devandchess-logo.png" alt="DevandChess" class="dc-brand-icon" />
-            <span class="nav-name title-medium font-semibold tracking-tight">DevandChess</span>
+            <img
+              src="/brand/devandchess-logo.png"
+              alt="DevandChess"
+              width="24"
+              height="24"
+              class="brand-mark-mini dc-brand-icon"
+            />
+            <img
+              src="/brand/devandchess-logo.png"
+              alt="DevandChess"
+              width="24"
+              height="24"
+              class="dc-brand-icon"
+            />
+            <span class="nav-name title-small font-semibold tracking-tight" translate="no">
+              DevandChess
+            </span>
             <span class="dc-alpha-pill">{t('app.alpha')}</span>
           </button>
 
@@ -520,9 +625,11 @@ export function AppShell(props: AppShellProps) {
                     {...(isActive() ? { active: 'true' } : {})}
                     aria-current={isActive() ? 'page' : undefined}
                     title={label()}
+                    onPointerEnter={() => prefetchDestination(item.id)}
+                    onFocus={() => prefetchDestination(item.id)}
                     onClick={() => selectDestination(item.id)}
                   >
-                    <Icon class="du-icon h-5 w-5 shrink-0" />
+                    <Icon class="du-icon h-[18px] w-[18px] shrink-0" aria-hidden="true" />
                     <span class="nav-name truncate">{label()}</span>
                   </button>
                 );
@@ -536,9 +643,10 @@ export function AppShell(props: AppShellProps) {
               class="nav-button action-button"
               title={t('shell.quickCustomize')}
               aria-label={t('shell.quickCustomize')}
+              onPointerEnter={() => prefetchDestination('customize')}
               onClick={(e) => openQuickCustomize(e.currentTarget)}
             >
-              <Palette class="du-icon h-5 w-5 shrink-0" />
+              <Palette class="du-icon h-[18px] w-[18px] shrink-0" aria-hidden="true" />
               <span class="nav-name truncate">{t('shell.quickCustomize')}</span>
             </button>
           </div>
@@ -561,10 +669,13 @@ export function AppShell(props: AppShellProps) {
             {tr('DevandChess Command Palette', 'Paleta de comandos de DevandChess')}
           </h2>
           <div class="cmdk-header">
-            <Search class="h-4 w-4 shrink-0 outline-text" />
+            <Search class="h-4 w-4 shrink-0 outline-text" aria-hidden="true" />
             <input
               ref={searchInputEl}
               type="search"
+              name="command-palette-search"
+              autocomplete="off"
+              spellcheck={false}
               value={query()}
               onInput={(e) => {
                 setQuery(e.currentTarget.value);
@@ -605,12 +716,15 @@ export function AppShell(props: AppShellProps) {
                       type="button"
                       role="option"
                       aria-selected={idx() === cmdActiveIdx() ? 'true' : 'false'}
-                      onMouseEnter={() => setCmdActiveIdx(idx())}
+                      onMouseEnter={() => {
+                        setCmdActiveIdx(idx());
+                        if (item.prefetch) prefetchDestination(item.prefetch);
+                      }}
                       onClick={() => item.run()}
                       class="cmdk-item"
                     >
                       <span class="simple-container align-center gap-12" style={{ 'min-inline-size': '0' }}>
-                        <Icon class="h-4 w-4 shrink-0 primary-text" />
+                        <Icon class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
                         <span class="simple-container direction-column" style={{ 'min-inline-size': '0' }}>
                           <span class="label-large on-surface-text">
                             {lang() === 'es' ? item.labelEs : item.labelEn}
@@ -630,7 +744,7 @@ export function AppShell(props: AppShellProps) {
         </div>
       </dialog>
 
-      {/* 2. Quick Customize Modal (#liquidModalGoo) — Instant Look Presets + Board + Theme + Shortcuts */}
+      {/* 2. Quick Customize Modal (#liquidModalGoo) — lazily loads studio panels on open */}
       <dialog
         ref={studioDialogEl}
         class="du-dialog du-dialog--stage du-dialog--settings-stage"
@@ -644,18 +758,24 @@ export function AppShell(props: AppShellProps) {
               <aside class="settings-sidebar">
                 <div class="settings-sidebar__head">
                   <div class="flex items-center gap-2">
-                    <img src="/brand/devandchess-logo.png" alt="DevandChess" class="h-6 w-6 rounded-md" />
+                    <img
+                      src="/brand/devandchess-logo.png"
+                      alt="DevandChess"
+                      width="22"
+                      height="22"
+                      class="h-5 w-5 rounded-md"
+                    />
                     <h2 id="devandchess-studio-title" class="settings-sidebar__title">
                       {t('shell.customize')}
                     </h2>
                   </div>
                   <button
                     type="button"
-                    class="style-7 for-icon small rounded clear"
+                    class="dc-tool-btn dc-tool-btn--icon"
                     aria-label={tr('Close Customize', 'Cerrar Personalizar')}
                     onClick={() => studioDialogEl && void closeModal(studioDialogEl)}
                   >
-                    <X class="h-4 w-4" />
+                    <X class="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -675,28 +795,41 @@ export function AppShell(props: AppShellProps) {
                 <div class="mt-2 sm:mt-auto">
                   <button
                     type="button"
-                    class="style-7 slim rounded surface-container-low full-width"
+                    class="dc-tool-btn w-full justify-center"
+                    onPointerEnter={() => prefetchDestination('customize')}
                     onClick={() => {
                       if (studioDialogEl) void closeModal(studioDialogEl);
                       openCustomizeTab('board');
                     }}
                   >
-                    <SlidersHorizontal class="h-3.5 w-3.5" />
+                    <SlidersHorizontal class="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{t('shell.openFullCustomize')}</span>
                   </button>
                 </div>
               </aside>
 
-              <div class="settings-content">
+              <div class="settings-content" style={{ 'overscroll-behavior': 'contain' }}>
                 <Show when={studioOpen() && studioTab() === 'board'}>
                   <div class="settings-tab-pane">
-                    <BoardStudio compact />
+                    <Suspense
+                      fallback={
+                        <div class="h-48 rounded-xl surface-container-low opacity-60" aria-busy="true" />
+                      }
+                    >
+                      <LazyBoardStudio compact />
+                    </Suspense>
                   </div>
                 </Show>
 
-                <Show when={studioTab() === 'appearance'}>
+                <Show when={studioOpen() && studioTab() === 'appearance'}>
                   <div class="settings-tab-pane">
-                    <DuThemeStudio compact />
+                    <Suspense
+                      fallback={
+                        <div class="h-48 rounded-xl surface-container-low opacity-60" aria-busy="true" />
+                      }
+                    >
+                      <LazyDuThemeStudio compact />
+                    </Suspense>
                   </div>
                 </Show>
 
@@ -733,11 +866,11 @@ export function AppShell(props: AppShellProps) {
                     </div>
 
                     <div class="settings-agent-card settings-agent-card--outlined">
-                      <div class="title-small on-surface-text">DevandChess · Early Alpha (0.1.0-alpha)</div>
+                      <div class="title-small on-surface-text">DevandChess · Alpha (0.1.0-alpha)</div>
                       <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
                         {tr(
-                          '14 offline SVG piece sets, 18 curated boards, 6 one-click presets, 19 palettes, and local engines running privately on your machine.',
-                          '14 sets de piezas SVG offline, 18 tableros curados, 6 estilos en un clic, 19 paletas y motores locales corriendo de forma privada en tu equipo.'
+                          '14 offline SVG piece sets, 18 boards, 6 one-click presets, 19 palettes, and local engines running privately on your machine.',
+                          '14 sets de piezas SVG offline, 18 tableros, 6 estilos en un clic, 19 paletas y motores locales en tu equipo.'
                         )}
                       </p>
                     </div>

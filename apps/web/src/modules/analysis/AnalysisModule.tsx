@@ -17,16 +17,15 @@ import {
   ChevronLast,
   ChevronLeft,
   ChevronRight,
+  ClipboardCopy,
   Compass,
   Copy,
   CopyPlus,
-  Cpu,
   Download,
   ExternalLink,
   FileUp,
   FlipVertical2,
   Grid2x2,
-  Layers,
   MessageSquareText,
   Minus,
   Pencil,
@@ -35,15 +34,22 @@ import {
   RotateCcw,
   Save,
   SlidersHorizontal,
-  Sparkles,
   SquarePen,
   Trash2,
   Upload,
   X,
 } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { BoardSetupModal } from '../../components/board/BoardSetupModal';
-import { BoardStudio } from '../../components/board/BoardStudio';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { EvalBar } from '../../components/board/EvalBar';
 import { WdlBar } from '../../components/board/WdlBar';
@@ -57,7 +63,6 @@ import {
   DuMagneticSlider,
   DuMatrixThinking,
   DuModal,
-  DuPrettyChoice,
   DuPrettyDetails,
   DuPrettyTabs,
   DuRollingNumber,
@@ -71,6 +76,13 @@ import { lang, localeTag, t, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, consumeAnalysisTransfer, profile, showToast } from '../../store/appStore';
 
+const LazyBoardSetupModal = lazy(() =>
+  import('../../components/board/BoardSetupModal').then((m) => ({ default: m.BoardSetupModal }))
+);
+const LazyBoardStudio = lazy(() =>
+  import('../../components/board/BoardStudio').then((m) => ({ default: m.BoardStudio }))
+);
+
 export type NagSymbol = '!' | '?' | '!!' | '??' | '!?' | '?!';
 
 interface MoveEntry {
@@ -80,6 +92,14 @@ interface MoveEntry {
   fen: string;
   from: string;
   to: string;
+}
+
+interface MovePairRow {
+  moveNumber: number;
+  white?: MoveEntry;
+  whiteIdx?: number;
+  black?: MoveEntry;
+  blackIdx?: number;
 }
 
 interface AnalysisTab {
@@ -370,6 +390,7 @@ export function AnalysisModule() {
   };
 
   let tabContextCtrl: DuContextMenuController | null = null;
+  let moveListEl: HTMLDivElement | undefined;
   const [contextTabId, setContextTabId] = createSignal<string | null>(null);
   const [renameTargetId, setRenameTargetId] = createSignal<string | null>(null);
   const [renameValue, setRenameValue] = createSignal('');
@@ -406,6 +427,8 @@ export function AnalysisModule() {
   const [importOriginEl, setImportOriginEl] = createSignal<HTMLElement | null>(null);
   const [importText, setImportText] = createSignal('');
 
+  // Lazy mount latches — BoardSetupModal & BoardStudio chunks only load when user opens them
+  const [setupMounted, setSetupMounted] = createSignal(false);
   const [setupOpen, setSetupOpen] = createSignal(false);
   const [setupStartEmpty, setSetupStartEmpty] = createSignal(false);
   const [setupOriginEl, setSetupOriginEl] = createSignal<HTMLElement | null>(null);
@@ -414,6 +437,13 @@ export function AnalysisModule() {
   const [boardStudioOriginEl, setBoardStudioOriginEl] = createSignal<HTMLElement | null>(null);
 
   let pgnFileInputEl: HTMLInputElement | undefined;
+
+  const openSetupModal = (originEl: HTMLElement | null, startEmpty: boolean) => {
+    setSetupMounted(true);
+    setSetupOriginEl(originEl);
+    setSetupStartEmpty(startEmpty);
+    setSetupOpen(true);
+  };
 
   const currentFen = createMemo(() => {
     const tab = activeTab();
@@ -442,6 +472,46 @@ export function AnalysisModule() {
 
   const currentNag = createMemo<NagSymbol | undefined>(() => activeTab().nags[activeTab().currentPly]);
   const currentComment = createMemo<string>(() => activeTab().comments[activeTab().currentPly] ?? '');
+
+  /** Pair moves cleanly into aligned White / Black ply rows */
+  const moveRows = createMemo<MovePairRow[]>(() => {
+    const tab = activeTab();
+    const list = tab.moves;
+    if (list.length === 0) return [];
+    const startParts = tab.baseFen.split(' ');
+    const startsBlack = startParts[1] === 'b';
+    const baseNum = Math.max(1, Number(startParts[5] ?? 1) || 1);
+    const rows: MovePairRow[] = [];
+
+    let i = 0;
+    if (startsBlack) {
+      rows.push({ moveNumber: baseNum, black: list[0], blackIdx: 0 });
+      i = 1;
+    }
+    let moveNum = startsBlack ? baseNum + 1 : baseNum;
+    while (i < list.length) {
+      rows.push({
+        moveNumber: moveNum,
+        white: list[i],
+        whiteIdx: i,
+        black: list[i + 1],
+        blackIdx: i + 1 < list.length ? i + 1 : undefined,
+      });
+      i += 2;
+      moveNum++;
+    }
+    return rows;
+  });
+
+  // Smooth auto-scroll active ply into view inside the move list container
+  createEffect(() => {
+    const ply = activeTab().currentPly;
+    if (!moveListEl || ply <= 0) return;
+    requestAnimationFrame(() => {
+      const btn = moveListEl?.querySelector<HTMLElement>(`[data-ply="${ply}"]`);
+      btn?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+  });
 
   const openNewTab = (opts?: {
     title?: string;
@@ -984,8 +1054,67 @@ export function AnalysisModule() {
 
   const openingTitle = () => {
     const op = eco();
-    if (!op) return tr('Multi-tab local analysis board', 'Tablero de análisis multi-pestaña');
+    if (!op) return activeTab().title;
     return lang() === 'es' ? op.nameEs || op.name : op.name;
+  };
+
+  const renderMoveCell = (move: MoveEntry | undefined, idx: number | undefined) => {
+    if (!move || idx === undefined) return <span class="block" />;
+    const revMove = () => activeReview()?.moves[idx];
+    const isActive = () => activeTab().currentPly === move.ply;
+    const userNag = () => activeTab().nags[move.ply];
+    const hasComment = () => Boolean(activeTab().comments[move.ply]?.trim());
+    const meta = () => {
+      const rm = revMove();
+      return rm ? MOVE_CLASS_META[rm.classification] : null;
+    };
+    const showAutoSymbol = () => {
+      if (userNag()) return false;
+      const c = revMove()?.classification;
+      return c === 'blunder' || c === 'mistake' || c === 'inaccuracy' || c === 'brilliant';
+    };
+
+    return (
+      <button
+        type="button"
+        data-ply={move.ply}
+        onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: move.ply }))}
+        class="flex w-full items-center justify-between gap-1 rounded-md px-2 py-1 text-left text-[12.5px] font-medium transition-colors"
+        style={{
+          border: 'none',
+          cursor: 'pointer',
+          background: isActive()
+            ? 'color-mix(in oklab, var(--md-sys-color-primary) 18%, var(--md-sys-color-surface-container-high))'
+            : 'transparent',
+          color: isActive() ? 'var(--md-sys-color-on-surface)' : 'var(--md-sys-color-on-surface-variant)',
+        }}
+      >
+        <span class="truncate">
+          {formatSan(move.san, notation())}
+          <Show when={userNag()}>
+            {(nag) => (
+              <span class="ml-0.5 font-bold" style={{ color: NAG_COLOR_MAP[nag()] }}>
+                {nag()}
+              </span>
+            )}
+          </Show>
+          <Show when={showAutoSymbol() && meta()}>
+            {(mt) => (
+              <span class="ml-0.5 font-bold" style={{ color: mt().color }}>
+                {mt().symbol}
+              </span>
+            )}
+          </Show>
+        </span>
+        <Show when={hasComment()}>
+          <span
+            class="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ background: 'var(--md-sys-color-primary)' }}
+            title={activeTab().comments[move.ply]}
+          />
+        </Show>
+      </button>
+    );
   };
 
   return (
@@ -1002,21 +1131,88 @@ export function AnalysisModule() {
         }}
       />
 
-      {/* ==================== TOP ACTION BAR ==================== */}
-      <div class="content-box surface-container-low border-radius-20 padding-12">
-        <div class="flex flex-wrap items-center justify-between gap-2.5">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <span class="title-medium on-surface-text truncate">{activeTab().title}</span>
-              <Show when={eco()}>
-                {(op) => (
-                  <span class="status-chip shrink-0" data-tone="primary">
-                    {op().eco}
-                  </span>
-                )}
-              </Show>
-            </div>
-            <div class="body-small outline-text truncate">{openingTitle()}</div>
+      {/* ==================== UNIFIED COMPACT WORKSPACE BAR (TABS + 40PX ACTION STRIP) ==================== */}
+      <div class="dc-analysis-bar">
+        {/* Browser-style Multi-Tab Strip */}
+        <div class="dc-tab-strip" role="tablist" aria-label={tr('Analysis tabs', 'Pestañas de análisis')}>
+          <For each={tabs()}>
+            {(tab) => {
+              const isActive = () => tab.id === activeTab().id;
+              return (
+                <div
+                  role="tab"
+                  tabIndex={isActive() ? 0 : -1}
+                  aria-selected={isActive() ? 'true' : 'false'}
+                  data-active={isActive() ? 'true' : 'false'}
+                  class="dc-tab"
+                  title={`${tab.title} (${tr('right-click for options', 'clic derecho para opciones')})`}
+                  onClick={() => {
+                    setActiveTabId(tab.id);
+                    setCoachData(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setActiveTabId(tab.id);
+                    }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setContextTabId(tab.id);
+                    tabContextCtrl?.openAt(e.clientX, e.clientY);
+                  }}
+                >
+                  <span class="min-w-0 flex-1 truncate">{tab.title}</span>
+                  <Show when={tabs().length > 1 || isActive()}>
+                    <button
+                      type="button"
+                      class="dc-tab__close"
+                      aria-label={`${tr('Close tab', 'Cerrar pestaña')} ${tab.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeTab(tab.id);
+                      }}
+                    >
+                      <X class="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  </Show>
+                </div>
+              );
+            }}
+          </For>
+
+          <button
+            type="button"
+            onClick={() =>
+              openNewTab({ title: tr(`Analysis ${tabs().length + 1}`, `Análisis ${tabs().length + 1}`) })
+            }
+            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
+            style={{ border: 'none', 'block-size': '26px', 'inline-size': '26px' }}
+            title={tr('New analysis tab', 'Nueva pestaña de análisis')}
+            aria-label={tr('New analysis tab', 'Nueva pestaña de análisis')}
+          >
+            <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Slim 40px Unified Action Strip */}
+        <div class="dc-action-strip">
+          <div class="flex min-w-0 items-center gap-2">
+            <Show when={eco()}>
+              {(op) => (
+                <span
+                  class="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums"
+                  style={{
+                    background: 'color-mix(in oklab, var(--md-sys-color-primary) 14%, transparent)',
+                    color: 'var(--md-sys-color-primary)',
+                    'font-family': 'var(--app-mono-font)',
+                  }}
+                >
+                  {op().eco}
+                </span>
+              )}
+            </Show>
+            <span class="truncate label-medium on-surface-variant-text">{openingTitle()}</span>
           </div>
 
           <div class="flex flex-wrap items-center gap-1.5">
@@ -1057,36 +1253,44 @@ export function AnalysisModule() {
                   id: 'empty',
                   label: tr('Empty board setup', 'Tablero vacío (Editor)'),
                   icon: () => <Grid2x2 class="h-3.5 w-3.5" />,
-                  onSelect: (el) => {
-                    setSetupOriginEl(el);
-                    setSetupStartEmpty(true);
-                    setSetupOpen(true);
-                  },
+                  onSelect: (el) => openSetupModal(el, true),
                 },
               ]}
             />
 
-            <DuIconSwapButton
-              label="PGN"
-              swappedLabel={t('common.copied')}
-              icon={() => <Copy class="h-3.5 w-3.5" />}
-              title={tr('Copy annotated PGN', 'Copiar PGN anotado')}
-              onClick={() => {
-                void navigator.clipboard?.writeText(buildAnnotatedPgn(activeTab(), eco()));
-                showToast(tr('PGN copied to clipboard.', 'PGN copiado al portapapeles.'), 'ok');
-              }}
-            />
+            <DuTooltip text={tr('Copy annotated PGN', 'Copiar PGN anotado')}>
+              {(hintId) => (
+                <DuIconSwapButton
+                  label="PGN"
+                  swappedLabel={t('common.copied')}
+                  icon={() => <Copy class="h-3.5 w-3.5" />}
+                  ariaLabel={tr('Copy annotated PGN', 'Copiar PGN anotado')}
+                  interestFor={hintId}
+                  class="dc-tool-btn dc-tool-btn--compact"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(buildAnnotatedPgn(activeTab(), eco()));
+                    showToast(tr('PGN copied to clipboard.', 'PGN copiado al portapapeles.'), 'ok');
+                  }}
+                />
+              )}
+            </DuTooltip>
 
-            <DuIconSwapButton
-              label="FEN"
-              swappedLabel={t('common.copied')}
-              icon={() => <Copy class="h-3.5 w-3.5" />}
-              title={tr('Copy current FEN', 'Copiar FEN actual')}
-              onClick={() => {
-                void navigator.clipboard?.writeText(currentFen());
-                showToast(tr('FEN copied to clipboard.', 'FEN copiada al portapapeles.'), 'info');
-              }}
-            />
+            <DuTooltip text={tr('Copy current FEN', 'Copiar FEN actual')}>
+              {(hintId) => (
+                <DuIconSwapButton
+                  label="FEN"
+                  swappedLabel={t('common.copied')}
+                  icon={() => <ClipboardCopy class="h-3.5 w-3.5" />}
+                  ariaLabel={tr('Copy current FEN', 'Copiar FEN actual')}
+                  interestFor={hintId}
+                  class="dc-tool-btn dc-tool-btn--compact"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(currentFen());
+                    showToast(tr('FEN copied to clipboard.', 'FEN copiada al portapapeles.'), 'info');
+                  }}
+                />
+              )}
+            </DuTooltip>
 
             <DuTooltip text={tr('Download .pgn file', 'Descargar archivo .pgn')}>
               {(hintId) => (
@@ -1094,10 +1298,10 @@ export function AnalysisModule() {
                   type="button"
                   {...({ interestfor: hintId } as Record<string, string>)}
                   onClick={downloadPgn}
-                  class="style-7 for-icon small rounded surface-container anim-ripple"
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                   aria-label={tr('Download PGN file', 'Descargar archivo PGN')}
                 >
-                  <Download class="h-4 w-4" />
+                  <Download class="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
             </DuTooltip>
@@ -1107,15 +1311,11 @@ export function AnalysisModule() {
                 <button
                   type="button"
                   {...({ interestfor: hintId } as Record<string, string>)}
-                  onClick={(e) => {
-                    setSetupOriginEl(e.currentTarget);
-                    setSetupStartEmpty(false);
-                    setSetupOpen(true);
-                  }}
-                  class="style-7 for-icon small rounded surface-container anim-ripple"
+                  onClick={(e) => openSetupModal(e.currentTarget, false)}
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                   aria-label={tr('Open board setup', 'Abrir editor de posición')}
                 >
-                  <Grid2x2 class="h-4 w-4" />
+                  <Grid2x2 class="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
             </DuTooltip>
@@ -1131,15 +1331,15 @@ export function AnalysisModule() {
                       orientation: tab.orientation === 'white' ? 'black' : 'white',
                     }))
                   }
-                  class="style-7 for-icon small rounded surface-container anim-ripple"
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                   aria-label={tr('Flip board', 'Voltear tablero')}
                 >
-                  <FlipVertical2 class="h-4 w-4" />
+                  <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
             </DuTooltip>
 
-            <DuTooltip text={tr('Customize board & pieces', 'Personalizar tablero y piezas')}>
+            <DuTooltip text={tr('Board & pieces look', 'Aspecto del tablero y piezas')}>
               {(hintId) => (
                 <button
                   type="button"
@@ -1148,11 +1348,10 @@ export function AnalysisModule() {
                     setBoardStudioOriginEl(e.currentTarget);
                     setBoardStudioOpen(true);
                   }}
-                  class="style-7 slim rounded surface-container anim-ripple"
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                   aria-label={tr('Customize board and pieces', 'Personalizar tablero y piezas')}
                 >
-                  <SlidersHorizontal class="h-3.5 w-3.5" />
-                  <span class="hidden md:inline">{tr('Board', 'Tablero')}</span>
+                  <SlidersHorizontal class="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
             </DuTooltip>
@@ -1163,72 +1362,10 @@ export function AnalysisModule() {
               successLabel={t('common.saved')}
               icon={() => <Save class="h-3.5 w-3.5" />}
               onAction={saveGameLocally}
-              class="style-7 slim rounded surface-container anim-ripple"
+              class="dc-tool-btn dc-tool-btn--compact"
             />
           </div>
         </div>
-      </div>
-
-      {/* ==================== MULTI-TAB STRIP ==================== */}
-      <div class="dc-tab-strip" role="tablist" aria-label={tr('Analysis tabs', 'Pestañas de análisis')}>
-        <For each={tabs()}>
-          {(tab) => {
-            const isActive = () => tab.id === activeTab().id;
-            return (
-              <div
-                role="tab"
-                tabIndex={isActive() ? 0 : -1}
-                aria-selected={isActive() ? 'true' : 'false'}
-                data-active={isActive() ? 'true' : 'false'}
-                class="dc-tab"
-                title={`${tab.title} (${tr('right-click for options', 'clic derecho para opciones')})`}
-                onClick={() => {
-                  setActiveTabId(tab.id);
-                  setCoachData(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setActiveTabId(tab.id);
-                  }
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setContextTabId(tab.id);
-                  tabContextCtrl?.openAt(e.clientX, e.clientY);
-                }}
-              >
-                <Grid2x2 class="h-3.5 w-3.5 shrink-0 opacity-70" />
-                <span class="min-w-0 flex-1 truncate">{tab.title}</span>
-                <Show when={tabs().length > 1 || isActive()}>
-                  <button
-                    type="button"
-                    class="dc-tab__close"
-                    aria-label={`${tr('Close tab', 'Cerrar pestaña')} ${tab.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closeTab(tab.id);
-                    }}
-                  >
-                    <X class="h-3 w-3" />
-                  </button>
-                </Show>
-              </div>
-            );
-          }}
-        </For>
-
-        <button
-          type="button"
-          onClick={() =>
-            openNewTab({ title: tr(`Analysis ${tabs().length + 1}`, `Análisis ${tabs().length + 1}`) })
-          }
-          class="style-7 for-icon small rounded clear shrink-0"
-          title={tr('New analysis tab', 'Nueva pestaña de análisis')}
-          aria-label={tr('New analysis tab', 'Nueva pestaña de análisis')}
-        >
-          <Plus class="h-4 w-4" />
-        </button>
       </div>
 
       <DuContextMenu
@@ -1286,10 +1423,10 @@ export function AnalysisModule() {
         ]}
       />
 
-      {/* ==================== MAIN BODY: STICKY BOARD + RIGHT RAIL ==================== */}
+      {/* ==================== MAIN BODY: COMMANDING STICKY BOARD + PRECISION RIGHT RAIL ==================== */}
       <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-        <div class="space-y-3 xl:sticky xl:top-[76px] xl:col-span-6 2xl:col-span-7">
-          <div class="flex items-stretch justify-center gap-2.5">
+        <div class="xl:sticky xl:top-[64px] xl:col-span-6 2xl:col-span-7">
+          <div class="flex items-stretch justify-center gap-2">
             <Show when={showEvalBar()}>
               <EvalBar
                 scoreCp={topSfLine()?.scoreCp ?? topLc0Line()?.scoreCp}
@@ -1303,17 +1440,14 @@ export function AnalysisModule() {
               lastMove={lastMove()}
               arrows={arrows()}
               onMove={handleBoardMove}
-              maxWidth={620}
+              maxWidth={640}
             />
           </div>
         </div>
 
         <div class="space-y-3 xl:col-span-6 2xl:col-span-5">
           {/* 1. COMPACT ENGINE PANEL */}
-          <section
-            class="content-box surface-container-low border-radius-20 gap-10"
-            style={{ padding: '14px' }}
-          >
+          <section class="content-box surface-container-low gap-10" style={{ padding: '12px' }}>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="simple-container align-center gap-8">
                 <select
@@ -1321,71 +1455,76 @@ export function AnalysisModule() {
                   aria-label={tr('Select analysis engine', 'Seleccionar motor de análisis')}
                   onChange={(e) => setEngineMode(e.currentTarget.value as EngineMode)}
                   class="du-custom-select"
-                  style={{ 'min-inline-size': '140px', padding: '5px 10px', 'font-size': '13px' }}
+                  style={{ 'min-inline-size': '136px' }}
                 >
                   <option value="stockfish">Stockfish 19</option>
                   <option value="lc0">Lc0 GPU</option>
                   <option value="maia3">Maia-3</option>
                   <option value="triple">{tr('Triple Engine', 'Triple Motor')}</option>
                 </select>
-                <DuSwitch checked={engineEnabled()} onChange={setEngineEnabled} />
+                <DuSwitch
+                  checked={engineEnabled()}
+                  onChange={setEngineEnabled}
+                  ariaLabel={tr('Toggle local engine analysis', 'Activar o pausar motor local')}
+                />
               </div>
 
-              <div class="simple-container align-center gap-6">
+              <div class="simple-container align-center gap-1.5">
                 <Show when={engineMode() === 'stockfish' || engineMode() === 'triple'}>
                   <select
                     value={sfDepth()}
                     aria-label={tr('Stockfish depth', 'Profundidad Stockfish')}
                     onChange={(e) => setSfDepth(Number(e.currentTarget.value))}
                     class="du-custom-select"
-                    style={{ 'min-inline-size': 'auto', padding: '5px 8px', 'font-size': '12px' }}
+                    style={{ 'min-inline-size': 'auto', padding: '4px 8px', 'font-size': '12px' }}
                   >
                     <For each={[14, 18, 20, 22, 24]}>
-                      {(d) => <option value={d}>{tr(`Depth ${d}`, `Prof. ${d}`)}</option>}
+                      {(d) => <option value={d}>{tr(`D${d}`, `P${d}`)}</option>}
                     </For>
                   </select>
                 </Show>
 
                 <div
-                  class="inline-flex items-center gap-1 rounded-xl surface-container px-1.5 py-0.5 tabular-nums"
+                  class="inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 tabular-nums"
+                  style={{ border: '1px solid var(--border-hairline)' }}
                   title={tr('MultiPV lines (1–4)', 'Líneas MultiPV (1–4)')}
                 >
                   <button
                     type="button"
                     disabled={multiPv() <= 1}
                     onClick={() => setMultiPv((n) => Math.max(1, n - 1))}
-                    class="style-7 for-icon small rounded clear"
-                    style={{ 'inline-size': '24px', 'block-size': '24px', padding: '2px' }}
+                    class="dc-tool-btn dc-tool-btn--icon"
+                    style={{ border: 'none', 'inline-size': '22px', 'block-size': '22px' }}
                     aria-label={tr('Fewer lines', 'Menos líneas')}
                   >
-                    <Minus class="h-3 w-3" />
+                    <Minus class="h-3 w-3" aria-hidden="true" />
                   </button>
-                  <span class="px-1 label-medium on-surface-text">
+                  <span class="px-1 text-[11.5px] font-semibold on-surface-text">
                     <DuRollingNumber value={multiPv()} />
                   </span>
                   <button
                     type="button"
                     disabled={multiPv() >= 4}
                     onClick={() => setMultiPv((n) => Math.min(4, n + 1))}
-                    class="style-7 for-icon small rounded clear"
-                    style={{ 'inline-size': '24px', 'block-size': '24px', padding: '2px' }}
+                    class="dc-tool-btn dc-tool-btn--icon"
+                    style={{ border: 'none', 'inline-size': '22px', 'block-size': '22px' }}
                     aria-label={tr('More lines', 'Más líneas')}
                   >
-                    <Plus class="h-3 w-3" />
+                    <Plus class="h-3 w-3" aria-hidden="true" />
                   </button>
                 </div>
               </div>
             </div>
 
+            {/* Quiet, understated segmented toggle chips + live depth/kN/s */}
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="simple-container align-center wrap gap-6">
-                <span class="body-small outline-text">{tr('Show:', 'Mostrar:')}</span>
+              <fieldset class="dc-toggle-group" aria-label={tr('Engine overlays', 'Visibilidad del motor')}>
                 <button
                   type="button"
                   data-active={showLines() ? 'true' : 'false'}
                   aria-pressed={showLines() ? 'true' : 'false'}
                   onClick={() => setShowLines((v) => !v)}
-                  class="dc-toggle-pill"
+                  class="dc-toggle-chip"
                 >
                   {tr('Lines', 'Líneas')}
                 </button>
@@ -1394,7 +1533,7 @@ export function AnalysisModule() {
                   data-active={showArrows() ? 'true' : 'false'}
                   aria-pressed={showArrows() ? 'true' : 'false'}
                   onClick={() => setShowArrows((v) => !v)}
-                  class="dc-toggle-pill"
+                  class="dc-toggle-chip"
                 >
                   {tr('Arrows', 'Flechas')}
                 </button>
@@ -1403,17 +1542,22 @@ export function AnalysisModule() {
                   data-active={showEvalBar() ? 'true' : 'false'}
                   aria-pressed={showEvalBar() ? 'true' : 'false'}
                   onClick={() => setShowEvalBar((v) => !v)}
-                  class="dc-toggle-pill"
+                  class="dc-toggle-chip"
                 >
                   {tr('Eval Bar', 'Barra Eval')}
                 </button>
-              </div>
+              </fieldset>
 
               <Show when={engineEnabled() && topSfLine()}>
                 {(line) => (
-                  <span class="body-small outline-text tabular-nums">
-                    {tr('Depth', 'Prof.')} {line().depth}
-                    {line().nps ? ` · ${Math.round((line().nps ?? 0) / 1000)} kN/s` : ''}
+                  <span
+                    class="body-small outline-text tabular-nums"
+                    style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '11px' }}
+                  >
+                    d{line().depth}
+                    {line().nps
+                      ? ` · ${Math.round((line().nps ?? 0) / 1000).toLocaleString(localeTag())} kN/s`
+                      : ''}
                   </span>
                 )}
               </Show>
@@ -1425,28 +1569,34 @@ export function AnalysisModule() {
                 fallback={
                   <p class="body-small outline-text" style={{ margin: 0 }}>
                     {tr(
-                      'Turn on the engine (or press Space) to view live lines.',
-                      'Enciende el motor (o pulsa Espacio) para ver sus líneas.'
+                      'Engine paused. Press Space or toggle switch to resume.',
+                      'Motor pausado. Pulsa Espacio o activa el interruptor.'
                     )}
                   </p>
                 }
               >
-                <div class="space-y-2">
+                <div class="space-y-1.5">
                   <Show when={engineMode() === 'stockfish' || engineMode() === 'triple'}>
                     <div
-                      class="content-box background gap-2"
-                      style={{ 'border-radius': '14px', padding: '8px' }}
+                      class="content-box background gap-1"
+                      style={{ 'border-radius': '9px', padding: '7px 8px' }}
                     >
-                      <div class="simple-container align-center gap-6 px-1.5 pb-0.5">
-                        <Cpu class="h-3.5 w-3.5" style={{ color: 'var(--engine-sf)' }} />
-                        <span class="label-small on-surface-variant-text">Stockfish 19</span>
+                      <div class="flex items-center gap-1.5 px-1 pb-0.5">
+                        <span
+                          class="h-1.5 w-1.5 rounded-full shrink-0"
+                          style={{ background: 'var(--engine-sf)' }}
+                          aria-hidden="true"
+                        />
+                        <span class="label-small outline-text">Stockfish 19</span>
                       </div>
                       <Show
                         when={activeSfEval()?.lines.length}
                         fallback={
-                          <DuMatrixThinking
-                            label={tr('Evaluating with Stockfish 19...', 'Calculando con Stockfish 19...')}
-                          />
+                          <div class="px-1 py-0.5">
+                            <DuMatrixThinking
+                              label={tr('Evaluating with Stockfish 19…', 'Calculando con Stockfish 19…')}
+                            />
+                          </div>
                         }
                       >
                         <For each={(activeSfEval()?.lines ?? []).slice(0, multiPv())}>
@@ -1459,18 +1609,18 @@ export function AnalysisModule() {
                                   handleBoardMove(first.slice(0, 2), first.slice(2, 4), first[4]);
                                 }
                               }}
-                              class="style-7 slim clear full-width justify-start anim-ripple"
-                              style={{ padding: '4px 8px', 'border-radius': '10px' }}
+                              class="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--md-sys-color-surface-container)]"
+                              style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
                             >
                               <span
-                                class="w-11 shrink-0 text-right label-medium tabular-nums"
+                                class="w-12 shrink-0 text-right text-[12px] font-semibold tabular-nums"
                                 style={{ color: 'var(--engine-sf)', 'font-family': 'var(--app-mono-font)' }}
                               >
                                 {formatEvalScore(line.scoreCp, line.scoreMate)}
                               </span>
-                              <span class="truncate body-small on-surface-text">
+                              <span class="truncate text-[12px] on-surface-text">
                                 {line.pvSan
-                                  .slice(0, 8)
+                                  .slice(0, 9)
                                   .map((s) => formatSan(s, notation()))
                                   .join(' ')}
                               </span>
@@ -1483,12 +1633,16 @@ export function AnalysisModule() {
 
                   <Show when={engineMode() === 'lc0' || engineMode() === 'triple'}>
                     <div
-                      class="content-box background gap-2"
-                      style={{ 'border-radius': '14px', padding: '8px' }}
+                      class="content-box background gap-1"
+                      style={{ 'border-radius': '9px', padding: '7px 8px' }}
                     >
-                      <div class="simple-container justify-between align-center px-1.5">
-                        <span class="simple-container align-center gap-6 label-small on-surface-variant-text">
-                          <Layers class="h-3.5 w-3.5" style={{ color: 'var(--engine-lc0)' }} />
+                      <div class="flex items-center justify-between px-1">
+                        <span class="flex items-center gap-1.5 label-small outline-text">
+                          <span
+                            class="h-1.5 w-1.5 rounded-full shrink-0"
+                            style={{ background: 'var(--engine-lc0)' }}
+                            aria-hidden="true"
+                          />
                           Lc0 GPU
                         </span>
                         <select
@@ -1496,7 +1650,12 @@ export function AnalysisModule() {
                           aria-label={tr('Lc0 GPU nodes', 'Nodos Lc0 GPU')}
                           onChange={(e) => setLc0Nodes(Number(e.currentTarget.value))}
                           class="du-custom-select"
-                          style={{ 'min-inline-size': 'auto', padding: '3px 7px', 'font-size': '11px' }}
+                          style={{
+                            'min-inline-size': 'auto',
+                            'min-block-size': '24px',
+                            padding: '2px 6px',
+                            'font-size': '11px',
+                          }}
                         >
                           <For each={[400, 800, 1500, 2500]}>{(n) => <option value={n}>{n}n</option>}</For>
                         </select>
@@ -1504,9 +1663,8 @@ export function AnalysisModule() {
                       <Show
                         when={activeLc0Eval()?.lines.length}
                         fallback={
-                          <span class="px-1.5 body-small outline-text">
-                            {lc0Detail() ||
-                              tr('Evaluating positional intuition...', 'Evaluando intuición posicional...')}
+                          <span class="px-1 body-small outline-text">
+                            {lc0Detail() || tr('Evaluating neural network…', 'Evaluando red neuronal…')}
                           </span>
                         }
                       >
@@ -1520,18 +1678,18 @@ export function AnalysisModule() {
                                   handleBoardMove(first.slice(0, 2), first.slice(2, 4), first[4]);
                                 }
                               }}
-                              class="style-7 slim clear full-width justify-start anim-ripple"
-                              style={{ padding: '4px 8px', 'border-radius': '10px' }}
+                              class="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--md-sys-color-surface-container)]"
+                              style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
                             >
                               <span
-                                class="w-11 shrink-0 text-right label-medium tabular-nums"
+                                class="w-12 shrink-0 text-right text-[12px] font-semibold tabular-nums"
                                 style={{ color: 'var(--engine-lc0)', 'font-family': 'var(--app-mono-font)' }}
                               >
                                 {formatEvalScore(line.scoreCp, line.scoreMate)}
                               </span>
-                              <span class="truncate body-small on-surface-text">
+                              <span class="truncate text-[12px] on-surface-text">
                                 {line.pvSan
-                                  .slice(0, 7)
+                                  .slice(0, 8)
                                   .map((s) => formatSan(s, notation()))
                                   .join(' ')}
                               </span>
@@ -1544,21 +1702,28 @@ export function AnalysisModule() {
 
                   <Show when={engineMode() === 'maia3' || engineMode() === 'triple'}>
                     <div
-                      class="content-box background gap-6"
-                      style={{ 'border-radius': '14px', padding: '8px' }}
+                      class="content-box background gap-1.5"
+                      style={{ 'border-radius': '9px', padding: '7px 8px' }}
                     >
-                      <div class="simple-container justify-between align-center px-1.5">
-                        <span class="simple-container align-center gap-6 label-small on-surface-variant-text">
-                          <Sparkles class="h-3.5 w-3.5" style={{ color: 'var(--engine-maia)' }} />
+                      <div class="flex items-center justify-between px-1">
+                        <span class="flex items-center gap-1.5 label-small outline-text">
+                          <span
+                            class="h-1.5 w-1.5 rounded-full shrink-0"
+                            style={{ background: 'var(--engine-maia)' }}
+                            aria-hidden="true"
+                          />
                           {tr('Maia-3 Human Radar', 'Radar humano Maia-3')}
                         </span>
-                        <span class="label-small tabular-nums" style={{ color: 'var(--engine-maia)' }}>
+                        <span
+                          class="text-[11px] font-semibold tabular-nums"
+                          style={{ color: 'var(--engine-maia)', 'font-family': 'var(--app-mono-font)' }}
+                        >
                           Elo <DuRollingNumber value={maiaElo()} />
                         </span>
                       </div>
 
                       <Show when={engineMode() === 'maia3'}>
-                        <div class="px-1.5">
+                        <div class="px-1">
                           <DuMagneticSlider
                             min={600}
                             max={2600}
@@ -1573,8 +1738,8 @@ export function AnalysisModule() {
                       <Show
                         when={activeMaia()?.candidates.length}
                         fallback={
-                          <span class="px-1.5 body-small outline-text">
-                            {tr('Predicting likely human moves...', 'Calculando radar humano...')}
+                          <span class="px-1 body-small outline-text">
+                            {tr('Predicting human moves…', 'Calculando jugadas humanas…')}
                           </span>
                         }
                       >
@@ -1588,13 +1753,30 @@ export function AnalysisModule() {
                                   onClick={() =>
                                     handleBoardMove(c.uci.slice(0, 2), c.uci.slice(2, 4), c.uci[4])
                                   }
-                                  class="style-7 slim surface-container-low full-width justify-between anim-ripple"
-                                  style={{ 'border-radius': '10px', padding: '5px 8px', 'font-size': '12px' }}
+                                  class="relative flex w-full items-center justify-between overflow-hidden rounded-md px-2 py-1 text-left transition-colors"
+                                  style={{
+                                    border: '1px solid var(--border-hairline)',
+                                    background: 'var(--md-sys-color-surface-container-low)',
+                                    cursor: 'pointer',
+                                  }}
                                 >
-                                  <span class="label-medium on-surface-text">
+                                  <span
+                                    class="pointer-events-none absolute inset-y-0 left-0"
+                                    style={{
+                                      width: `${Math.min(100, pct)}%`,
+                                      background: 'color-mix(in oklab, var(--engine-maia) 14%, transparent)',
+                                    }}
+                                    aria-hidden="true"
+                                  />
+                                  <span class="relative z-10 text-[12px] font-medium on-surface-text">
                                     {formatSan(c.san, notation())}
                                   </span>
-                                  <span class="body-small outline-text tabular-nums">{pct}%</span>
+                                  <span
+                                    class="relative z-10 text-[11px] outline-text tabular-nums"
+                                    style={{ 'font-family': 'var(--app-mono-font)' }}
+                                  >
+                                    {pct}%
+                                  </span>
                                 </button>
                               );
                             }}
@@ -1608,11 +1790,8 @@ export function AnalysisModule() {
             </Show>
           </section>
 
-          {/* 2. MOVES / REPORT / COACH */}
-          <section
-            class="content-box surface-container-low border-radius-20 gap-10"
-            style={{ padding: '14px' }}
-          >
+          {/* 2. ALIGNED MOVES / REPORT / COACH */}
+          <section class="content-box surface-container-low gap-10" style={{ padding: '12px' }}>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <DuPrettyTabs
                 size="sm"
@@ -1637,120 +1816,45 @@ export function AnalysisModule() {
                   successLabel={tr('Done', 'Listo')}
                   disabled={reviewing() || activeTab().moves.length === 0}
                   onAction={() => runGameReview()}
-                  class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
+                  class="style-7 slim rounded primary-container on-primary-container-text"
                 />
               </Show>
             </div>
 
             <Show when={rightTab() === 'moves'}>
-              <div class="space-y-2">
-                <Show when={eco()}>
-                  {(op) => (
-                    <div class="body-small on-surface-variant-text truncate px-1">
-                      <strong class="primary-text mr-1.5">{op().eco}</strong>
-                      <span>{lang() === 'es' ? op().nameEs || op().name : op().name}</span>
-                    </div>
-                  )}
-                </Show>
-
-                <div
-                  class="content-box background max-h-40 overflow-y-auto"
-                  style={{ 'border-radius': '14px', padding: '10px' }}
+              <div
+                ref={moveListEl}
+                class="content-box background max-h-44 overflow-y-auto"
+                style={{ 'border-radius': '9px', padding: '6px' }}
+              >
+                <Show
+                  when={moveRows().length > 0}
+                  fallback={
+                    <p class="px-1.5 py-2 body-small outline-text" style={{ margin: 0 }}>
+                      {tr(
+                        'Play on the board, pick a move from Explorer, or import a PGN.',
+                        'Mueve piezas en el tablero, elige una jugada en Explorador o importa un PGN.'
+                      )}
+                    </p>
+                  }
                 >
-                  <Show
-                    when={activeTab().moves.length > 0}
-                    fallback={
-                      <p class="body-small outline-text" style={{ margin: 0 }}>
-                        {tr(
-                          'Make moves on the board, click a line in Explorer, or import a PGN.',
-                          'Mueve piezas en el tablero, elige una línea del Explorador o importa un PGN.'
-                        )}
-                      </p>
-                    }
-                  >
-                    <div class="flex flex-wrap items-center gap-x-1 gap-y-1">
-                      <For each={activeTab().moves}>
-                        {(m, idx) => {
-                          const revMove = () => activeReview()?.moves[idx()];
-                          const isActive = () => activeTab().currentPly === m.ply;
-                          const userNag = () => activeTab().nags[m.ply];
-                          const hasComment = () => Boolean(activeTab().comments[m.ply]?.trim());
-                          const meta = () => {
-                            const rm = revMove();
-                            return rm ? MOVE_CLASS_META[rm.classification] : null;
-                          };
-                          const showAutoSymbol = () => {
-                            if (userNag()) return false;
-                            const c = revMove()?.classification;
-                            return (
-                              c === 'blunder' || c === 'mistake' || c === 'inaccuracy' || c === 'brilliant'
-                            );
-                          };
-                          return (
-                            <span class="inline-flex items-center">
-                              <Show when={idx() % 2 === 0}>
-                                <span class="mr-0.5 body-small outline-text tabular-nums">
-                                  {Math.floor(idx() / 2) + 1}.
-                                </span>
-                              </Show>
-                              <button
-                                type="button"
-                                onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: m.ply }))}
-                                class="style-2"
-                                {...(isActive() ? { active: '' } : {})}
-                                style={{
-                                  padding: '3px 7px',
-                                  'font-size': '12.5px',
-                                  'border-radius': '7px',
-                                  background: isActive()
-                                    ? 'var(--md-sys-color-primary-container)'
-                                    : 'transparent',
-                                }}
-                              >
-                                <span>{formatSan(m.san, notation())}</span>
-                                <Show when={userNag()}>
-                                  {(nag) => (
-                                    <span
-                                      class="ml-0.5 font-bold"
-                                      style={{
-                                        color: isActive()
-                                          ? 'var(--md-sys-color-on-primary-container)'
-                                          : NAG_COLOR_MAP[nag()],
-                                      }}
-                                    >
-                                      {nag()}
-                                    </span>
-                                  )}
-                                </Show>
-                                <Show when={showAutoSymbol() && meta()}>
-                                  {(mt) => (
-                                    <span
-                                      class="ml-0.5 font-bold"
-                                      style={{
-                                        color: isActive()
-                                          ? 'var(--md-sys-color-on-primary-container)'
-                                          : mt().color,
-                                      }}
-                                    >
-                                      {mt().symbol}
-                                    </span>
-                                  )}
-                                </Show>
-                                <Show when={hasComment()}>
-                                  <span
-                                    class="ml-1 inline-block h-1.5 w-1.5 rounded-full"
-                                    style={{ background: 'var(--md-sys-color-primary)' }}
-                                    title={activeTab().comments[m.ply]}
-                                  />
-                                </Show>
-                              </button>
-                            </span>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  </Show>
-                </div>
+                  <div class="space-y-0.5">
+                    <For each={moveRows()}>
+                      {(row) => (
+                        <div class="grid grid-cols-[32px_1fr_1fr] items-center gap-1">
+                          <span
+                            class="pr-1 text-right text-[11px] outline-text tabular-nums select-none"
+                            style={{ 'font-family': 'var(--app-mono-font)' }}
+                          >
+                            {row.moveNumber}.
+                          </span>
+                          <div>{renderMoveCell(row.white, row.whiteIdx)}</div>
+                          <div>{renderMoveCell(row.black, row.blackIdx)}</div>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </Show>
               </div>
             </Show>
 
@@ -1760,23 +1864,23 @@ export function AnalysisModule() {
                 fallback={
                   <div
                     class="content-box background gap-8"
-                    style={{ 'border-radius': '14px', padding: '14px' }}
+                    style={{ 'border-radius': '9px', padding: '12px' }}
                   >
-                    <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
+                    <p class="body-small outline-text" style={{ margin: 0 }}>
                       {tr(
-                        'Run a full game review to measure accuracy (%), ACPL, evaluation graph, and send mistakes to your FSRS deck.',
-                        'Ejecuta una revisión completa para calcular precisión (%), ACPL, gráfica y enviar errores a tu mazo FSRS.'
+                        'Run a full game review to measure accuracy (%), ACPL, eval graph, and send mistakes to FSRS.',
+                        'Ejecuta una revisión completa para calcular precisión (%), ACPL, gráfica y enviar errores a FSRS.'
                       )}
                     </p>
                   </div>
                 }
               >
                 {(rev) => (
-                  <div class="space-y-3">
-                    <div class="grid grid-cols-2 gap-2.5">
+                  <div class="space-y-2.5">
+                    <div class="grid grid-cols-2 gap-2">
                       <div
-                        class="content-box background gap-2"
-                        style={{ 'border-radius': '14px', padding: '10px' }}
+                        class="content-box background gap-1"
+                        style={{ 'border-radius': '9px', padding: '8px 10px' }}
                       >
                         <span class="label-small outline-text">{tr('White', 'Blancas')}</span>
                         <div class="title-medium on-surface-text tabular-nums">{rev().accuracyWhite}%</div>
@@ -1786,8 +1890,8 @@ export function AnalysisModule() {
                         </div>
                       </div>
                       <div
-                        class="content-box background gap-2"
-                        style={{ 'border-radius': '14px', padding: '10px' }}
+                        class="content-box background gap-1"
+                        style={{ 'border-radius': '9px', padding: '8px 10px' }}
                       >
                         <span class="label-small outline-text">{tr('Black', 'Negras')}</span>
                         <div class="title-medium on-surface-text tabular-nums">{rev().accuracyBlack}%</div>
@@ -1818,7 +1922,7 @@ export function AnalysisModule() {
                             onClick={() => void sendErrorToFsrs(crit())}
                             class="style-7 slim rounded primary-container on-primary-container-text shrink-0"
                           >
-                            <PlusCircle class="h-3.5 w-3.5" />
+                            <PlusCircle class="h-3.5 w-3.5" aria-hidden="true" />
                             <span>{tr('To FSRS', 'A FSRS')}</span>
                           </button>
                         </div>
@@ -1845,14 +1949,14 @@ export function AnalysisModule() {
                         </p>
                       }
                     >
-                      <DuMatrixThinking label={tr('Reading position...', 'Analizando posición...')} />
+                      <DuMatrixThinking label={tr('Reading position…', 'Analizando posición…')} />
                     </Show>
                   }
                 >
                   {(cd) => (
                     <div
                       class="content-box background gap-8"
-                      style={{ 'border-radius': '14px', padding: '12px' }}
+                      style={{ 'border-radius': '9px', padding: '10px 12px' }}
                     >
                       <div class="simple-container justify-between align-center gap-8">
                         <span class="label-large on-surface-text">{cd().deterministic.headline}</span>
@@ -1891,14 +1995,14 @@ export function AnalysisModule() {
                   )}
                 </Show>
 
-                <div class="simple-container wrap gap-8">
+                <div class="simple-container wrap gap-1.5">
                   <button
                     type="button"
                     disabled={llmLoading()}
                     onClick={() => void fetchCoachExplain(true)}
-                    class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
+                    class="style-7 slim rounded primary-container on-primary-container-text"
                   >
-                    <Brain class="h-3.5 w-3.5" />
+                    <Brain class="h-3.5 w-3.5" aria-hidden="true" />
                     <span>
                       {llmLoading()
                         ? tr('Asking local LLM…', 'Consultando LLM…')
@@ -1909,7 +2013,7 @@ export function AnalysisModule() {
                     type="button"
                     disabled={coachLoading()}
                     onClick={() => void fetchCoachExplain(false)}
-                    class="style-7 slim rounded surface-container anim-ripple"
+                    class="dc-tool-btn dc-tool-btn--compact"
                   >
                     {t('common.refresh')}
                   </button>
@@ -1919,55 +2023,62 @@ export function AnalysisModule() {
           </section>
 
           {/* 3. EMBEDDED OPENING EXPLORER */}
-          <section
-            class="content-box surface-container-low border-radius-20 gap-8"
-            style={{ padding: '14px' }}
-          >
+          <section class="content-box surface-container-low gap-8" style={{ padding: '12px' }}>
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="simple-container align-center gap-6">
-                <Compass class="h-4 w-4 primary-text" />
+              <div class="simple-container align-center gap-1.5">
+                <Compass class="h-3.5 w-3.5 primary-text" aria-hidden="true" />
                 <span class="title-small on-surface-text">{tr('Explorer', 'Explorador')}</span>
                 <Show when={explorerData()?.offlineFallback}>
-                  <span class="status-chip" data-tone="primary">
-                    {tr('Offline book', 'Teoría local')}
-                  </span>
+                  <span class="body-small outline-text">· {tr('Local book', 'Libro local')}</span>
                 </Show>
               </div>
 
-              <DuPrettyChoice
-                ariaLabel={tr('Opening explorer source', 'Fuente del explorador')}
-                value={explorerSource()}
-                onChange={setExplorerSource}
-                options={[
-                  { id: 'masters', label: tr('Masters', 'Maestros') },
-                  { id: 'lichess', label: 'Lichess' },
-                ]}
-              />
+              <fieldset
+                class="dc-toggle-group"
+                aria-label={tr('Opening explorer source', 'Fuente del explorador')}
+              >
+                <button
+                  type="button"
+                  class="dc-toggle-chip"
+                  data-active={explorerSource() === 'masters' ? 'true' : 'false'}
+                  aria-pressed={explorerSource() === 'masters' ? 'true' : 'false'}
+                  onClick={() => setExplorerSource('masters')}
+                >
+                  {tr('Masters', 'Maestros')}
+                </button>
+                <button
+                  type="button"
+                  class="dc-toggle-chip"
+                  data-active={explorerSource() === 'lichess' ? 'true' : 'false'}
+                  aria-pressed={explorerSource() === 'lichess' ? 'true' : 'false'}
+                  onClick={() => setExplorerSource('lichess')}
+                >
+                  Lichess
+                </button>
+              </fieldset>
             </div>
 
-            <div class="content-box background gap-4" style={{ 'border-radius': '14px', padding: '10px' }}>
-              <div class="grid grid-cols-12 items-center gap-2 px-1.5 body-small outline-text">
+            <div class="content-box background gap-2" style={{ 'border-radius': '9px', padding: '8px' }}>
+              <div class="grid grid-cols-12 items-center gap-2 px-1.5 text-[11px] font-medium outline-text">
                 <span class="col-span-2">{tr('Move', 'Jugada')}</span>
                 <span class="col-span-2 text-right">{tr('Games', 'Partidas')}</span>
-                <span class="col-span-6 text-center">
-                  {tr('White · Draw · Black', 'Blancas · Tablas · Negras')}
-                </span>
+                <span class="col-span-6 text-center">{tr('W · D · B', 'B · T · N')}</span>
                 <span class="col-span-2 text-right">Elo</span>
               </div>
 
               <Show
                 when={!explorerLoading() || explorerData()}
-                fallback={<DuMatrixThinking label={tr('Loading opening book...', 'Consultando libro...')} />}
+                fallback={<DuMatrixThinking label={tr('Loading opening book…', 'Consultando libro…')} />}
               >
                 <Show
                   when={(explorerData()?.moves?.length ?? 0) > 0}
                   fallback={
-                    <p class="px-1.5 py-2 body-small outline-text" style={{ margin: 0 }}>
+                    <p class="px-1.5 py-1.5 body-small outline-text" style={{ margin: 0 }}>
                       {tr('Out of book for this position.', 'Fuera de teoría registrada para esta posición.')}
                     </p>
                   }
                 >
-                  <div class="max-h-40 space-y-1 overflow-y-auto">
+                  <div class="max-h-36 space-y-0.5 overflow-y-auto">
                     <For each={(explorerData()?.moves ?? []).slice(0, 8)}>
                       {(m) => {
                         const tot = m.white + m.draws + m.black;
@@ -1975,19 +2086,25 @@ export function AnalysisModule() {
                           <button
                             type="button"
                             onClick={() => playSanMove(m.san)}
-                            class="grid w-full grid-cols-12 items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-[var(--md-sys-color-surface-container)]"
+                            class="grid w-full grid-cols-12 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--md-sys-color-surface-container)]"
                             style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
                           >
-                            <span class="col-span-2 label-medium on-surface-text truncate">
+                            <span class="col-span-2 text-[12px] font-semibold on-surface-text truncate">
                               {formatSan(m.san, notation())}
                             </span>
-                            <span class="col-span-2 text-right body-small outline-text tabular-nums">
+                            <span
+                              class="col-span-2 text-right text-[11.5px] outline-text tabular-nums"
+                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                            >
                               {tot.toLocaleString(localeTag())}
                             </span>
                             <div class="col-span-6">
                               <WdlBar white={m.white} draws={m.draws} black={m.black} />
                             </div>
-                            <span class="col-span-2 text-right body-small outline-text tabular-nums">
+                            <span
+                              class="col-span-2 text-right text-[11.5px] outline-text tabular-nums"
+                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                            >
                               {m.averageRating ? m.averageRating.toLocaleString(localeTag()) : '—'}
                             </span>
                           </button>
@@ -1998,7 +2115,7 @@ export function AnalysisModule() {
                 </Show>
 
                 <Show when={explorerTotalGames() > 0}>
-                  <div class="px-1.5 pt-1 body-small outline-text tabular-nums">
+                  <div class="px-1.5 pt-1 text-[11px] outline-text tabular-nums">
                     {explorerTotalGames().toLocaleString(localeTag())}{' '}
                     {tr('games from this position', 'partidas desde esta posición')}
                   </div>
@@ -2010,7 +2127,7 @@ export function AnalysisModule() {
               <DuPrettyDetails
                 summary={
                   <span class="inline-flex items-center gap-1.5">
-                    <BookOpen class="h-3.5 w-3.5 primary-text" />
+                    <BookOpen class="h-3.5 w-3.5 primary-text" aria-hidden="true" />
                     <span>
                       {tr('Notable games', 'Partidas notables')} ({explorerData()?.topGames.length})
                     </span>
@@ -2020,7 +2137,10 @@ export function AnalysisModule() {
                 <div class="space-y-1.5 pt-1">
                   <For each={(explorerData()?.topGames ?? []).slice(0, 5)}>
                     {(g) => (
-                      <div class="flex items-center justify-between gap-2 rounded-xl background px-2.5 py-1.5">
+                      <div
+                        class="dc-row-card flex items-center justify-between gap-2"
+                        style={{ padding: '7px 10px' }}
+                      >
                         <div class="min-w-0">
                           <div class="truncate body-small on-surface-text">
                             <strong>{g.white.name}</strong>
@@ -2035,11 +2155,10 @@ export function AnalysisModule() {
                         <button
                           type="button"
                           onClick={() => openNotableGame(g)}
-                          class="style-7 slim rounded surface-container shrink-0"
-                          style={{ padding: '5px 9px', 'font-size': '11.5px' }}
+                          class="dc-tool-btn dc-tool-btn--compact shrink-0"
                         >
-                          <ExternalLink class="h-3 w-3" />
-                          <span>{tr('Open tab', 'Abrir')}</span>
+                          <ExternalLink class="h-3 w-3" aria-hidden="true" />
+                          <span>{tr('Open', 'Abrir')}</span>
                         </button>
                       </div>
                     )}
@@ -2050,13 +2169,10 @@ export function AnalysisModule() {
           </section>
 
           {/* 4. NAG PILLS + COMMENT + TRANSPORT */}
-          <section
-            class="content-box surface-container-low border-radius-20 gap-8"
-            style={{ padding: '14px' }}
-          >
+          <section class="content-box surface-container-low gap-8" style={{ padding: '12px' }}>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="simple-container align-center gap-4">
-                <SquarePen class="h-3.5 w-3.5 outline-text mr-1" />
+                <SquarePen class="h-3.5 w-3.5 outline-text mr-1" aria-hidden="true" />
                 <For each={NAG_OPTIONS}>
                   {(n) => {
                     const active = () => currentNag() === n.symbol;
@@ -2069,6 +2185,7 @@ export function AnalysisModule() {
                             {...({ interestfor: hintId } as Record<string, string>)}
                             data-active={active() ? 'true' : 'false'}
                             aria-pressed={active() ? 'true' : 'false'}
+                            aria-label={`${n.symbol} ${tip()}`}
                             onClick={() => toggleNag(n.symbol)}
                             class="dc-nag-pill"
                             style={!active() ? { color: n.color } : undefined}
@@ -2081,42 +2198,47 @@ export function AnalysisModule() {
                   }}
                 </For>
               </div>
-              <span class="body-small outline-text tabular-nums">
-                {tr('Move', 'Jugada')} {activeTab().currentPly}/{activeTab().moves.length}
+              <span
+                class="text-[11.5px] outline-text tabular-nums"
+                style={{ 'font-family': 'var(--app-mono-font)' }}
+              >
+                {tr('Ply', 'Jug.')} {activeTab().currentPly}/{activeTab().moves.length}
               </span>
             </div>
 
             <input
               type="text"
+              name="move-comment"
+              autocomplete="off"
               value={currentComment()}
               onInput={(e) => updateCurrentComment(e.currentTarget.value)}
-              placeholder={tr('Add a note for this move...', 'Comentar esta jugada...')}
+              placeholder={tr('Add a note for this move…', 'Comentar esta jugada…')}
               aria-label={tr('Comment for current move', 'Comentario para la jugada actual')}
               class="style-2 full-width"
-              style={{ 'min-block-size': '38px', padding: '7px 12px', 'font-size': '13px' }}
+              style={{ 'min-block-size': '34px', padding: '5px 10px', 'font-size': '12.5px' }}
             />
 
-            <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="simple-container align-center gap-4">
                 <button
                   type="button"
                   onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: 0 }))}
-                  class="style-7 for-icon small rounded surface-container"
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                   title={tr('Start (Home)', 'Inicio (Home)')}
                   aria-label={tr('Go to start', 'Ir al inicio')}
                 >
-                  <ChevronFirst class="h-4 w-4" />
+                  <ChevronFirst class="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   onClick={() =>
                     patchActiveTab((tab) => ({ ...tab, currentPly: Math.max(0, tab.currentPly - 1) }))
                   }
-                  class="style-7 for-icon small rounded surface-container"
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                   title={tr('Previous (←)', 'Anterior (←)')}
                   aria-label={tr('Previous move', 'Jugada anterior')}
                 >
-                  <ChevronLeft class="h-4 w-4" />
+                  <ChevronLeft class="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -2126,20 +2248,20 @@ export function AnalysisModule() {
                       currentPly: Math.min(tab.moves.length, tab.currentPly + 1),
                     }))
                   }
-                  class="style-7 for-icon small rounded surface-container"
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                   title={tr('Next (→)', 'Siguiente (→)')}
                   aria-label={tr('Next move', 'Jugada siguiente')}
                 >
-                  <ChevronRight class="h-4 w-4" />
+                  <ChevronRight class="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }))}
-                  class="style-7 for-icon small rounded surface-container"
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                   title={tr('End (End)', 'Final (End)')}
                   aria-label={tr('Go to end', 'Ir al final')}
                 >
-                  <ChevronLast class="h-4 w-4" />
+                  <ChevronLast class="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
 
@@ -2166,7 +2288,7 @@ export function AnalysisModule() {
                   setCoachData(null);
                   showToast(tr('Tab reset to starting position.', 'Pestaña reiniciada.'), 'info');
                 }}
-                class="py-1.5 px-3 text-xs"
+                class="py-1 px-2.5 text-xs"
               />
             </div>
           </section>
@@ -2184,17 +2306,17 @@ export function AnalysisModule() {
       >
         <div class="d2-create-task">
           <div class="d2-create-task-head">
-            <h2 class="title-large on-surface-text">{tr('Import PGN or FEN', 'Importar PGN o FEN')}</h2>
+            <h2 class="title-medium on-surface-text">{tr('Import PGN or FEN', 'Importar PGN o FEN')}</h2>
             <button
               type="button"
-              class="style-7 for-icon small rounded clear"
+              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
               aria-label={t('common.close')}
               onClick={() => setImportOpen(false)}
             >
-              <X class="h-4 w-4" />
+              <X class="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-          <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
+          <p class="body-small outline-text" style={{ margin: 0 }}>
             {tr(
               'Paste a PGN game or FEN string to open it in your analysis workspace.',
               'Pega una partida PGN o una cadena FEN para abrirla en una pestaña de análisis.'
@@ -2202,29 +2324,24 @@ export function AnalysisModule() {
           </p>
           <textarea
             rows={5}
+            name="pgn-fen-import"
+            spellcheck={false}
             value={importText()}
             onInput={(e) => setImportText(e.currentTarget.value)}
             placeholder={tr(
-              '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 ... or a FEN string',
-              '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 ... o una posición FEN'
+              '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5… or a FEN string',
+              '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5… o una posición FEN'
             )}
+            aria-label={tr('PGN or FEN text', 'Texto PGN o FEN')}
             class="style-2 du-autogrow full-width"
             style={{ 'min-block-size': '116px' }}
           />
           <div class="d2-confirm-actions">
-            <button
-              type="button"
-              onClick={() => pgnFileInputEl?.click()}
-              class="style-7 slim rounded surface-container mr-auto"
-            >
-              <FileUp class="h-3.5 w-3.5" />
+            <button type="button" onClick={() => pgnFileInputEl?.click()} class="dc-tool-btn mr-auto">
+              <FileUp class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{tr('.pgn file', 'Archivo .pgn')}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setImportOpen(false)}
-              class="style-7 slim rounded surface-container"
-            >
+            <button type="button" onClick={() => setImportOpen(false)} class="dc-tool-btn">
               {t('common.cancel')}
             </button>
             <button
@@ -2239,7 +2356,7 @@ export function AnalysisModule() {
                   setImportText('');
                 }
               }}
-              class="style-7 slim rounded primary-container on-primary-container-text variant-bright"
+              class="style-7 slim rounded primary-container on-primary-container-text"
             >
               {tr('Load into tab', 'Cargar en pestaña')}
             </button>
@@ -2247,28 +2364,32 @@ export function AnalysisModule() {
         </div>
       </DuModal>
 
-      {/* Modal 2: Board Setup */}
-      <BoardSetupModal
-        open={setupOpen()}
-        initialFen={currentFen()}
-        startEmpty={setupStartEmpty()}
-        originEl={setupOriginEl()}
-        onClose={() => setSetupOpen(false)}
-        onApply={(fen) => {
-          patchActiveTab((tab) => ({
-            ...tab,
-            baseFen: fen,
-            moves: [],
-            currentPly: 0,
-            activeGameId: undefined,
-            nags: {},
-            comments: {},
-          }));
-          showToast(tr('Custom position applied.', 'Posición personalizada aplicada.'), 'ok');
-        }}
-      />
+      {/* Modal 2: Lazily-loaded Board Setup (never imported until opened) */}
+      <Show when={setupMounted()}>
+        <Suspense fallback={null}>
+          <LazyBoardSetupModal
+            open={setupOpen()}
+            initialFen={currentFen()}
+            startEmpty={setupStartEmpty()}
+            originEl={setupOriginEl()}
+            onClose={() => setSetupOpen(false)}
+            onApply={(fen) => {
+              patchActiveTab((tab) => ({
+                ...tab,
+                baseFen: fen,
+                moves: [],
+                currentPly: 0,
+                activeGameId: undefined,
+                nags: {},
+                comments: {},
+              }));
+              showToast(tr('Custom position applied.', 'Posición personalizada aplicada.'), 'ok');
+            }}
+          />
+        </Suspense>
+      </Show>
 
-      {/* Modal 3: Quick Board Studio (radial-origin) */}
+      {/* Modal 3: Quick Board Studio (lazily imported on open) */}
       <DuModal
         open={boardStudioOpen()}
         onClose={() => setBoardStudioOpen(false)}
@@ -2277,30 +2398,29 @@ export function AnalysisModule() {
         size="increased"
         title={tr('Board & Pieces', 'Tablero y Piezas')}
       >
-        <div class="space-y-4 p-5 max-h-[82dvh] overflow-y-auto">
+        <div
+          class="space-y-4 p-4 sm:p-5 max-h-[82dvh] overflow-y-auto"
+          style={{ 'overscroll-behavior': 'contain' }}
+        >
           <div class="simple-container justify-between align-center">
-            <div>
-              <h2 class="title-large on-surface-text" style={{ margin: 0 }}>
-                {tr('Board & Pieces', 'Tablero y Piezas')}
-              </h2>
-              <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
-                {tr(
-                  '6 one-click presets · 14 offline piece sets · 18 boards',
-                  '6 estilos en un clic · 14 sets de piezas offline · 18 tableros'
-                )}
-              </p>
-            </div>
+            <h2 class="title-medium on-surface-text" style={{ margin: 0 }}>
+              {tr('Board & Pieces', 'Tablero y Piezas')}
+            </h2>
             <button
               type="button"
-              class="style-7 for-icon small rounded clear"
+              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
               aria-label={t('common.close')}
               onClick={() => setBoardStudioOpen(false)}
             >
-              <X class="h-4 w-4" />
+              <X class="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
           <Show when={boardStudioOpen()}>
-            <BoardStudio compact />
+            <Suspense
+              fallback={<div class="h-48 rounded-xl surface-container-low opacity-60" aria-busy="true" />}
+            >
+              <LazyBoardStudio compact />
+            </Suspense>
           </Show>
         </div>
       </DuModal>
@@ -2319,6 +2439,8 @@ export function AnalysisModule() {
           </h3>
           <input
             type="text"
+            name="rename-tab"
+            autocomplete="off"
             value={renameValue()}
             onInput={(e) => setRenameValue(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -2329,15 +2451,12 @@ export function AnalysisModule() {
                 setRenameTargetId(null);
               }
             }}
+            aria-label={tr('Tab name', 'Nombre de la pestaña')}
             class="style-2 full-width"
-            placeholder={tr('Game or study name...', 'Nombre de la partida o estudio...')}
+            placeholder={tr('Game or study name…', 'Nombre de la partida o estudio…')}
           />
           <div class="d2-confirm-actions">
-            <button
-              type="button"
-              onClick={() => setRenameTargetId(null)}
-              class="style-7 slim rounded surface-container"
-            >
+            <button type="button" onClick={() => setRenameTargetId(null)} class="dc-tool-btn">
               {t('common.cancel')}
             </button>
             <button
@@ -2350,7 +2469,7 @@ export function AnalysisModule() {
                 }
                 setRenameTargetId(null);
               }}
-              class="style-7 slim rounded primary-container on-primary-container-text variant-bright"
+              class="style-7 slim rounded primary-container on-primary-container-text"
             >
               {t('common.save')}
             </button>

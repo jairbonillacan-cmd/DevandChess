@@ -40,12 +40,13 @@
 
     <script>
       (function () {
+        var resolved = 'dark';
         try {
           var raw = localStorage.getItem('devandchess-landing-theme');
           var parsed = raw && raw[0] === '{' ? JSON.parse(raw) : { theme: raw };
           var theme = (parsed && parsed.theme) || 'obsidian';
           var scheme = (parsed && parsed.scheme) || 'dark';
-          var resolved =
+          resolved =
             scheme === 'system'
               ? window.matchMedia('(prefers-color-scheme: dark)').matches
                 ? 'dark'
@@ -58,6 +59,10 @@
           if (meta) {
             meta.setAttribute('content', scheme === 'system' ? 'light dark' : scheme);
           }
+          var themeColor = document.querySelector('meta[name="theme-color"]');
+          if (themeColor) {
+            themeColor.setAttribute('content', resolved === 'light' ? '#ffffff' : '#090b10');
+          }
           var savedLang = localStorage.getItem('devandchess-landing-lang');
           if (savedLang === 'en' || savedLang === 'es') {
             document.documentElement.lang = savedLang;
@@ -67,6 +72,15 @@
           document.documentElement.dataset.scheme = 'dark';
           document.documentElement.dataset.resolvedScheme = 'dark';
         }
+        var heroPreload = document.createElement('link');
+        heroPreload.rel = 'preload';
+        heroPreload.as = 'image';
+        heroPreload.setAttribute('fetchpriority', 'high');
+        heroPreload.href =
+          resolved === 'light'
+            ? '/media/captures/analysis-triple-engine-light.png'
+            : '/media/captures/analysis-triple-engine.png';
+        document.head.appendChild(heroPreload);
       })();
     </script>
   </head>

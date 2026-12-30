@@ -7,6 +7,7 @@ import {
 } from '@escaque/shared';
 import { bloodBridge } from '../bridge/blood-bridge.js';
 import { getDb } from '../db/sqlite.js';
+import { invalidateProfileCache } from '../utils/cache.js';
 
 interface LlmProfileConfig {
   provider: LlmProvider;
@@ -51,6 +52,7 @@ export function updateLlmConfig(patch: {
   }
   if (sets.length > 0) {
     db.prepare(`UPDATE user_profile SET ${sets.join(', ')} WHERE id = 1`).run(...vals);
+    invalidateProfileCache();
   }
   return getLlmConfig();
 }

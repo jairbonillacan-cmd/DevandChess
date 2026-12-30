@@ -261,6 +261,7 @@ export interface DuSwitchProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label?: string;
+  ariaLabel?: string;
   class?: string;
 }
 
@@ -279,6 +280,7 @@ export function DuSwitch(props: DuSwitchProps) {
         type="checkbox"
         {...({ switch: '' } as Record<string, string>)}
         class="du-switch__input"
+        aria-label={props.label ? undefined : props.ariaLabel}
         checked={props.checked}
         onChange={(e) => props.onChange(e.currentTarget.checked)}
       />
@@ -640,6 +642,7 @@ export interface DuIconSwapButtonProps {
   title?: string;
   ariaLabel?: string;
   iconOnly?: boolean;
+  interestFor?: string;
 }
 
 export function DuIconSwapButton(props: DuIconSwapButtonProps) {
@@ -680,6 +683,7 @@ export function DuIconSwapButton(props: DuIconSwapButtonProps) {
       onClick={handleClick}
       title={props.title}
       aria-label={props.ariaLabel ?? props.label ?? props.title}
+      {...(props.interestFor ? ({ interestfor: props.interestFor } as Record<string, string>) : {})}
       class={`btn-icon-swap ${swapping() ? 'is-swapping' : ''} ${props.class ?? 'style-7 slim rounded surface-container anim-ripple'}`}
     >
       <span class="swap-icon inline-flex items-center justify-center">
@@ -740,7 +744,6 @@ export function DuAsyncButton(props: DuAsyncButtonProps) {
       data-state={state()}
       onClick={() => void handleClick()}
       class={`btn-async ${props.class ?? 'style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple'}`}
-      style={{ 'min-inline-size': '140px' }}
     >
       <Show when={state() === 'loading'}>
         <span class="btn-async__spinner" aria-hidden="true" />

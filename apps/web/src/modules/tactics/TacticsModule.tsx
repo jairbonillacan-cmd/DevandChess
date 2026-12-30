@@ -28,12 +28,7 @@ import {
 } from 'lucide-solid';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
-import {
-  DuFlowGroup,
-  DuPrettyTabs,
-  DuRollingNumber,
-  DuSwitch,
-} from '../../components/devand/DevandPrimitives';
+import { DuPrettyTabs, DuRollingNumber, DuSwitch } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
 import { lang, localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
@@ -47,15 +42,28 @@ type StatsCompat = Partial<PuzzleStats> & {
 };
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const THEME_ENTRIES = Object.entries(TACTIC_THEMES_ES);
 
 function formatThemeLabel(key: string): string {
   if (lang() === 'es') return translateTheme(key);
-  return key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+  return key.replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
 }
 
 export function TacticsModule() {
   const notation = () => profile()?.notation ?? 'en';
   const soundOn = () => boardPrefs().soundEnabled;
+
+  let disposed = false;
+  let pendingTimer: number | undefined;
+  let seenIds: string[] = [];
+  let startTimeMs = Date.now();
+
+  const clearPendingTimer = () => {
+    if (pendingTimer !== undefined) {
+      window.clearTimeout(pendingTimer);
+      pendingTimer = undefined;
+    }
+  };
 
   const [tab, setTab] = createSignal<TacticsTab>('adaptive');
   const [stats, setStats] = createSignal<StatsCompat | null>(null);
@@ -75,9 +83,6 @@ export function TacticsModule() {
   const [failedOnce, setFailedOnce] = createSignal(false);
   const [hintArrow, setHintArrow] = createSignal<BoardArrow[]>([]);
   const [ratingDelta, setRatingDelta] = createSignal<number | null>(null);
-
-  let seenIds: string[] = [];
-  let startTimeMs = Date.now();
 
   const [stormActive, setStormActive] = createSignal(false);
   const [stormSeconds, setStormSeconds] = createSignal(180);
@@ -108,6 +113,7 @@ export function TacticsModule() {
         api.get<StatsCompat>('/api/puzzles/stats'),
         api.get<{ cards: FsrsCardRecord[]; totalDue?: number }>('/api/fsrs/due?type=all&limit=50'),
       ]);
+      if (disposed) return;
       setStats(s);
       setDueFsrsCount(due.totalDue ?? due.cards.length);
     } catch {
@@ -116,11 +122,16 @@ export function TacticsModule() {
   };
 
   const loadWoodpecker = async () => {
-    const res = await api.get<{ sets: WoodpeckerSet[] }>('/api/puzzles/woodpecker');
-    setWpSets(res.sets);
+    try {
+      const res = await api.get<{ sets: WoodpeckerSet[] }>('/api/puzzles/woodpecker');
+      if (!disposed) setWpSets(res.sets);
+    } catch {
+      // ignore
+    }
   };
 
   const setupFsrsCard = (card: FsrsCardRecord) => {
+    clearPendingTimer();
     setHintArrow([]);
     setStatus('solving');
     setFsrsAwaitingGrade(false);
@@ -131,6 +142,7 @@ export function TacticsModule() {
 
   const loadFsrs = async () => {
     const res = await api.get<{ cards: FsrsCardRecord[] }>('/api/fsrs/due?type=all&all=1&limit=50');
+    if (disposed) return;
     const filtered = res.cards.filter((c) => c.cardType === 'puzzle' || c.cardType === 'blunder');
     const queue = filtered.length > 0 ? filtered : res.cards;
     setFsrsQueue(queue);
@@ -140,6 +152,7 @@ export function TacticsModule() {
   };
 
   const setupPuzzleOnBoard = (p: PuzzleRecord) => {
+    clearPendingTimer();
     setPuzzle(p);
     setHintArrow([]);
     setRatingDelta(null);
@@ -181,6 +194,7 @@ export function TacticsModule() {
     const res = await api.get<{ puzzle?: PuzzleRecord | null; puzzles?: PuzzleRecord[] }>(
       `/api/puzzles/next?${params.toString()}`
     );
+    if (disposed) return;
     const picked = res.puzzles?.[0] ?? res.puzzle ?? null;
     if (picked) {
       seenIds.push(picked.id);
@@ -193,6 +207,10 @@ export function TacticsModule() {
     void loadStats();
     void loadWoodpecker();
     void fetchNextPuzzle('adaptive');
+    onCleanup(() => {
+      disposed = true;
+      clearPendingTimer();
+    });
   });
 
   createEffect(() => {
@@ -284,6 +302,7 @@ export function TacticsModule() {
           currentIndex: nextWpIdx,
           completed,
         });
+        if (disposed) return;
         await loadWoodpecker();
         if (completed) {
           showToast(
@@ -295,12 +314,14 @@ export function TacticsModule() {
           );
           setActiveWp(null);
         } else {
-          window.setTimeout(() => {
+          clearPendingTimer();
+          pendingTimer = window.setTimeout(() => {
+            if (disposed) return;
             setActiveWp((prev) =>
               prev ? { ...prev, index: nextWpIdx, elapsedSeconds: totalElapsed } : null
             );
             setupPuzzleOnBoard(wp.puzzles[nextWpIdx]);
-          }, 500);
+          }, 420);
         }
         return;
       }
@@ -315,7 +336,10 @@ export function TacticsModule() {
           timeMs: elapsedMs,
           puzzleRating: activePuz.rating,
         });
-        window.setTimeout(() => void fetchNextPuzzle('storm'), 320);
+        clearPendingTimer();
+        pendingTimer = window.setTimeout(() => {
+          if (!disposed) void fetchNextPuzzle('storm');
+        }, 280);
         return;
       }
 
@@ -326,6 +350,7 @@ export function TacticsModule() {
         timeMs: elapsedMs,
         puzzleRating: activePuz.rating,
       });
+      if (disposed) return;
       setRatingDelta(res.delta);
       await loadStats();
       await loadProfile();
@@ -333,7 +358,10 @@ export function TacticsModule() {
     }
 
     playChessSound(attempt.captured ? 'capture' : 'move', soundOn());
-    window.setTimeout(() => {
+    const puzId = activePuz.id;
+    clearPendingTimer();
+    pendingTimer = window.setTimeout(() => {
+      if (disposed || puzzle()?.id !== puzId) return;
       const oppUci = activePuz.movesUci[nextIdx];
       if (!oppUci || oppUci.length < 4) return;
       const oppMove = chess.move({
@@ -347,7 +375,7 @@ export function TacticsModule() {
         setMoveIndex(nextIdx + 1);
         playChessSound(oppMove.captured ? 'capture' : 'move', soundOn());
       }
-    }, 260);
+    }, 240);
   };
 
   const showHint = () => {
@@ -358,9 +386,10 @@ export function TacticsModule() {
   };
 
   const createWoodpeckerSet = async () => {
+    if (!wpName().trim()) return;
     try {
       await api.post('/api/puzzles/woodpecker', {
-        name: wpName(),
+        name: wpName().trim(),
         minRating: wpMin(),
         maxRating: wpMax(),
         count: wpCount(),
@@ -396,6 +425,7 @@ export function TacticsModule() {
       };
     }
     const res = await api.get<{ puzzles: PuzzleRecord[] }>(`/api/puzzles/woodpecker/${set.id}/puzzles`);
+    if (disposed) return;
     const idx = Math.min(activeCycle.currentIndex, Math.max(0, res.puzzles.length - 1));
     setActiveWp({
       set,
@@ -411,10 +441,11 @@ export function TacticsModule() {
     const card = fsrsQueue()[fsrsIdx()];
     if (!card) return;
     const res = await api.post<{ card: FsrsCardRecord }>(`/api/fsrs/${card.id}/review`, { grade });
+    const days = res.card.scheduledDays;
     showToast(
       tr(
-        `Next review in ${res.card.scheduledDays}d`,
-        `Próximo repaso FSRS: ${describeIntervalEs(res.card.scheduledDays)}`
+        days <= 0 ? 'Next review: today' : `Next review in ${days}d`,
+        `Próximo repaso FSRS: ${describeIntervalEs(days)}`
       ),
       'ok'
     );
@@ -429,6 +460,7 @@ export function TacticsModule() {
   };
 
   const switchTab = (next: TacticsTab) => {
+    clearPendingTimer();
     setTab(next);
     setStormActive(false);
     setActiveWp(null);
@@ -446,8 +478,8 @@ export function TacticsModule() {
   const totalInParquet = () => stats()?.totalInParquet ?? stats()?.totalInDb ?? 50000;
 
   return (
-    <div class="space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="space-y-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
         <DuPrettyTabs
           size="sm"
           ariaLabel={tr('Puzzle modes', 'Modos de táctica')}
@@ -457,24 +489,28 @@ export function TacticsModule() {
             {
               id: 'adaptive',
               label: tr('Adaptive', 'Adaptativo'),
-              icon: () => <Brain class="h-3.5 w-3.5" />,
+              icon: () => <Brain class="h-3.5 w-3.5" aria-hidden="true" />,
             },
-            { id: 'woodpecker', label: 'Woodpecker', icon: () => <Layers class="h-3.5 w-3.5" /> },
+            {
+              id: 'woodpecker',
+              label: 'Woodpecker',
+              icon: () => <Layers class="h-3.5 w-3.5" aria-hidden="true" />,
+            },
             {
               id: 'storm',
               label: tr('3-min Storm', 'Storm 3 min'),
-              icon: () => <Timer class="h-3.5 w-3.5" />,
+              icon: () => <Timer class="h-3.5 w-3.5" aria-hidden="true" />,
             },
             {
               id: 'blindfold',
               label: tr('Blindfold', 'A ciegas'),
-              icon: () => <EyeOff class="h-3.5 w-3.5" />,
+              icon: () => <EyeOff class="h-3.5 w-3.5" aria-hidden="true" />,
             },
             {
               id: 'fsrs',
               label: tr('Review Deck', 'Repaso FSRS'),
-              icon: () => <Flame class="h-3.5 w-3.5" />,
-              badge: dueFsrsCount(),
+              icon: () => <Flame class="h-3.5 w-3.5" aria-hidden="true" />,
+              badge: dueFsrsCount() || undefined,
             },
           ]}
         />
@@ -486,7 +522,7 @@ export function TacticsModule() {
                 {tr('Rating:', 'Rating:')} <DuRollingNumber value={st().tacticalRating ?? 1000} />
               </span>
               <span>
-                {totalInParquet().toLocaleString(localeTag())} {tr('offline puzzles', 'puzzles offline')}
+                {totalInParquet().toLocaleString(localeTag())} {tr('puzzles', 'puzzles')}
               </span>
             </div>
           )}
@@ -496,7 +532,7 @@ export function TacticsModule() {
       <Show
         when={tab() === 'woodpecker' && !activeWp()}
         fallback={
-          <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+          <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
             <div class="flex justify-center lg:col-span-7">
               <ChessboardSolid
                 fen={fen()}
@@ -510,13 +546,16 @@ export function TacticsModule() {
               />
             </div>
 
-            <div class="space-y-4 lg:col-span-5">
-              <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
+            <div class="space-y-3 lg:col-span-5">
+              <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
                 <Show when={tab() === 'storm'}>
-                  <div class="content-box background border-radius-16 padding-12">
+                  <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-3">
                     <div class="simple-container justify-between align-center gap-12">
                       <div class="simple-container align-center gap-16 tabular-nums">
-                        <span class="headline-small primary-text">
+                        <span
+                          class="headline-small primary-text"
+                          style={{ 'font-family': 'var(--app-mono-font)' }}
+                        >
                           {Math.floor(stormSeconds() / 60)}:{String(stormSeconds() % 60).padStart(2, '0')}
                         </span>
                         <div class="body-small on-surface-variant-text">
@@ -542,7 +581,7 @@ export function TacticsModule() {
                           setStormActive(true);
                           void fetchNextPuzzle('storm');
                         }}
-                        class="style-7 slim rounded primary-container on-primary-container-text variant-bright animation-spring-pop"
+                        class="style-7 slim rounded primary-container on-primary-container-text variant-bright"
                       >
                         {stormActive()
                           ? tr('Restart Storm', 'Reiniciar')
@@ -554,10 +593,10 @@ export function TacticsModule() {
 
                 <Show when={tab() === 'woodpecker' && activeWp()}>
                   {(wp) => (
-                    <div class="content-box background border-radius-16 padding-12">
+                    <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-3">
                       <div class="simple-container justify-between align-center gap-8">
-                        <div>
-                          <div class="title-small on-surface-text">{wp().set.name}</div>
+                        <div class="min-w-0">
+                          <div class="label-large on-surface-text truncate">{wp().set.name}</div>
                           <div class="body-small outline-text tabular-nums">
                             {tr('Puzzle', 'Ejercicio')} <DuRollingNumber value={wp().index + 1} /> /{' '}
                             {wp().puzzles.length}
@@ -580,7 +619,7 @@ export function TacticsModule() {
                   fallback={
                     <>
                       <div class="simple-container justify-between align-center gap-8">
-                        <span class="title-medium on-surface-text">
+                        <span class="title-small on-surface-text">
                           {orientation() === 'white'
                             ? tr('White to move', 'Juegan las Blancas')
                             : tr('Black to move', 'Juegan las Negras')}
@@ -597,40 +636,43 @@ export function TacticsModule() {
                       <Show when={tab() === 'blindfold'}>
                         <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
                           {tr(
-                            'Blindfold mode: hover the board briefly only if you need to check piece placement.',
-                            'Modo a ciegas: pasa el cursor sobre el tablero solo si necesitas confirmar posiciones.'
+                            'Hover the board briefly to peek at piece placement.',
+                            'Pasa el cursor sobre el tablero para confirmar posiciones.'
                           )}
                         </p>
                       </Show>
 
-                      <Show when={status() === 'solved'}>
-                        <div class="du-banner animation-spring-pop">
-                          <CheckCircle2
-                            class="h-4 w-4 shrink-0"
-                            style={{ color: 'var(--md-sys-color-success)' }}
-                          />
-                          <span class="body-small on-surface-text">
-                            {tr('Solved.', 'Resuelto.')}{' '}
-                            <Show when={ratingDelta() !== null}>
-                              <strong class="tabular-nums">
-                                ({(ratingDelta() ?? 0) >= 0 ? `+${ratingDelta()}` : ratingDelta()} Elo)
-                              </strong>
-                            </Show>
-                          </span>
-                        </div>
-                      </Show>
+                      <div aria-live="polite">
+                        <Show when={status() === 'solved'}>
+                          <div class="du-banner">
+                            <CheckCircle2
+                              class="h-4 w-4 shrink-0"
+                              style={{ color: 'var(--md-sys-color-success)' }}
+                              aria-hidden="true"
+                            />
+                            <span class="body-small on-surface-text">
+                              {tr('Solved.', 'Resuelto.')}{' '}
+                              <Show when={ratingDelta() !== null}>
+                                <strong class="tabular-nums">
+                                  ({(ratingDelta() ?? 0) >= 0 ? `+${ratingDelta()}` : ratingDelta()} Elo)
+                                </strong>
+                              </Show>
+                            </span>
+                          </div>
+                        </Show>
 
-                      <Show when={status() === 'wrong'}>
-                        <div class="du-banner anim-error-shake" data-tone="error">
-                          <XCircle class="h-4 w-4 shrink-0" />
-                          <span class="body-small">
-                            {tr(
-                              'Not the strongest move. Look for checks, captures, and threats, then try again.',
-                              'No es la más fuerte. Revisa jaques, capturas y amenazas e intenta de nuevo.'
-                            )}
-                          </span>
-                        </div>
-                      </Show>
+                        <Show when={status() === 'wrong'}>
+                          <div class="du-banner anim-error-shake" data-tone="error">
+                            <XCircle class="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span class="body-small">
+                              {tr(
+                                'Not the strongest move. Check forcing lines and try again.',
+                                'No es la más fuerte. Revisa jugadas forzadas e intenta de nuevo.'
+                              )}
+                            </span>
+                          </div>
+                        </Show>
+                      </div>
 
                       <div class="simple-container wrap align-center gap-8">
                         <button
@@ -638,7 +680,7 @@ export function TacticsModule() {
                           onClick={showHint}
                           class="style-7 slim rounded surface-container anim-ripple"
                         >
-                          <HelpCircle class="h-3.5 w-3.5" />
+                          <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{tr('Hint', 'Pista')}</span>
                         </button>
                         <Show when={puzzle() && status() !== 'solved'}>
@@ -672,7 +714,7 @@ export function TacticsModule() {
                           }
                           class="style-7 slim rounded surface-container anim-ripple"
                         >
-                          <Microscope class="h-3.5 w-3.5" />
+                          <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{tr('Analyze', 'Analizar')}</span>
                         </button>
                         <button
@@ -680,7 +722,7 @@ export function TacticsModule() {
                           onClick={() => void fetchNextPuzzle()}
                           class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple ml-auto"
                         >
-                          <RefreshCw class="h-3.5 w-3.5" />
+                          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
                           <span>{tr('Next', 'Siguiente')}</span>
                         </button>
                       </div>
@@ -702,10 +744,10 @@ export function TacticsModule() {
                   <Show
                     when={activeFsrsCard()}
                     fallback={
-                      <p class="body-medium on-surface-variant-text">
+                      <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
                         {tr(
-                          'No tactical review cards due right now. Missed puzzles and mistakes sent from Analyze appear here automatically.',
-                          'No tienes tarjetas pendientes en FSRS. Los puzzles fallados o errores enviados desde Analizar aparecerán aquí.'
+                          'No tactical review cards due. Missed puzzles and mistakes from Analyze queue here automatically.',
+                          'Sin tarjetas FSRS pendientes. Los puzzles fallados y errores de Analizar aparecerán aquí.'
                         )}
                       </p>
                     }
@@ -720,7 +762,7 @@ export function TacticsModule() {
                             {tr('Reps:', 'Repasos:')} {card().reps}
                           </span>
                         </div>
-                        <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                        <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
                           {card().title}
                         </h3>
                         <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
@@ -728,11 +770,11 @@ export function TacticsModule() {
                         </p>
 
                         <Show when={fsrsAwaitingGrade()}>
-                          <div class="space-y-2 pt-2">
+                          <div class="space-y-2 pt-1" aria-live="polite">
                             <p class="body-small" style={{ color: 'var(--md-sys-color-success)', margin: 0 }}>
                               {tr(
-                                'Correct. Rate recall difficulty to schedule the next FSRS interval:',
-                                'Exacto. Califica tu recuerdo para calcular el siguiente intervalo FSRS:'
+                                'Correct. Rate recall to schedule the next interval:',
+                                'Exacto. Califica tu recuerdo para programar el siguiente intervalo:'
                               )}
                             </p>
                             <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -774,10 +816,7 @@ export function TacticsModule() {
               </div>
 
               <Show when={tab() === 'adaptive' || tab() === 'blindfold'}>
-                <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
-                  <h4 class="title-small on-surface-text" style={{ margin: 0 }}>
-                    {tr('Puzzle filters', 'Filtros de entrenamiento')}
-                  </h4>
+                <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
                   <div class="du-field-group">
                     <label class="du-field-label" for="tactics-theme-select">
                       {tr('Tactical motif', 'Motivo táctico')}
@@ -794,7 +833,7 @@ export function TacticsModule() {
                       <option value="all">
                         {tr('All motifs (adaptive)', 'Todos los motivos (adaptativo)')}
                       </option>
-                      <For each={Object.entries(TACTIC_THEMES_ES)}>
+                      <For each={THEME_ENTRIES}>
                         {([k, v]) => (
                           <option value={k}>{lang() === 'es' ? v.label : formatThemeLabel(k)}</option>
                         )}
@@ -813,6 +852,7 @@ export function TacticsModule() {
                       <input
                         type="number"
                         step={50}
+                        aria-label={tr('Minimum Elo', 'ELO mínimo')}
                         value={minRating()}
                         onInput={(e) => setMinRating(Number(e.currentTarget.value))}
                         class="style-2 tabular-nums"
@@ -821,6 +861,7 @@ export function TacticsModule() {
                       <input
                         type="number"
                         step={50}
+                        aria-label={tr('Maximum Elo', 'ELO máximo')}
                         value={maxRating()}
                         onInput={(e) => setMaxRating(Number(e.currentTarget.value))}
                         class="style-2 tabular-nums"
@@ -834,19 +875,11 @@ export function TacticsModule() {
           </div>
         }
       >
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div class="content-box surface-container-low border-radius-24 padding-20 gap-16 lg:col-span-5">
-            <div>
-              <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-                {tr('New Woodpecker Set', 'Crear set Woodpecker')}
-              </h3>
-              <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
-                {tr(
-                  'Solve the same block of puzzles in faster repeated cycles to build instant pattern recognition.',
-                  'Resuelve el mismo bloque de ejercicios en ciclos cada vez más rápidos para automatizar patrones.'
-                )}
-              </p>
-            </div>
+        <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5 lg:col-span-5">
+            <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
+              {tr('New Woodpecker Set', 'Nuevo set Woodpecker')}
+            </h3>
             <div class="space-y-3">
               <div class="du-field-group">
                 <label class="du-field-label" for="wp-name">
@@ -855,6 +888,7 @@ export function TacticsModule() {
                 <input
                   id="wp-name"
                   type="text"
+                  autocomplete="off"
                   value={wpName()}
                   onInput={(e) => setWpName(e.currentTarget.value)}
                   class="style-2 full-width"
@@ -905,9 +939,9 @@ export function TacticsModule() {
               <button
                 type="button"
                 onClick={() => void createWoodpeckerSet()}
-                class="style-7 rounded primary-container on-primary-container-text variant-bright full-width animation-spring-pop anim-ripple"
+                class="style-7 rounded primary-container on-primary-container-text variant-bright full-width anim-ripple"
               >
-                <Plus class="h-4 w-4" />
+                <Plus class="h-4 w-4" aria-hidden="true" />
                 <span>{tr('Create Set & Cycle 1', 'Crear set y Ciclo 1')}</span>
               </button>
             </div>
@@ -917,90 +951,93 @@ export function TacticsModule() {
             <Show
               when={wpSets().length > 0}
               fallback={
-                <div class="content-box surface-container-low border-radius-24 padding-32 text-center">
+                <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-8 text-center">
                   <span class="body-medium outline-text">
                     {tr(
-                      'No Woodpecker sets yet. Create your first block of 50 or 100 puzzles on the left.',
-                      'Aún no tienes sets Woodpecker. Crea tu primer bloque de 50 o 100 puzzles a la izquierda.'
+                      'No Woodpecker sets yet. Create your first block of puzzles on the left.',
+                      'Aún no tienes sets Woodpecker. Crea tu primer bloque a la izquierda.'
                     )}
                   </span>
                 </div>
               }
             >
-              <DuFlowGroup class="space-y-3" stagger={45}>
-                <For each={wpSets()}>
-                  {(set) => (
-                    <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
-                      <div class="flex items-start justify-between gap-3">
-                        <div>
-                          <h4 class="title-small on-surface-text" style={{ margin: 0 }}>
-                            {set.name}
-                          </h4>
-                          <p class="body-small outline-text tabular-nums mt-0.5" style={{ margin: 0 }}>
-                            {set.puzzleIds.length} puzzles · {set.minRating}–{set.maxRating} Elo
-                          </p>
-                        </div>
-                        <div class="simple-container align-center gap-6">
-                          <button
-                            type="button"
-                            onClick={() => void resumeWoodpecker(set)}
-                            class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
-                          >
-                            <Play class="h-3.5 w-3.5" />
-                            <span>
-                              {set.cycles.some((c) => c.status === 'active')
-                                ? tr('Continue cycle', 'Continuar ciclo')
-                                : tr('Start next cycle', 'Nuevo ciclo')}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await api.delete(`/api/puzzles/woodpecker/${set.id}`);
-                              await loadWoodpecker();
-                            }}
-                            class="style-7 for-icon small rounded clear error-text"
-                            title={tr('Delete set', 'Eliminar set')}
-                            aria-label={tr('Delete Woodpecker set', 'Eliminar set Woodpecker')}
-                          >
-                            <Trash2 class="h-4 w-4" />
-                          </button>
-                        </div>
+              <For each={wpSets()}>
+                {(set) => (
+                  <div
+                    class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3"
+                    style={{
+                      'content-visibility': 'auto',
+                      'contain-intrinsic-size': 'auto 124px',
+                    }}
+                  >
+                    <div class="flex items-start justify-between gap-3">
+                      <div class="min-w-0">
+                        <h4 class="title-small on-surface-text truncate" style={{ margin: 0 }}>
+                          {set.name}
+                        </h4>
+                        <p class="body-small outline-text tabular-nums mt-0.5" style={{ margin: 0 }}>
+                          {set.puzzleIds.length} {tr('puzzles', 'puzzles')} · {set.minRating}–{set.maxRating}{' '}
+                          Elo
+                        </p>
                       </div>
-
-                      <div class="grid grid-cols-1 gap-2 sm:grid-cols-3 tabular-nums">
-                        <For each={set.cycles}>
-                          {(c) => {
-                            const pct =
-                              c.solvedCount > 0 ? Math.round((c.correctCount / c.solvedCount) * 100) : 0;
-                            return (
-                              <div class="content-box background border-radius-16 padding-12 gap-4">
-                                <div class="simple-container justify-between align-center">
-                                  <span class="label-medium on-surface-text">
-                                    {tr('Cycle', 'Ciclo')} {c.cycleNumber}
-                                  </span>
-                                  <span
-                                    class="status-chip"
-                                    data-tone={c.status === 'completed' ? 'success' : 'primary'}
-                                  >
-                                    {c.status === 'completed'
-                                      ? tr('Done', 'Listo')
-                                      : tr('Active', 'En curso')}
-                                  </span>
-                                </div>
-                                <div class="body-small on-surface-variant-text">
-                                  {c.currentIndex}/{c.totalPuzzles} · {pct}% ·{' '}
-                                  {Math.round(c.elapsedSeconds / 60)} min
-                                </div>
-                              </div>
-                            );
+                      <div class="simple-container align-center gap-6 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void resumeWoodpecker(set)}
+                          class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
+                        >
+                          <Play class="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            {set.cycles.some((c) => c.status === 'active')
+                              ? tr('Continue cycle', 'Continuar ciclo')
+                              : tr('Start next cycle', 'Nuevo ciclo')}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.delete(`/api/puzzles/woodpecker/${set.id}`);
+                            await loadWoodpecker();
                           }}
-                        </For>
+                          class="style-7 for-icon small rounded clear error-text"
+                          title={tr('Delete set', 'Eliminar set')}
+                          aria-label={tr('Delete Woodpecker set', 'Eliminar set Woodpecker')}
+                        >
+                          <Trash2 class="h-4 w-4" aria-hidden="true" />
+                        </button>
                       </div>
                     </div>
-                  )}
-                </For>
-              </DuFlowGroup>
+
+                    <div class="grid grid-cols-1 gap-2 sm:grid-cols-3 tabular-nums">
+                      <For each={set.cycles}>
+                        {(c) => {
+                          const pct =
+                            c.solvedCount > 0 ? Math.round((c.correctCount / c.solvedCount) * 100) : 0;
+                          return (
+                            <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-2.5 gap-1">
+                              <div class="simple-container justify-between align-center">
+                                <span class="label-medium on-surface-text">
+                                  {tr('Cycle', 'Ciclo')} {c.cycleNumber}
+                                </span>
+                                <span
+                                  class="status-chip"
+                                  data-tone={c.status === 'completed' ? 'success' : 'primary'}
+                                >
+                                  {c.status === 'completed' ? tr('Done', 'Listo') : tr('Active', 'En curso')}
+                                </span>
+                              </div>
+                              <div class="body-small on-surface-variant-text">
+                                {c.currentIndex}/{c.totalPuzzles} · {pct}% ·{' '}
+                                {Math.round(c.elapsedSeconds / 60)} min
+                              </div>
+                            </div>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </div>
+                )}
+              </For>
             </Show>
           </div>
         </div>

@@ -17,8 +17,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-solid';
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type * as PdfJsTypes from 'pdfjs-dist';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { type BoardHighlight, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { DuMatrixThinking } from '../../components/devand/DevandPrimitives';
@@ -28,7 +27,22 @@ import { type CropRect, extractTilesFromSource, loadImageFileToElement } from '.
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, showToast } from '../../store/appStore';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+type PdfJsModule = typeof PdfJsTypes;
+
+let pdfjsModulePromise: Promise<PdfJsModule> | null = null;
+
+function loadPdfJs(): Promise<PdfJsModule> {
+  if (!pdfjsModulePromise) {
+    pdfjsModulePromise = Promise.all([
+      import('pdfjs-dist'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    ]).then(([pdfjsLib, workerMod]) => {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
+      return pdfjsLib;
+    });
+  }
+  return pdfjsModulePromise;
+}
 
 type BookWithUrl = BookRecord;
 
@@ -43,7 +57,7 @@ interface VisionDiagramResult {
 }
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-const GRID_LINES = [1, 2, 3, 4, 5, 6, 7];
+const GRID_LINES = [1, 2, 3, 4, 5, 6, 7] as const;
 
 function flipFenSideToMove(fen: string): string {
   const parts = fen.trim().split(/\s+/);
@@ -55,21 +69,24 @@ function flipFenSideToMove(fen: string): string {
 export function BooksModule() {
   const soundOn = () => boardPrefs().soundEnabled;
 
+  let disposed = false;
+  let pdfDoc: PdfJsTypes.PDFDocumentProxy | null = null;
+  let activeRenderTask: PdfJsTypes.RenderTask | null = null;
+  let pdfCanvasEl: HTMLCanvasElement | undefined;
+  let pasteCanvasEl: HTMLCanvasElement | undefined;
+  let pdfFileInputEl: HTMLInputElement | undefined;
+
   const [books, setBooks] = createSignal<BookWithUrl[]>([]);
   const [selectedBook, setSelectedBook] = createSignal<BookWithUrl | null>(null);
   const [bookmarks, setBookmarks] = createSignal<BookBookmark[]>([]);
   const [uploading, setUploading] = createSignal(false);
-
-  let pdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
-  let pdfCanvasEl: HTMLCanvasElement | undefined;
-  let pasteCanvasEl: HTMLCanvasElement | undefined;
-  let pdfFileInputEl: HTMLInputElement | undefined;
 
   const [stageMode, setStageMode] = createSignal<'pdf' | 'clipboard'>('pdf');
   const [pageNum, setPageNum] = createSignal(1);
   const [numPages, setNumPages] = createSignal(0);
   const [scale, setScale] = createSignal(1.2);
   const [pdfError, setPdfError] = createSignal('');
+  const [pdfLoading, setPdfLoading] = createSignal(false);
   const [clipboardReady, setClipboardReady] = createSignal(false);
 
   const [cropMode, setCropMode] = createSignal(false);
@@ -91,11 +108,16 @@ export function BooksModule() {
   const activeCanvas = () => (stageMode() === 'clipboard' ? pasteCanvasEl : pdfCanvasEl);
 
   const loadBooks = async () => {
-    const res = await api.get<{ books: BookWithUrl[] }>('/api/books');
-    setBooks(res.books);
-    if (!selectedBook() && res.books[0]) {
-      setSelectedBook(res.books[0]);
-      setPageNum(res.books[0].currentPage || 1);
+    try {
+      const res = await api.get<{ books: BookWithUrl[] }>('/api/books');
+      if (disposed) return;
+      setBooks(res.books);
+      if (!selectedBook() && res.books[0]) {
+        setSelectedBook(res.books[0]);
+        setPageNum(res.books[0].currentPage || 1);
+      }
+    } catch {
+      // ignore initial error
     }
   };
 
@@ -117,14 +139,36 @@ export function BooksModule() {
       }
     };
     window.addEventListener('paste', onPaste);
+
     onCleanup(() => {
+      disposed = true;
       window.removeEventListener('paste', onPaste);
+      try {
+        activeRenderTask?.cancel();
+      } catch {
+        // ignore cancellation error
+      }
+      activeRenderTask = null;
+      if (pdfDoc) {
+        void pdfDoc.loadingTask.destroy();
+        pdfDoc = null;
+      }
+      if (pdfCanvasEl) {
+        pdfCanvasEl.width = 0;
+        pdfCanvasEl.height = 0;
+      }
+      if (pasteCanvasEl) {
+        pasteCanvasEl.width = 0;
+        pasteCanvasEl.height = 0;
+      }
+      setLastTilesB64(null);
     });
   });
 
   const handlePastedBlob = async (blob: Blob) => {
     try {
       const img = await loadImageFileToElement(blob);
+      if (disposed) return;
       setStageMode('clipboard');
       setClipboardReady(true);
       setCropMode(true);
@@ -132,7 +176,7 @@ export function BooksModule() {
 
       await new Promise((r) => requestAnimationFrame(r));
       const canvas = pasteCanvasEl;
-      if (!canvas) return;
+      if (disposed || !canvas) return;
       const maxDim = 680;
       const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
       canvas.width = Math.max(64, Math.round(img.width * ratio));
@@ -150,7 +194,7 @@ export function BooksModule() {
       });
       showToast(
         tr(
-          'Screenshot pasted. Align the 8×8 grid if needed and click Scan to FEN.',
+          'Screenshot pasted. Align the 8×8 grid and click Scan to FEN.',
           'Captura pegada. Ajusta la rejilla 8×8 y pulsa Escanear a FEN.'
         ),
         'ok'
@@ -167,10 +211,15 @@ export function BooksModule() {
 
   createEffect(() => {
     const book = selectedBook();
-    if (!book) return;
+    if (!book) {
+      setNumPages(0);
+      return;
+    }
 
     let cancelled = false;
+    let loadingTask: PdfJsTypes.PDFDocumentLoadingTask | null = null;
     setPdfError('');
+    setPdfLoading(true);
 
     void api
       .get<{ bookmarks: BookBookmark[] }>(`/api/books/${book.id}/bookmarks`)
@@ -180,20 +229,24 @@ export function BooksModule() {
       .catch(() => {});
 
     const docUrl = book.url || `/api/books/${book.id}/file`;
-    const loadingTask = pdfjsLib.getDocument({ url: docUrl });
-    loadingTask.promise
-      .then((doc) => {
-        if (cancelled) {
-          void loadingTask.destroy();
-          return;
-        }
-        pdfDoc = doc;
-        setNumPages(doc.numPages);
-        const target = Math.min(doc.numPages, Math.max(1, book.currentPage || 1));
-        setPageNum(target);
-        if (book.totalPages !== doc.numPages) {
-          void api.patch(`/api/books/${book.id}`, { totalPages: doc.numPages });
-        }
+    void loadPdfJs()
+      .then((pdfjsLib) => {
+        if (cancelled) return;
+        loadingTask = pdfjsLib.getDocument({ url: docUrl });
+        return loadingTask.promise.then((doc) => {
+          if (cancelled) {
+            void doc.loadingTask.destroy();
+            return;
+          }
+          if (pdfDoc) void pdfDoc.loadingTask.destroy();
+          pdfDoc = doc;
+          setNumPages(doc.numPages);
+          const target = Math.min(doc.numPages, Math.max(1, book.currentPage || 1));
+          setPageNum(target);
+          if (book.totalPages !== doc.numPages) {
+            void api.patch(`/api/books/${book.id}`, { totalPages: doc.numPages });
+          }
+        });
       })
       .catch((err) => {
         if (!cancelled) {
@@ -201,12 +254,27 @@ export function BooksModule() {
             err instanceof Error ? err.message : tr('Could not open PDF file.', 'No se pudo abrir el PDF.')
           );
         }
+      })
+      .finally(() => {
+        if (!cancelled) setPdfLoading(false);
       });
 
     onCleanup(() => {
       cancelled = true;
-      void loadingTask.destroy();
-      pdfDoc = null;
+      try {
+        activeRenderTask?.cancel();
+      } catch {
+        // ignore
+      }
+      activeRenderTask = null;
+      if (loadingTask) {
+        void loadingTask.destroy();
+        loadingTask = null;
+      }
+      if (pdfDoc) {
+        void pdfDoc.loadingTask.destroy();
+        pdfDoc = null;
+      }
     });
   });
 
@@ -222,6 +290,13 @@ export function BooksModule() {
     let cancelled = false;
     setCropRect(null);
 
+    try {
+      activeRenderTask?.cancel();
+    } catch {
+      // ignore
+    }
+    activeRenderTask = null;
+
     void pdfDoc.getPage(p).then((page) => {
       if (cancelled || !pdfCanvasEl) return;
       const viewport = page.getViewport({ scale: sc });
@@ -229,7 +304,11 @@ export function BooksModule() {
       pdfCanvasEl.height = viewport.height;
       const ctx = pdfCanvasEl.getContext('2d');
       if (!ctx) return;
-      void page.render({ canvasContext: ctx, viewport, canvas: pdfCanvasEl }).promise;
+      const task = page.render({ canvasContext: ctx, viewport, canvas: pdfCanvasEl });
+      activeRenderTask = task;
+      void task.promise.catch(() => {
+        // ignore RenderingCancelledException on fast page turns
+      });
     });
 
     if (book) {
@@ -238,6 +317,12 @@ export function BooksModule() {
 
     onCleanup(() => {
       cancelled = true;
+      try {
+        activeRenderTask?.cancel();
+      } catch {
+        // ignore
+      }
+      activeRenderTask = null;
     });
   });
 
@@ -247,17 +332,18 @@ export function BooksModule() {
       const form = new FormData();
       form.append('file', file);
       const created = await api.post<BookWithUrl>('/api/books/upload', form);
+      if (disposed) return;
       await loadBooks();
       setStageMode('pdf');
       setSelectedBook(created);
-      showToast(tr(`Added "${created.title}" to library.`, `Libro "${created.title}" añadido.`), 'ok');
+      showToast(tr(`Added “${created.title}” to library.`, `Libro “${created.title}” añadido.`), 'ok');
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : tr('Could not upload PDF.', 'Error subiendo PDF.'),
         'err'
       );
     } finally {
-      setUploading(false);
+      if (!disposed) setUploading(false);
     }
   };
 
@@ -322,6 +408,7 @@ export function BooksModule() {
         castling: '-',
         bookId: selectedBook()?.id,
       });
+      if (disposed) return;
       setVisionResult(res);
       setFen(res.fen);
       setOrientation(perspective);
@@ -342,7 +429,7 @@ export function BooksModule() {
         'err'
       );
     } finally {
-      setScanning(false);
+      if (!disposed) setScanning(false);
     }
   };
 
@@ -397,7 +484,7 @@ export function BooksModule() {
       }
       showToast(
         tr(
-          'No image found in clipboard. Copy a board screenshot and press Ctrl+V.',
+          'No image in clipboard. Copy a board screenshot and press Ctrl+V.',
           'No hay imagen en el portapapeles. Usa Ctrl+V tras capturar un tablero.'
         ),
         'info'
@@ -462,7 +549,7 @@ export function BooksModule() {
     setBmLabel('');
     setBmNote('');
     const res = await api.get<{ bookmarks: BookBookmark[] }>(`/api/books/${book.id}/bookmarks`);
-    setBookmarks(res.bookmarks);
+    if (!disposed) setBookmarks(res.bookmarks);
     showToast(tr('Bookmark saved.', 'Marcador guardado.'), 'ok');
   };
 
@@ -486,11 +573,10 @@ export function BooksModule() {
   });
 
   return (
-    <div class="space-y-4">
-      <div class="content-box surface-container-low border-radius-24 padding-16">
-        <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="space-y-3.5">
+      <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-3">
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
           <div class="simple-container align-center wrap gap-8">
-            <BookOpen class="h-4 w-4 primary-text" />
             <select
               value={selectedBook()?.id ?? ''}
               aria-label={tr('Select PDF book', 'Seleccionar libro PDF')}
@@ -500,10 +586,10 @@ export function BooksModule() {
                 setSelectedBook(found);
               }}
               class="du-custom-select"
-              style={{ 'min-inline-size': '210px' }}
+              style={{ 'min-inline-size': '200px' }}
             >
               <Show when={books().length === 0}>
-                <option value="">{tr('No PDF books uploaded yet', 'Sin libros cargados')}</option>
+                <option value="">{tr('No PDF books uploaded', 'Sin libros PDF')}</option>
               </Show>
               <For each={books()}>
                 {(b) => (
@@ -519,8 +605,8 @@ export function BooksModule() {
               onClick={() => pdfFileInputEl?.click()}
               class="style-7 slim rounded surface-container anim-ripple"
             >
-              <Upload class="h-3.5 w-3.5" />
-              <span>{uploading() ? tr('Uploading...', 'Subiendo...') : tr('Upload PDF', 'Cargar PDF')}</span>
+              <Upload class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{uploading() ? tr('Uploading…', 'Subiendo…') : tr('Upload PDF', 'Cargar PDF')}</span>
             </button>
             <input
               ref={pdfFileInputEl}
@@ -540,8 +626,8 @@ export function BooksModule() {
               class="style-7 slim rounded surface-container anim-ripple"
               title={tr('Paste any board screenshot with Ctrl+V', 'Pega cualquier captura con Ctrl+V')}
             >
-              <ClipboardPaste class="h-3.5 w-3.5" />
-              <span>{tr('Paste screenshot (Ctrl+V)', 'Pegar captura (Ctrl+V)')}</span>
+              <ClipboardPaste class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr('Paste (Ctrl+V)', 'Pegar (Ctrl+V)')}</span>
             </button>
 
             <button
@@ -553,11 +639,9 @@ export function BooksModule() {
                   : 'surface-container'
               }`}
             >
-              <Crop class="h-3.5 w-3.5" />
+              <Crop class="h-3.5 w-3.5" aria-hidden="true" />
               <span>
-                {cropMode()
-                  ? tr('8×8 crop active', 'Recorte 8×8 activo')
-                  : tr('Crop diagram', 'Recortar diagrama')}
+                {cropMode() ? tr('8×8 crop on', 'Recorte 8×8 activo') : tr('Crop diagram', 'Recortar')}
               </span>
             </button>
 
@@ -574,7 +658,7 @@ export function BooksModule() {
                   title={tr('Delete book', 'Eliminar libro')}
                   aria-label={tr('Delete book', 'Eliminar libro')}
                 >
-                  <Trash2 class="h-4 w-4" />
+                  <Trash2 class="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
             </Show>
@@ -588,10 +672,10 @@ export function BooksModule() {
                 class="style-7 for-icon small rounded surface-container"
                 aria-label={tr('Previous page', 'Página anterior')}
               >
-                <ChevronLeft class="h-4 w-4" />
+                <ChevronLeft class="h-4 w-4" aria-hidden="true" />
               </button>
-              <span class="body-small on-surface-text px-2">
-                {tr('Page', 'Pág.')} {pageNum()} / {numPages()}
+              <span class="body-small on-surface-text px-1.5">
+                {pageNum()} / {numPages()}
               </span>
               <button
                 type="button"
@@ -599,7 +683,7 @@ export function BooksModule() {
                 class="style-7 for-icon small rounded surface-container"
                 aria-label={tr('Next page', 'Página siguiente')}
               >
-                <ChevronRight class="h-4 w-4" />
+                <ChevronRight class="h-4 w-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -607,7 +691,7 @@ export function BooksModule() {
                 class="style-7 for-icon small rounded surface-container ml-1"
                 aria-label={tr('Zoom out', 'Reducir zoom')}
               >
-                <ZoomOut class="h-4 w-4" />
+                <ZoomOut class="h-4 w-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -615,7 +699,7 @@ export function BooksModule() {
                 class="style-7 for-icon small rounded surface-container"
                 aria-label={tr('Zoom in', 'Ampliar zoom')}
               >
-                <ZoomIn class="h-4 w-4" />
+                <ZoomIn class="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
           </Show>
@@ -629,18 +713,18 @@ export function BooksModule() {
               }}
               class="style-7 slim rounded clear primary-text"
             >
-              {tr('Back to PDF viewer', 'Volver al visor PDF')}
+              {tr('Back to PDF', 'Volver al PDF')}
             </button>
           </Show>
         </div>
       </div>
 
       <Show when={cropMode()}>
-        <div class="du-banner animation-spring-pop justify-between wrap">
+        <div class="du-banner justify-between wrap">
           <div class="body-small on-surface-text">
             {tr(
-              'Drag over the chess diagram to align the 8×8 grid. You can also paste any screenshot with Ctrl+V.',
-              'Arrastra sobre el diagrama para alinear la rejilla 8×8. También puedes pegar con Ctrl+V.'
+              'Drag over the chess diagram to align the 8×8 grid, then scan to FEN.',
+              'Arrastra sobre el diagrama para alinear la rejilla 8×8 y escanea a FEN.'
             )}
           </div>
           <div class="simple-container align-center wrap gap-8">
@@ -648,7 +732,7 @@ export function BooksModule() {
               value={scanPerspective()}
               onChange={(e) => setScanPerspective(e.currentTarget.value as 'white' | 'black')}
               class="du-custom-select"
-              style={{ 'min-inline-size': '160px', padding: '7px 12px' }}
+              style={{ 'min-inline-size': '155px', padding: '7px 12px' }}
               aria-label={tr('Diagram perspective', 'Perspectiva del diagrama')}
             >
               <option value="white">{tr('White at bottom', 'Blancas abajo')}</option>
@@ -658,7 +742,7 @@ export function BooksModule() {
               value={scanSideToMove()}
               onChange={(e) => setScanSideToMove(e.currentTarget.value as 'w' | 'b')}
               class="du-custom-select"
-              style={{ 'min-inline-size': '145px', padding: '7px 12px' }}
+              style={{ 'min-inline-size': '140px', padding: '7px 12px' }}
               aria-label={tr('Side to move', 'Turno inicial')}
             >
               <option value="w">{tr('White to move', 'Juegan Blancas')}</option>
@@ -672,10 +756,10 @@ export function BooksModule() {
                 scanning() ? 'anim-shimmer-sweep' : ''
               }`}
             >
-              <ScanSearch class="h-4 w-4" />
+              <ScanSearch class="h-4 w-4" aria-hidden="true" />
               <span>
                 {scanning()
-                  ? tr('Scanning 64 squares...', 'Reconociendo 64 casillas...')
+                  ? tr('Scanning 64 squares…', 'Reconociendo 64 casillas…')
                   : tr('Scan to FEN', 'Escanear a FEN')}
               </span>
             </button>
@@ -684,29 +768,41 @@ export function BooksModule() {
       </Show>
 
       <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
-        <div class="content-box surface-container-low border-radius-24 padding-16 min-h-[560px] max-h-[780px] items-center overflow-auto xl:col-span-7">
+        <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 min-h-[520px] max-h-[760px] items-center overflow-auto xl:col-span-7">
           <Show
             when={stageMode() === 'clipboard' && clipboardReady()}
             fallback={
               <Show
                 when={selectedBook()}
                 fallback={
-                  <div
-                    class="pretty-bg my-auto w-full"
-                    style={{ 'min-block-size': '320px', '--energy': '0.45' }}
-                  >
-                    <div class="pretty-bg__noise" aria-hidden="true" />
-                    <div class="pretty-bg__content mx-auto flex h-full max-w-md flex-col items-center justify-center gap-3 p-10 text-center">
-                      <BookOpen class="h-10 w-10 primary-text" />
-                      <h3 class="headline-small on-surface-text" style={{ margin: 0 }}>
-                        {tr('PDF Reader & Diagram Scanner', 'Lector PDF y escáner de diagramas')}
-                      </h3>
-                      <p class="body-medium on-surface-variant-text" style={{ margin: 0 }}>
-                        {tr(
-                          'Upload a PDF chess book or press Ctrl+V with any board screenshot to convert it to FEN offline.',
-                          'Sube un libro PDF o pulsa Ctrl+V con la captura de cualquier tablero para convertirlo a FEN offline.'
-                        )}
-                      </p>
+                  <div class="my-auto flex w-full max-w-md flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-[var(--border-strong)] p-8 text-center">
+                    <BookOpen class="h-6 w-6 on-surface-variant-text" aria-hidden="true" />
+                    <div class="title-small on-surface-text">
+                      {tr('No PDF loaded', 'Sin libro PDF cargado')}
+                    </div>
+                    <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
+                      {tr(
+                        'Upload a PDF chess book or press Ctrl+V with a board screenshot to recognize diagrams offline.',
+                        'Carga un libro PDF o pulsa Ctrl+V con la captura de un tablero para reconocer diagramas offline.'
+                      )}
+                    </p>
+                    <div class="simple-container wrap justify-center gap-8 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => pdfFileInputEl?.click()}
+                        class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
+                      >
+                        <Upload class="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{tr('Upload PDF', 'Cargar PDF')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void pasteFromClipboardButton()}
+                        class="style-7 slim rounded surface-container anim-ripple"
+                      >
+                        <ClipboardPaste class="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{tr('Paste screenshot', 'Pegar captura')}</span>
+                      </button>
                     </div>
                   </div>
                 }
@@ -715,13 +811,18 @@ export function BooksModule() {
                   when={!pdfError()}
                   fallback={<div class="my-auto body-medium error-text">{pdfError()}</div>}
                 >
+                  <Show when={pdfLoading()}>
+                    <div class="my-auto">
+                      <DuMatrixThinking label={tr('Opening PDF…', 'Abriendo PDF…')} />
+                    </div>
+                  </Show>
                   <div
                     class={`relative inline-block select-none ${cropMode() ? 'cursor-crosshair' : ''}`}
                     onPointerDown={onCropPointerDown}
                     onPointerMove={onCropPointerMove}
                     onPointerUp={onCropPointerUp}
                   >
-                    <canvas ref={pdfCanvasEl} class="block max-w-full rounded-2xl shadow-md" />
+                    <canvas ref={pdfCanvasEl} class="block max-w-full rounded-xl shadow-sm" />
 
                     <Show when={cropMode() && cropBoxStyle()}>
                       {(st) => (
@@ -769,7 +870,7 @@ export function BooksModule() {
               onPointerMove={onCropPointerMove}
               onPointerUp={onCropPointerUp}
             >
-              <canvas ref={pasteCanvasEl} class="block max-w-full rounded-2xl shadow-md" />
+              <canvas ref={pasteCanvasEl} class="block max-w-full rounded-xl shadow-sm" />
               <Show when={cropBoxStyle()}>
                 {(st) => (
                   <div
@@ -809,7 +910,7 @@ export function BooksModule() {
           </Show>
         </div>
 
-        <div class="space-y-4 xl:col-span-5">
+        <div class="space-y-3 xl:col-span-5">
           <div class="flex justify-center">
             <ChessboardSolid
               fen={fen()}
@@ -828,18 +929,19 @@ export function BooksModule() {
           </div>
 
           <Show when={scanning()}>
-            <div class="content-box surface-container-low border-radius-20 padding-16">
-              <DuMatrixThinking
-                label={tr('Running offline ONNX vision model...', 'Ejecutando modelo ONNX...')}
-              />
+            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-3.5">
+              <DuMatrixThinking label={tr('Running offline ONNX vision model…', 'Ejecutando modelo ONNX…')} />
             </div>
           </Show>
 
           <Show when={visionResult()}>
             {(vr) => (
-              <div class="content-box surface-container-low border-radius-24 padding-16 gap-12 animation-spring-pop">
+              <div
+                class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-3.5 gap-3"
+                aria-live="polite"
+              >
                 <div class="simple-container justify-between align-center wrap gap-8">
-                  <span class="title-small on-surface-text">
+                  <span class="label-large on-surface-text">
                     {tr('ONNX Diagram Result', 'Resultado ONNX')}
                   </span>
                   <span class="status-chip tabular-nums" data-tone="success">
@@ -854,7 +956,7 @@ export function BooksModule() {
                     onClick={() => void flipScannedPerspective()}
                     class="style-7 slim rounded surface-container anim-ripple"
                   >
-                    <FlipVertical2 class="h-3.5 w-3.5" />
+                    <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
                     <span>
                       {tr('Flip perspective', 'Invertir perspectiva')} (
                       {scanPerspective() === 'white' ? tr('White', 'Blancas') : tr('Black', 'Negras')})
@@ -872,7 +974,11 @@ export function BooksModule() {
 
                 <Show when={(vr().lowConfidenceSquares?.length ?? 0) > 0}>
                   <div class="du-banner" data-tone="warning">
-                    <AlertTriangle class="h-4 w-4 shrink-0" style={{ color: 'var(--md-sys-color-alert)' }} />
+                    <AlertTriangle
+                      class="h-4 w-4 shrink-0"
+                      style={{ color: 'var(--md-sys-color-alert)' }}
+                      aria-hidden="true"
+                    />
                     <div class="body-small">
                       <strong>{tr('Squares <85% (highlighted):', 'Casillas <85% (amarillo):')}</strong>{' '}
                       <span class="tabular-nums">
@@ -900,7 +1006,7 @@ export function BooksModule() {
               }}
               class="style-7 slim rounded surface-container anim-ripple"
             >
-              <RotateCcw class="h-3.5 w-3.5" />
+              <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{tr('Reset', 'Reiniciar')}</span>
             </button>
             <button
@@ -922,22 +1028,25 @@ export function BooksModule() {
               }
               class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple ml-auto"
             >
-              <Microscope class="h-3.5 w-3.5" />
+              <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
             </button>
           </div>
 
-          <div class="content-box surface-container-low border-radius-24 padding-16 gap-10">
-            <div class="title-small on-surface-text">
-              {tr('Load book line (KQRBN, RDTAC, or FEN)', 'Cargar variante (RDTAC, KQRBN o FEN)')}
-            </div>
+          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-3.5 gap-2.5">
+            <label class="label-medium on-surface-text" for="books-snippet-input">
+              {tr('Load line (KQRBN, RDTAC, or FEN)', 'Cargar variante (RDTAC, KQRBN o FEN)')}
+            </label>
             <div class="simple-container gap-8">
               <input
+                id="books-snippet-input"
                 type="text"
+                autocomplete="off"
+                spellcheck={false}
                 value={snippetInput()}
                 onInput={(e) => setSnippetInput(e.currentTarget.value)}
                 onKeyDown={(e) => e.key === 'Enter' && loadSnippetToBoard()}
-                placeholder={tr('e.g. 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5', 'Ej. 1. e4 e5 2. Cf3 Cc6 3. Ac4 Ac5')}
+                placeholder={tr('e.g. 1. e4 e5 2. Nf3 Nc6…', 'Ej. 1. e4 e5 2. Cf3 Cc6…')}
                 class="style-2 flex-1"
               />
               <button
@@ -951,17 +1060,19 @@ export function BooksModule() {
           </div>
 
           <Show when={selectedBook()}>
-            <div class="content-box surface-container-low border-radius-24 padding-16 gap-10">
-              <div class="simple-container align-center gap-6 title-small on-surface-text">
-                <Bookmark class="h-4 w-4 primary-text" />
-                <span>{tr('Bookmarks with position', 'Marcadores con posición')}</span>
+            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-3.5 gap-2.5">
+              <div class="simple-container align-center gap-6 label-medium on-surface-text">
+                <Bookmark class="h-3.5 w-3.5 primary-text" aria-hidden="true" />
+                <span>{tr('Bookmarks', 'Marcadores')}</span>
               </div>
               <div class="simple-container gap-8">
                 <input
                   type="text"
+                  autocomplete="off"
+                  aria-label={tr('Bookmark label', 'Etiqueta del marcador')}
                   value={bmLabel()}
                   onInput={(e) => setBmLabel(e.currentTarget.value)}
-                  placeholder={`${tr('Label (e.g. Ch. 3 · p.', 'Etiqueta (ej. Cap. 3 · Pág.')} ${pageNum()})`}
+                  placeholder={`${tr('Label (e.g. Ch. 3 · p.', 'Etiqueta (ej. Cap. 3 · Pág.')} ${pageNum()})…`}
                   class="style-2 flex-1"
                 />
                 <button
@@ -974,15 +1085,23 @@ export function BooksModule() {
               </div>
               <input
                 type="text"
+                autocomplete="off"
+                aria-label={tr('Bookmark note', 'Nota del marcador')}
                 value={bmNote()}
                 onInput={(e) => setBmNote(e.currentTarget.value)}
-                placeholder={tr('Optional note...', 'Nota personal opcional...')}
+                placeholder={tr('Optional note…', 'Nota personal opcional…')}
                 class="style-2 full-width"
               />
               <div class="max-h-40 overflow-y-auto simple-container direction-column gap-4">
                 <For each={bookmarks()}>
                   {(bm) => (
-                    <div class="simple-container align-center justify-between gap-8 content-box background border-radius-12 padding-8">
+                    <div
+                      class="simple-container align-center justify-between gap-8 rounded-lg background border border-[var(--border-hairline)] px-2.5 py-1.5"
+                      style={{
+                        'content-visibility': 'auto',
+                        'contain-intrinsic-size': 'auto 44px',
+                      }}
+                    >
                       <button
                         type="button"
                         onClick={() => {
@@ -990,19 +1109,19 @@ export function BooksModule() {
                           setPageNum(bm.page);
                           if (bm.fen) setFen(bm.fen);
                         }}
-                        class="flex-1 text-left clear"
+                        class="min-w-0 flex-1 text-left clear"
                         style={{
                           border: 'none',
                           background: 'transparent',
-                          padding: '4px',
+                          padding: '2px',
                           cursor: 'pointer',
                         }}
                       >
-                        <div class="label-medium on-surface-text">
+                        <div class="label-medium on-surface-text truncate tabular-nums">
                           {tr('p.', 'Pág.')} {bm.page} · {bm.label}
                         </div>
                         <Show when={bm.note}>
-                          <div class="body-small outline-text">{bm.note}</div>
+                          <div class="body-small outline-text truncate">{bm.note}</div>
                         </Show>
                       </button>
                       <button
@@ -1014,7 +1133,7 @@ export function BooksModule() {
                         class="style-7 for-icon small rounded clear error-text"
                         aria-label={tr('Delete bookmark', 'Eliminar marcador')}
                       >
-                        <Trash2 class="h-3.5 w-3.5" />
+                        <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   )}

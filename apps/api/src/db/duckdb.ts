@@ -56,6 +56,11 @@ class DuckDbAnalytics {
     ratingBuckets: Array<{ band: string; min: number; max: number; count: number }>;
   } | null = null;
   private cachedEcoCount: number | null = null;
+  private ecoLookupCache = new Map<string, EcoOpening | null>();
+  private ecoSearchCache = new Map<string, { openings: EcoOpening[]; totalCount: number }>();
+
+  private static readonly ECO_LOOKUP_CACHE_MAX = 500;
+  private static readonly ECO_SEARCH_CACHE_MAX = 300;
 
   async ensureReady(): Promise<DuckDBConnection> {
     if (this.conn) return this.conn;
@@ -332,16 +337,34 @@ class DuckDbAnalytics {
 
   async lookupEcoByEpd(epd: string): Promise<{ opening: EcoOpening | null; queryMs: number }> {
     const t0 = performance.now();
+    const key = epd.trim();
+    if (!key) {
+      return { opening: null, queryMs: 0 };
+    }
+    if (this.ecoLookupCache.has(key)) {
+      const hit = this.ecoLookupCache.get(key) ?? null;
+      // Promote to most-recently-used
+      this.ecoLookupCache.delete(key);
+      this.ecoLookupCache.set(key, hit);
+      return { opening: hit, queryMs: 0 };
+    }
+
     await this.ensureReady();
-    if (!this.ecoReady || !epd) {
+    if (!this.ecoReady) {
       return { opening: null, queryMs: 0 };
     }
     const rows = await this.queryAll(
       'SELECT eco, name, name_es, pgn, uci, epd FROM eco_v WHERE epd = $1 LIMIT 1',
-      [epd]
+      [key]
     );
+    const opening = rows[0] ? mapEcoRow(rows[0]) : null;
+    if (this.ecoLookupCache.size >= DuckDbAnalytics.ECO_LOOKUP_CACHE_MAX) {
+      const oldest = this.ecoLookupCache.keys().next().value;
+      if (oldest !== undefined) this.ecoLookupCache.delete(oldest);
+    }
+    this.ecoLookupCache.set(key, opening);
     return {
-      opening: rows[0] ? mapEcoRow(rows[0]) : null,
+      opening,
       queryMs: Number((performance.now() - t0).toFixed(2)),
     };
   }
@@ -372,18 +395,33 @@ class DuckDbAnalytics {
     limit?: number;
   }): Promise<{ openings: EcoOpening[]; totalCount: number; queryMs: number }> {
     const t0 = performance.now();
+    const limit = Math.max(1, Math.min(100, params.limit ?? 30));
+    const qNorm = (params.q ?? '').trim().toLowerCase();
+    const ecoNorm = (params.eco ?? '').trim().toUpperCase();
+    const cacheKey = `${qNorm}|${ecoNorm}|${limit}`;
+
+    const cached = this.ecoSearchCache.get(cacheKey);
+    if (cached) {
+      this.ecoSearchCache.delete(cacheKey);
+      this.ecoSearchCache.set(cacheKey, cached);
+      return {
+        openings: cached.openings,
+        totalCount: cached.totalCount,
+        queryMs: 0,
+      };
+    }
+
     await this.ensureReady();
     if (!this.ecoReady) {
       return { openings: [], totalCount: 0, queryMs: 0 };
     }
 
-    const limit = Math.max(1, Math.min(100, params.limit ?? 30));
     const where: string[] = [];
     const values: Array<string | number> = [];
     let idx = 1;
 
-    if (params.q && params.q.trim().length > 0) {
-      const term = `%${params.q.trim().toLowerCase()}%`;
+    if (qNorm.length > 0) {
+      const term = `%${qNorm}%`;
       where.push(
         `(LOWER(name_es) LIKE $${idx} OR LOWER(name) LIKE $${idx + 1} OR LOWER(eco) LIKE $${idx + 2})`
       );
@@ -391,9 +429,9 @@ class DuckDbAnalytics {
       idx += 3;
     }
 
-    if (params.eco && params.eco.trim().length > 0) {
+    if (ecoNorm.length > 0) {
       where.push(`UPPER(eco) LIKE $${idx}`);
-      values.push(`${params.eco.trim().toUpperCase()}%`);
+      values.push(`${ecoNorm}%`);
       idx++;
     }
 
@@ -409,14 +447,23 @@ class DuckDbAnalytics {
       [...values, limit]
     );
 
+    const openings = rows.map(mapEcoRow);
+    if (this.ecoSearchCache.size >= DuckDbAnalytics.ECO_SEARCH_CACHE_MAX) {
+      const oldest = this.ecoSearchCache.keys().next().value;
+      if (oldest !== undefined) this.ecoSearchCache.delete(oldest);
+    }
+    this.ecoSearchCache.set(cacheKey, { openings, totalCount });
+
     return {
-      openings: rows.map(mapEcoRow),
+      openings,
       totalCount,
       queryMs: Number((performance.now() - t0).toFixed(2)),
     };
   }
 
   async close(): Promise<void> {
+    this.ecoLookupCache.clear();
+    this.ecoSearchCache.clear();
     if (this.conn) {
       this.conn.closeSync();
       this.conn = null;

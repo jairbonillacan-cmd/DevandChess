@@ -4,13 +4,13 @@ import type {
   BroadcastRoundResponse,
   BroadcastSummary,
 } from '@escaque/shared';
-import { Globe, Microscope, Radio, RefreshCw, Trophy } from 'lucide-solid';
+import { Microscope, RefreshCw, Trophy } from 'lucide-solid';
 import { createEffect, createMemo, createSignal, For, onMount, Show } from 'solid-js';
 import { api } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { openInAnalysis, showToast } from '../../store/appStore';
 import { ChessboardSolid } from '../board/ChessboardSolid';
-import { DuMatrixThinking, DuTiltCard } from '../devand/DevandPrimitives';
+import { DuMatrixThinking } from '../devand/DevandPrimitives';
 
 export function LiveBroadcastsSection() {
   const [listData, setListData] = createSignal<BroadcastListResponse | null>(null);
@@ -102,64 +102,54 @@ export function LiveBroadcastsSection() {
   const games = createMemo(() => roundData()?.games ?? []);
 
   return (
-    <div class="space-y-4">
-      <div class="content-box surface-container-low border-radius-24 padding-16">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5">
-            <Radio class="h-4 w-4 primary-text" />
-            <div>
-              <div class="title-small on-surface-text">
-                {tr('Live GM & FIDE Tournaments', 'Torneos GM y FIDE en Vivo')}
-              </div>
-              <div class="body-small outline-text">
-                {listData()?.source === 'lichess'
-                  ? tr(
-                      'Official live relays via Lichess Broadcasts (60s cache)',
-                      'Retransmisiones oficiales vía Lichess Broadcasts (caché 60s)'
-                    )
-                  : tr(
-                      'Curated offline selection ready to inspect without internet',
-                      'Selección curada offline lista para estudiar sin conexión'
-                    )}
-              </div>
-            </div>
-          </div>
-
-          <div class="simple-container align-center gap-8">
-            <Show when={listData()}>
-              {(d) => (
-                <span class="status-chip" data-tone={d().live ? 'success' : 'primary'}>
-                  <Globe class="h-3.5 w-3.5" />
-                  {d().live ? tr('Live feed', 'En vivo') : tr('Offline cache', 'Caché local')}
-                </span>
-              )}
-            </Show>
-            <button
-              type="button"
-              disabled={loadingList()}
-              onClick={() => void loadBroadcasts(true)}
-              class="style-7 slim rounded surface-container anim-ripple"
-            >
-              <RefreshCw class="h-3.5 w-3.5" />
-              <span>{tr('Refresh', 'Actualizar')}</span>
-            </button>
-          </div>
+    <div class="space-y-3">
+      {/* Slim single-line relay bar — keeps full board + primary Analyze CTA cleanly above the 900px fold */}
+      <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div class="flex items-center gap-2 body-small outline-text">
+          <span
+            class="h-2 w-2 rounded-full shrink-0"
+            style={{
+              background: listData()?.live ? 'var(--md-sys-color-success)' : 'var(--md-sys-color-primary)',
+            }}
+            aria-hidden="true"
+          />
+          <span class="label-medium on-surface-text">
+            {listData()?.live ? tr('Live feed', 'En vivo') : tr('Offline cache', 'Caché local')}
+          </span>
+          <span class="hidden sm:inline opacity-60" aria-hidden="true">
+            ·
+          </span>
+          <span class="hidden sm:inline">
+            {listData()?.source === 'lichess'
+              ? tr('Lichess Broadcasts (60s cache)', 'Lichess Broadcasts (caché 60s)')
+              : tr('Curated local tournament selection', 'Selección curada local')}
+          </span>
         </div>
+
+        <button
+          type="button"
+          disabled={loadingList()}
+          onClick={() => void loadBroadcasts(true)}
+          class="dc-tool-btn dc-tool-btn--compact"
+        >
+          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{tr('Refresh', 'Actualizar')}</span>
+        </button>
       </div>
 
       <Show
         when={!loadingList() || (listData()?.broadcasts.length ?? 0) > 0}
         fallback={
-          <div class="content-box surface-container-low border-radius-24 padding-32 align-center justify-center">
+          <div class="content-box surface-container-low padding-32 align-center justify-center">
             <DuMatrixThinking
-              label={tr('Loading live international tournaments...', 'Cargando torneos internacionales...')}
+              label={tr('Loading live international tournaments…', 'Cargando torneos internacionales…')}
             />
           </div>
         }
       >
-        <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
-          {/* Tournament list */}
-          <div class="content-box surface-container-low border-radius-24 padding-12 max-h-[640px] overflow-y-auto gap-4 xl:col-span-4">
+        <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+          {/* Tournament list — standard block scroll container (never flex-shrinks items) */}
+          <div class="block max-h-[560px] space-y-1.5 overflow-y-auto rounded-[13px] border border-[var(--border-hairline)] bg-[var(--md-sys-color-surface-container-low)] p-2.5 xl:col-span-4">
             <For each={listData()?.broadcasts ?? []}>
               {(b) => {
                 const isSelected = () => selectedBroadcast()?.id === b.id;
@@ -167,18 +157,21 @@ export function LiveBroadcastsSection() {
                   <button
                     type="button"
                     onClick={() => selectBroadcast(b)}
-                    class={`d2-select-opt ${isSelected() ? 'selected' : ''}`}
-                    style={{ padding: '12px 14px' }}
+                    data-active={isSelected() ? 'true' : 'false'}
+                    aria-pressed={isSelected() ? 'true' : 'false'}
+                    class="dc-row-card dc-cv-item flex w-full flex-col items-start gap-1 text-left cursor-pointer"
                   >
-                    <div class="d2-select-opt-row">
-                      <span class="d2-select-opt-label on-surface-text">{b.name}</span>
+                    <div class="flex w-full items-center justify-between gap-2">
+                      <span class="min-w-0 flex-1 truncate label-medium on-surface-text leading-[1.35]">
+                        {b.name}
+                      </span>
                       <Show when={b.ongoing}>
                         <span class="status-chip shrink-0" data-tone="success">
                           {tr('Ongoing', 'En curso')}
                         </span>
                       </Show>
                     </div>
-                    <span class="d2-select-opt-desc">
+                    <span class="w-full truncate body-small outline-text leading-[1.35]">
                       {b.location || b.group || tr('International tournament', 'Torneo internacional')}
                       {b.timeControl ? ` · ${b.timeControl}` : ''}
                     </span>
@@ -189,18 +182,21 @@ export function LiveBroadcastsSection() {
           </div>
 
           {/* Round games + Live preview board */}
-          <div class="space-y-4 xl:col-span-8">
+          <div class="space-y-3 xl:col-span-8">
             <Show when={selectedBroadcast()}>
               {(b) => (
-                <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
-                  <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h3 class="title-medium on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
-                        <Trophy class="h-4 w-4 primary-text" />
-                        <span>{b().name}</span>
+                <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                      <h3
+                        class="title-small on-surface-text flex items-center gap-2 truncate"
+                        style={{ margin: 0 }}
+                      >
+                        <Trophy class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                        <span class="truncate">{b().name}</span>
                       </h3>
                       <Show when={b().description}>
-                        <p class="body-small on-surface-variant-text mt-1" style={{ margin: 0 }}>
+                        <p class="body-small outline-text mt-0.5 truncate" style={{ margin: 0 }}>
                           {b().description}
                         </p>
                       </Show>
@@ -211,8 +207,8 @@ export function LiveBroadcastsSection() {
                         value={selectedRoundId()}
                         aria-label={tr('Select tournament round', 'Seleccionar ronda del torneo')}
                         onChange={(e) => setSelectedRoundId(e.currentTarget.value)}
-                        class="du-custom-select"
-                        style={{ 'min-inline-size': '190px' }}
+                        class="du-custom-select shrink-0"
+                        style={{ 'min-inline-size': '170px' }}
                       >
                         <For each={b().rounds}>
                           {(r) => (
@@ -230,7 +226,7 @@ export function LiveBroadcastsSection() {
                     when={!loadingRound()}
                     fallback={
                       <DuMatrixThinking
-                        label={tr('Loading round boards...', 'Descargando mesas de la ronda...')}
+                        label={tr('Loading round boards…', 'Descargando mesas de la ronda…')}
                       />
                     }
                   >
@@ -245,16 +241,13 @@ export function LiveBroadcastsSection() {
                         </p>
                       }
                     >
-                      <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-                        <div class="space-y-3 lg:col-span-6">
+                      <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+                        <div class="lg:col-span-6">
                           <Show when={previewGame()}>
                             {(pg) => (
-                              <div
-                                class="content-box background border-radius-20 gap-10"
-                                style={{ padding: '14px' }}
-                              >
+                              <div class="content-box background gap-8" style={{ padding: '12px' }}>
                                 <div class="simple-container justify-between align-center gap-8 body-small">
-                                  <span class="label-large on-surface-text truncate">
+                                  <span class="label-medium on-surface-text truncate">
                                     {pg().black}{' '}
                                     <Show when={pg().blackElo}>
                                       <span class="outline-text tabular-nums">({pg().blackElo})</span>
@@ -266,11 +259,11 @@ export function LiveBroadcastsSection() {
                                 </div>
 
                                 <div class="flex justify-center">
-                                  <ChessboardSolid fen={pg().lastFen} interactive={false} maxWidth={340} />
+                                  <ChessboardSolid fen={pg().lastFen} interactive={false} maxWidth={312} />
                                 </div>
 
                                 <div class="simple-container justify-between align-center gap-8 body-small">
-                                  <span class="label-large on-surface-text truncate">
+                                  <span class="label-medium on-surface-text truncate">
                                     {pg().white}{' '}
                                     <Show when={pg().whiteElo}>
                                       <span class="outline-text tabular-nums">({pg().whiteElo})</span>
@@ -282,7 +275,7 @@ export function LiveBroadcastsSection() {
                                 </div>
 
                                 <Show when={pg().opening || pg().eco}>
-                                  <div class="body-small on-surface-variant-text truncate">
+                                  <div class="body-small outline-text truncate">
                                     <Show when={pg().eco}>
                                       <strong class="primary-text mr-1">{pg().eco}</strong>
                                     </Show>
@@ -293,9 +286,9 @@ export function LiveBroadcastsSection() {
                                 <button
                                   type="button"
                                   onClick={() => openGameInAnalysisTab(pg())}
-                                  class="style-7 slim rounded primary-container on-primary-container-text variant-bright full-width animation-spring-pop anim-ripple"
+                                  class="style-7 slim rounded primary-container on-primary-container-text full-width"
                                 >
-                                  <Microscope class="h-3.5 w-3.5" />
+                                  <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                                   <span>{tr('Analyze in new tab', 'Analizar en pestaña')}</span>
                                 </button>
                               </div>
@@ -303,23 +296,13 @@ export function LiveBroadcastsSection() {
                           </Show>
                         </div>
 
-                        <div class="max-h-[460px] space-y-2 overflow-y-auto lg:col-span-6">
+                        <div class="max-h-[440px] space-y-1.5 overflow-y-auto lg:col-span-6">
                           <For each={games()}>
                             {(g) => {
                               const active = () => previewGame()?.id === g.id;
                               return (
-                                <DuTiltCard class="padding-12">
-                                  <div
-                                    class="space-y-1.5"
-                                    style={
-                                      active()
-                                        ? {
-                                            'border-inline-start': '3px solid var(--md-sys-color-primary)',
-                                            'padding-inline-start': '8px',
-                                          }
-                                        : undefined
-                                    }
-                                  >
+                                <div class="dc-row-card dc-cv-item" data-active={active() ? 'true' : 'false'}>
+                                  <div class="space-y-1.5">
                                     <button
                                       type="button"
                                       onClick={() => setPreviewGame(g)}
@@ -345,19 +328,18 @@ export function LiveBroadcastsSection() {
                                         </span>
                                       </div>
                                     </button>
-                                    <div class="pt-1">
+                                    <div class="pt-0.5">
                                       <button
                                         type="button"
                                         onClick={() => openGameInAnalysisTab(g)}
-                                        class="style-7 slim rounded surface-container anim-ripple"
-                                        style={{ padding: '4px 10px', 'font-size': '12px' }}
+                                        class="dc-tool-btn dc-tool-btn--compact"
                                       >
                                         <Microscope class="h-3 w-3" />
                                         <span>{tr('Analyze in tab', 'Analizar en pestaña')}</span>
                                       </button>
                                     </div>
                                   </div>
-                                </DuTiltCard>
+                                </div>
                               );
                             }}
                           </For>

@@ -24,6 +24,7 @@ import { createSignal } from 'solid-js';
 import { api } from '../lib/api';
 import { type CuratedPreset, readStoredBoardPrefs, writeStoredBoardPrefs } from '../lib/boardPrefs';
 import { applyDocumentLanguage, hasStoredLanguagePreference, lang, setLangLocal, tr } from '../lib/i18n';
+import { prefetchDestination } from '../lib/routeLoaders';
 
 /** Calm 6-destination top-level navigation. */
 export type NavDestination = 'home' | 'analyze' | 'play' | 'train' | 'library' | 'customize';
@@ -247,55 +248,69 @@ export function setModule(target: NavModule): void {
   switch (target) {
     case 'home':
     case 'dashboard':
+      prefetchDestination('home');
       setActiveDestinationSignal('home');
       break;
     case 'analyze':
     case 'analysis':
+      prefetchDestination('analyze');
       setActiveDestinationSignal('analyze');
       break;
     case 'play':
+      prefetchDestination('play');
       setActiveDestinationSignal('play');
       break;
     case 'train':
+      prefetchDestination('train');
       setActiveDestinationSignal('train');
       break;
     case 'tactics':
       setTrainTab('puzzles');
+      prefetchDestination('train');
       setActiveDestinationSignal('train');
       break;
     case 'openings':
       setTrainTab('openings');
+      prefetchDestination('train');
       setActiveDestinationSignal('train');
       break;
     case 'endgames':
       setTrainTab('endgames');
+      prefetchDestination('train');
       setActiveDestinationSignal('train');
       break;
     case 'calculation':
       setTrainTab('vision');
+      prefetchDestination('train');
       setActiveDestinationSignal('train');
       break;
     case 'library':
+      prefetchDestination('library');
       setActiveDestinationSignal('library');
       break;
     case 'database':
       setLibraryTab('games');
+      prefetchDestination('library');
       setActiveDestinationSignal('library');
       break;
     case 'broadcasts':
       setLibraryTab('broadcasts');
+      prefetchDestination('library');
       setActiveDestinationSignal('library');
       break;
     case 'studies':
       setLibraryTab('studies');
+      prefetchDestination('library');
       setActiveDestinationSignal('library');
       break;
     case 'books':
       setLibraryTab('books');
+      prefetchDestination('library');
       setActiveDestinationSignal('library');
       break;
     case 'customize':
     case 'settings':
+      prefetchDestination('customize');
       setActiveDestinationSignal('customize');
       break;
   }
@@ -303,11 +318,13 @@ export function setModule(target: NavModule): void {
 
 export function openCustomizeTab(tab: CustomizeSubTab): void {
   setCustomizeTab(tab);
+  prefetchDestination('customize');
   setActiveDestinationSignal('customize');
 }
 
 export function openInAnalysis(transfer: AnalysisTransfer): void {
   setAnalysisTransfer({ newTab: true, ...transfer });
+  prefetchDestination('analyze');
   setActiveDestinationSignal('analyze');
 }
 
@@ -482,6 +499,7 @@ export {
   devandTheme,
   libraryTab,
   motionScale,
+  prefetchDestination,
   profile,
   reducedMotionOverride,
   resolvedScheme,

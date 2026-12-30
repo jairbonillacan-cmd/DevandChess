@@ -16,7 +16,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, For, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import {
   DuHoldConfirmButton,
@@ -34,6 +34,8 @@ const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 export function StudiesModule() {
   const notation = () => profile()?.notation ?? 'en';
   const soundOn = () => boardPrefs().soundEnabled;
+
+  let disposed = false;
 
   const [tab, setTab] = createSignal<'classics' | 'studies'>('classics');
 
@@ -57,55 +59,65 @@ export function StudiesModule() {
   const [chapNotes, setChapNotes] = createSignal('');
 
   const selectClassic = async (id: string) => {
-    const raw = await api.get<{ game?: ClassicGame } & Partial<ClassicGame>>(`/api/classics/${id}`);
-    const game = raw.game ?? (raw as ClassicGame);
-    setActiveClassic(game);
-    setClassicPly(0);
-    setClassicFen(START_FEN);
-    setClassicLastMove(null);
-    setGuessHits(0);
-    setGuessTries(0);
-    setClassicFeedback(game.intro);
-    setClassicArrows([]);
+    try {
+      const raw = await api.get<{ game?: ClassicGame } & Partial<ClassicGame>>(`/api/classics/${id}`);
+      if (disposed) return;
+      const game = raw.game ?? (raw as ClassicGame);
+      setActiveClassic(game);
+      setClassicPly(0);
+      setClassicFen(START_FEN);
+      setClassicLastMove(null);
+      setGuessHits(0);
+      setGuessTries(0);
+      setClassicFeedback(game.intro);
+      setClassicArrows([]);
+    } catch {
+      // ignore
+    }
   };
 
   const loadClassics = async () => {
-    const res = await api.get<{ classics: ClassicGameSummary[] }>('/api/classics');
-    setClassics(res.classics);
-    if (!activeClassic() && res.classics[0]) {
-      void selectClassic(res.classics[0].id);
+    try {
+      const res = await api.get<{ classics: ClassicGameSummary[] }>('/api/classics');
+      if (disposed) return;
+      setClassics(res.classics);
+      if (!activeClassic() && res.classics[0]) {
+        void selectClassic(res.classics[0].id);
+      }
+    } catch {
+      // ignore
     }
   };
 
   const loadStudies = async () => {
-    const res = await api.get<{ studies: StudyRecord[] }>('/api/studies');
-    setStudies(res.studies);
-    if (!selectedStudyId() && res.studies[0]) {
-      setSelectedStudyId(res.studies[0].id);
+    try {
+      const res = await api.get<{ studies: StudyRecord[] }>('/api/studies');
+      if (disposed) return;
+      setStudies(res.studies);
+      if (!selectedStudyId() && res.studies[0]) {
+        setSelectedStudyId(res.studies[0].id);
+      }
+    } catch {
+      // ignore
     }
   };
 
   const loadStudyDetail = async (id: string) => {
     if (!id) return;
-    const res = await api.get<{ study: StudyRecord; chapters: StudyChapter[] }>(`/api/studies/${id}`);
-    setChapters(res.chapters);
-    if (res.chapters[0]) {
-      setActiveChapter(res.chapters[0]);
-      setChapNotes(res.chapters[0].notes);
-    } else {
-      setActiveChapter(null);
+    try {
+      const res = await api.get<{ study: StudyRecord; chapters: StudyChapter[] }>(`/api/studies/${id}`);
+      if (disposed) return;
+      setChapters(res.chapters);
+      if (res.chapters[0]) {
+        setActiveChapter(res.chapters[0]);
+        setChapNotes(res.chapters[0].notes);
+      } else {
+        setActiveChapter(null);
+      }
+    } catch {
+      // ignore
     }
   };
-
-  onMount(() => {
-    void loadClassics();
-    void loadStudies();
-  });
-
-  createEffect(() => {
-    const id = selectedStudyId();
-    if (id) void loadStudyDetail(id);
-  });
 
   const goClassicPly = (targetPly: number) => {
     const game = activeClassic();
@@ -124,6 +136,36 @@ export function StudiesModule() {
     const comment = clamped > 0 ? game.moves[clamped - 1]?.comment : game.intro;
     setClassicFeedback(comment ?? '');
   };
+
+  onMount(() => {
+    void loadClassics();
+    void loadStudies();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (tab() !== 'classics') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goClassicPly(classicPly() - 1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goClassicPly(classicPly() + 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    onCleanup(() => {
+      disposed = true;
+      window.removeEventListener('keydown', onKeyDown);
+    });
+  });
+
+  createEffect(() => {
+    const id = selectedStudyId();
+    if (id) void loadStudyDetail(id);
+  });
 
   const jumpToNextKeyMove = () => {
     const game = activeClassic();
@@ -191,7 +233,7 @@ export function StudiesModule() {
   };
 
   return (
-    <div class="space-y-5">
+    <div class="space-y-3.5">
       <DuPrettyTabs
         size="sm"
         ariaLabel={tr('Studies and classics', 'Estudios y clásicas')}
@@ -201,39 +243,50 @@ export function StudiesModule() {
           {
             id: 'classics',
             label: tr('Classics · Guess the Move', 'Clásicas · Adivina la Jugada'),
-            icon: () => <Sparkles class="h-3.5 w-3.5" />,
-            badge: 13,
+            icon: () => <Sparkles class="h-3.5 w-3.5" aria-hidden="true" />,
+            badge: classics().length || undefined,
           },
           {
             id: 'studies',
             label: tr('My Study Notebooks', 'Mis cuadernos de estudio'),
-            icon: () => <Library class="h-3.5 w-3.5" />,
+            icon: () => <Library class="h-3.5 w-3.5" aria-hidden="true" />,
+            badge: studies().length || undefined,
           },
         ]}
       />
 
       <Show when={tab() === 'classics'}>
-        <div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
-          <div class="content-box surface-container-low border-radius-24 padding-12 max-h-[640px] overflow-y-auto gap-4 xl:col-span-3">
+        <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
+          <div class="surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-2 max-h-[620px] overflow-y-auto space-y-1 xl:col-span-3">
             <For each={classics()}>
-              {(c) => (
-                <button
-                  type="button"
-                  onClick={() => void selectClassic(c.id)}
-                  class={`d2-select-opt ${activeClassic()?.id === c.id ? 'selected' : ''}`}
-                  style={{ padding: '10px 14px' }}
-                >
-                  <span class="d2-select-opt-label">{c.title}</span>
-                  <span class="d2-select-opt-desc">
-                    {c.year} · {c.event}
-                    {c.keyMovesCount ? ` · ${c.keyMovesCount} ${tr('key moves', 'momentos')}` : ''}
-                  </span>
-                </button>
-              )}
+              {(c) => {
+                const isActive = () => activeClassic()?.id === c.id;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => void selectClassic(c.id)}
+                    aria-pressed={isActive() ? 'true' : 'false'}
+                    class={`flex h-auto w-full flex-col items-start gap-0.5 rounded-[10px] px-3 py-2 text-left transition-colors cursor-pointer ${
+                      isActive()
+                        ? 'secondary-container on-secondary-container-text'
+                        : 'bg-transparent on-surface-variant-text hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                    }`}
+                    style={{ border: 'none' }}
+                  >
+                    <span class="block w-full truncate text-[13.5px] font-medium leading-[1.35]">
+                      {c.title}
+                    </span>
+                    <span class="block w-full truncate text-[11.5px] leading-[1.35] opacity-75 tabular-nums">
+                      {c.year} · {c.event}
+                      {c.keyMovesCount ? ` · ${c.keyMovesCount} ${tr('key moves', 'momentos')}` : ''}
+                    </span>
+                  </button>
+                );
+              }}
             </For>
           </div>
 
-          <div class="flex flex-col items-center gap-3 xl:col-span-5">
+          <div class="flex flex-col items-center gap-2.5 xl:col-span-5">
             <Show when={activeClassic()}>
               {(game) => (
                 <>
@@ -247,7 +300,7 @@ export function StudiesModule() {
                     onMove={handleClassicMove}
                     maxWidth={530}
                   />
-                  <div class="content-box surface-container-low border-radius-20 padding-12 w-full max-w-[530px]">
+                  <div class="content-box surface-container-low rounded-xl border border-[var(--border-hairline)] p-2.5 w-full max-w-[530px]">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                       <div class="simple-container align-center gap-6">
                         <button
@@ -256,7 +309,7 @@ export function StudiesModule() {
                           class="style-7 for-icon small rounded surface-container"
                           aria-label={tr('Previous move', 'Jugada anterior')}
                         >
-                          <ChevronLeft class="h-4 w-4" />
+                          <ChevronLeft class="h-4 w-4" aria-hidden="true" />
                         </button>
                         <span class="body-small on-surface-text px-2 tabular-nums">
                           {tr('Move', 'Jugada')} <DuRollingNumber value={classicPly()} />/
@@ -268,7 +321,7 @@ export function StudiesModule() {
                           class="style-7 for-icon small rounded surface-container"
                           aria-label={tr('Next move', 'Jugada siguiente')}
                         >
-                          <ChevronRight class="h-4 w-4" />
+                          <ChevronRight class="h-4 w-4" aria-hidden="true" />
                         </button>
                       </div>
 
@@ -277,7 +330,7 @@ export function StudiesModule() {
                         onClick={jumpToNextKeyMove}
                         class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
                       >
-                        {tr('Next key moment', 'Siguiente momento clave')}
+                        {tr('Next Key Moment', 'Siguiente momento clave')}
                       </button>
                     </div>
                   </div>
@@ -286,19 +339,19 @@ export function StudiesModule() {
             </Show>
           </div>
 
-          <div class="space-y-4 xl:col-span-4">
+          <div class="space-y-3 xl:col-span-4">
             <Show when={activeClassic()}>
               {(game) => (
-                <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
+                <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
                   <div class="simple-container justify-between align-center">
-                    <span class="status-chip" data-tone="primary">
+                    <span class="status-chip tabular-nums" data-tone="primary">
                       {game().year} · {game().eco}
                     </span>
                     <span class="body-small primary-text tabular-nums" style={{ 'font-weight': '600' }}>
                       {tr('Hits:', 'Aciertos:')} <DuRollingNumber value={guessHits()} />/{guessTries()}
                     </span>
                   </div>
-                  <h3 class="headline-small on-surface-text" style={{ margin: 0 }}>
+                  <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
                     {game().title}
                   </h3>
                   <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
@@ -312,11 +365,12 @@ export function StudiesModule() {
                   />
 
                   <div
-                    class={`content-box border-radius-16 padding-16 body-medium ${
+                    class={`rounded-xl border border-[var(--border-hairline)] p-3.5 body-small ${
                       awaitingGuess()
                         ? 'surface-container-highest on-surface-text'
                         : 'background on-surface-variant-text'
                     }`}
+                    aria-live="polite"
                   >
                     {classicFeedback() || game().intro}
                   </div>
@@ -331,7 +385,7 @@ export function StudiesModule() {
                         }}
                         class="style-7 slim rounded surface-container anim-ripple"
                       >
-                        <HelpCircle class="h-3.5 w-3.5" />
+                        <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Hint', 'Pista')}</span>
                       </button>
                       <button
@@ -354,7 +408,7 @@ export function StudiesModule() {
                     }}
                     class="style-7 slim rounded surface-container full-width anim-ripple"
                   >
-                    <Microscope class="h-3.5 w-3.5" />
+                    <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
                   </button>
                 </div>
@@ -365,26 +419,30 @@ export function StudiesModule() {
       </Show>
 
       <Show when={tab() === 'studies'}>
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
           <div class="lg:col-span-4">
-            <div class="content-box surface-container-low border-radius-24 padding-20 gap-12">
-              <div class="title-small on-surface-text">{tr('Study notebooks', 'Cuadernos de estudio')}</div>
-              <div class="simple-container direction-column gap-6">
+            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
+              <div class="label-large on-surface-text">{tr('Study notebooks', 'Cuadernos de estudio')}</div>
+              <div class="simple-container direction-column gap-4">
                 <For each={studies()}>
                   {(s) => (
                     <div
-                      class={`simple-container align-center justify-between gap-8 content-box border-radius-16 padding-12 ${
+                      class={`rounded-xl border border-[var(--border-hairline)] px-3 py-2 ${
                         s.id === selectedStudyId() ? 'surface-container-highest' : 'background'
                       }`}
+                      style={{
+                        'content-visibility': 'auto',
+                        'contain-intrinsic-size': 'auto 54px',
+                      }}
                     >
                       <button
                         type="button"
                         onClick={() => setSelectedStudyId(s.id)}
-                        class="min-w-0 flex-1 text-left clear"
+                        class="w-full min-w-0 text-left clear"
                         style={{ border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}
                       >
-                        <div class="truncate label-large on-surface-text">{s.title}</div>
-                        <div class="body-small outline-text">
+                        <div class="truncate label-medium on-surface-text">{s.title}</div>
+                        <div class="body-small outline-text tabular-nums">
                           {s.chapterCount ?? 0} {tr('chapters', 'capítulos')}
                         </div>
                       </button>
@@ -397,7 +455,7 @@ export function StudiesModule() {
                 <DuHoldConfirmButton
                   label={tr('Hold to delete study', 'Mantén para borrar estudio')}
                   confirmedLabel={tr('Study deleted', 'Estudio eliminado')}
-                  icon={() => <Trash2 class="h-3.5 w-3.5" />}
+                  icon={() => <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />}
                   onConfirm={() => {
                     const id = selectedStudyId();
                     if (!id) return;
@@ -411,12 +469,23 @@ export function StudiesModule() {
                 />
               </Show>
 
-              <div class="simple-container gap-8 pt-2">
+              <div class="simple-container gap-8 pt-1">
                 <input
                   type="text"
+                  autocomplete="off"
+                  aria-label={tr('New study title', 'Título del nuevo estudio')}
                   value={newStudyTitle()}
                   onInput={(e) => setNewStudyTitle(e.currentTarget.value)}
-                  placeholder={tr('New study...', 'Nuevo estudio...')}
+                  onKeyDown={async (e) => {
+                    if (e.key !== 'Enter' || !newStudyTitle().trim()) return;
+                    const res = await api.post<{ id: string }>('/api/studies', {
+                      title: newStudyTitle().trim(),
+                    });
+                    setNewStudyTitle('');
+                    await loadStudies();
+                    setSelectedStudyId(res.id);
+                  }}
+                  placeholder={tr('New study…', 'Nuevo estudio…')}
                   class="style-2 flex-1"
                 />
                 <button
@@ -433,13 +502,13 @@ export function StudiesModule() {
                   class="style-7 for-icon rounded primary-container on-primary-container-text"
                   aria-label={tr('Create study', 'Crear estudio')}
                 >
-                  <Plus class="h-4 w-4" />
+                  <Plus class="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
           </div>
 
-          <div class="content-box surface-container-low border-radius-24 padding-20 gap-16 lg:col-span-8">
+          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5 lg:col-span-8">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="simple-container wrap gap-6">
                 <For each={chapters()}>
@@ -463,9 +532,11 @@ export function StudiesModule() {
                 <div class="simple-container gap-6">
                   <input
                     type="text"
+                    autocomplete="off"
+                    aria-label={tr('New chapter title', 'Título del nuevo capítulo')}
                     value={newChapTitle()}
                     onInput={(e) => setNewChapTitle(e.currentTarget.value)}
-                    placeholder={tr('Chapter title...', 'Título del capítulo...')}
+                    placeholder={tr('Chapter title…', 'Título del capítulo…')}
                     class="style-2"
                   />
                   <button
@@ -490,7 +561,7 @@ export function StudiesModule() {
             <Show
               when={activeChapter()}
               fallback={
-                <p class="body-medium outline-text">
+                <p class="body-small outline-text" style={{ margin: 0 }}>
                   {tr(
                     'Add a chapter to start taking structured chess notes.',
                     'Añade un capítulo para comenzar tu cuaderno de estudio.'
@@ -501,7 +572,7 @@ export function StudiesModule() {
               {(ch) => (
                 <div class="space-y-3">
                   <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h4 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                    <h4 class="title-small on-surface-text" style={{ margin: 0 }}>
                       {ch().title}
                     </h4>
                     <button
@@ -516,17 +587,18 @@ export function StudiesModule() {
                       }
                       class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
                     >
-                      <Microscope class="h-3.5 w-3.5" />
-                      <span>{tr('Open chapter in Analyze', 'Abrir en Analizar')}</span>
+                      <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
                     </button>
                   </div>
                   <textarea
                     rows={7}
+                    aria-label={tr('Chapter notes', 'Notas del capítulo')}
                     value={chapNotes()}
                     onInput={(e) => setChapNotes(e.currentTarget.value)}
                     placeholder={tr(
-                      'Write strategic plans, key ideas, or takeaways...',
-                      'Anota planes estratégicos, ideas clave o conclusiones...'
+                      'Write strategic plans, key ideas, or takeaways…',
+                      'Anota planes estratégicos, ideas clave o conclusiones…'
                     )}
                     class="style-2 du-autogrow full-width"
                   />
@@ -539,7 +611,7 @@ export function StudiesModule() {
                     }}
                     class="style-7 slim rounded surface-container anim-ripple"
                   >
-                    {tr('Save notes', 'Guardar notas')}
+                    {tr('Save Notes', 'Guardar notas')}
                   </button>
                 </div>
               )}

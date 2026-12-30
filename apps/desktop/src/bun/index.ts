@@ -14,8 +14,11 @@ const WINDOW_TITLE = 'DevandChess';
 const WINDOW_WIDTH = 1480;
 const WINDOW_HEIGHT = 920;
 const HEALTH_TIMEOUT_MS = 20_000;
-const HEALTH_POLL_MS = 180;
-const MIN_SPLASH_MS = 340;
+const HEALTH_POLL_INITIAL_MS = 40;
+const HEALTH_POLL_STEP_MS = 15;
+const HEALTH_POLL_MAX_MS = 100;
+const FAST_PATH_PROBE_MS = 250;
+const MIN_SPLASH_MS = 180;
 const MAX_STDERR_CHARS = 3500;
 
 let apiProcess: Bun.Subprocess | null = null;
@@ -180,10 +183,11 @@ function detectApiCommand(repoRoot: string): string[] {
   );
 }
 
-async function isApiHealthy(timeoutMs = 1500): Promise<boolean> {
+async function isApiHealthy(timeoutMs = 1200): Promise<boolean> {
   try {
     const response = await fetch(HEALTH_URL, {
       method: 'GET',
+      cache: 'no-store',
       signal: AbortSignal.timeout(timeoutMs),
     });
     return response.ok;
@@ -222,6 +226,8 @@ function formatStartupFailure(reason: string): string {
 
 async function waitForApiHealth(child: Bun.Subprocess): Promise<void> {
   const deadline = Date.now() + HEALTH_TIMEOUT_MS;
+  let pollDelayMs = HEALTH_POLL_INITIAL_MS;
+
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
       await Bun.sleep(60);
@@ -229,10 +235,11 @@ async function waitForApiHealth(child: Bun.Subprocess): Promise<void> {
         formatStartupFailure(`Local DevandChess server exited unexpectedly (exit code ${child.exitCode}).`)
       );
     }
-    if (await isApiHealthy(1200)) {
+    if (await isApiHealthy(600)) {
       return;
     }
-    await Bun.sleep(HEALTH_POLL_MS);
+    await Bun.sleep(pollDelayMs);
+    pollDelayMs = Math.min(HEALTH_POLL_MAX_MS, pollDelayMs + HEALTH_POLL_STEP_MS);
   }
 
   throw new Error(
@@ -319,7 +326,7 @@ function renderSplashHtml(): string {
     align-items: center;
     text-align: center;
     gap: 18px;
-    animation: fadeIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: fadeIn 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
   }
   .mark-wrap {
     width: 88px;
@@ -379,6 +386,10 @@ function renderSplashHtml(): string {
   @keyframes fadeIn {
     from { opacity: 0; transform: translateY(6px) scale(0.985); }
     to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .shell { animation: none; }
+    .bar { animation: none; width: 55%; left: 22.5%; }
   }
 </style>
 </head>
@@ -547,7 +558,7 @@ function renderStartupErrorHtml(errorMessage: string, repoRoot: string, webDistP
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
-    transition: transform 140ms ease, background 140ms ease, border-color 140ms ease;
+    transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms ease, border-color 140ms ease;
   }
   button:active { transform: scale(0.98); }
   .btn-primary {
@@ -631,8 +642,8 @@ function renderStartupErrorHtml(errorMessage: string, repoRoot: string, webDistP
 </html>`;
 }
 
-async function ensureApiServer(repoRoot: string): Promise<void> {
-  if (await isApiHealthy(800)) {
+async function ensureApiServer(repoRoot: string, skipInitialProbe = false): Promise<void> {
+  if (!skipInitialProbe && (await isApiHealthy(FAST_PATH_PROBE_MS))) {
     ownsApiProcess = false;
     return;
   }
@@ -692,7 +703,7 @@ async function main(): Promise<void> {
   const webDistPresent = hasBuiltWebDist(repoRoot);
 
   // Fast path: if DevandChess API is already running and web dist exists, load directly
-  if (webDistPresent && (await isApiHealthy(450))) {
+  if (webDistPresent && (await isApiHealthy(FAST_PATH_PROBE_MS))) {
     const mainWindow = new BrowserWindow({
       title: WINDOW_TITLE,
       url: API_URL,
@@ -738,7 +749,7 @@ async function main(): Promise<void> {
       );
     }
 
-    await ensureApiServer(repoRoot);
+    await ensureApiServer(repoRoot, true);
 
     // Ensure Electrobun's initial 100ms loadHTML constructor timer has settled before navigating
     const elapsed = Date.now() - splashShownAt;

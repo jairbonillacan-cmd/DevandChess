@@ -138,4 +138,6 @@ export function t(key: I18nKey): string {
   return DICT[key][lang()];
 }
 
+export const language = lang;
+
 export { lang };

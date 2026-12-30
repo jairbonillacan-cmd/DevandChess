@@ -11,6 +11,7 @@ import type { FastifyInstance } from 'fastify';
 import { duckdb } from '../db/duckdb.js';
 import { getDb, touchDailyActivity } from '../db/sqlite.js';
 import { reviewPgnGame } from '../engines/game-reviewer.js';
+import { invalidateProfileCache } from '../utils/cache.js';
 import { sendApiError } from '../utils/http.js';
 
 const USER_AGENT = 'DevandChess/1.0';
@@ -927,6 +928,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
 
     if (!body.tagAsOpponent) {
       db.prepare('UPDATE user_profile SET lichess_username = ? WHERE id = 1').run(username);
+      invalidateProfileCache();
     }
 
     return { imported, skipped: lines.length - imported, total: lines.length };
@@ -1018,6 +1020,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
 
     if (!body.tagAsOpponent) {
       db.prepare('UPDATE user_profile SET chesscom_username = ? WHERE id = 1').run(username);
+      invalidateProfileCache();
     }
 
     return { imported, skipped: total - imported, total };

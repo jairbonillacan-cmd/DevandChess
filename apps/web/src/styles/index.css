@@ -231,6 +231,20 @@
       }
     }
 
+    /* Lichess-style Focus / Zen Mode (Z) — hides sidebar chrome for pure board immersion */
+    .app-main[data-focus-mode="true"] .app-nav {
+      display: none !important;
+    }
+    .app-main[data-focus-mode="true"] .app-container {
+      grid-template-columns: minmax(0, 1fr) !important;
+      padding: 0 !important;
+      gap: 0 !important;
+    }
+    .app-main[data-focus-mode="true"] .app-view {
+      border-radius: 0 !important;
+      box-shadow: none !important;
+    }
+
     /* Quiet macOS / Linear active sidebar state — ZERO blinding white bricks */
     .app-nav:is(.style-1, .style-4, .style-6) button.nav-button {
       border-radius: 8px;

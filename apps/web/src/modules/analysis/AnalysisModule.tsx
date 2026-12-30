@@ -1,4 +1,5 @@
 import {
+  analyzePositionInsights,
   type EcoOpening,
   type EngineEvaluation,
   type ExplorerTopGame,
@@ -9,6 +10,7 @@ import {
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
 import {
+  ArrowUpRight,
   ChevronFirst,
   ChevronLast,
   ChevronLeft,
@@ -16,9 +18,13 @@ import {
   Copy,
   CopyPlus,
   FlipVertical2,
+  GitBranch,
+  Maximize2,
   MessageSquareText,
+  Minimize2,
   Pencil,
   Plus,
+  Swords,
   Trash2,
   X,
 } from 'lucide-solid';
@@ -33,7 +39,11 @@ import {
   Show,
   Suspense,
 } from 'solid-js';
-import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
+import {
+  type BoardArrow,
+  type BoardHighlight,
+  ChessboardSolid,
+} from '../../components/board/ChessboardSolid';
 import { EvalBar } from '../../components/board/EvalBar';
 import {
   DuAsyncButton,
@@ -41,18 +51,24 @@ import {
   type DuContextMenuController,
   DuPrettyTabs,
 } from '../../components/devand/DevandPrimitives';
-import { api, getCachedEco, isAbortError, lookupEcoCached } from '../../lib/api';
+import { api, apiRequest, getCachedEco, isAbortError, lookupEcoCached } from '../../lib/api';
 import { engineWs } from '../../lib/engineWs';
 import { formatPlayerDisplayName, lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import {
   boardPrefs,
   consumeAnalysisTransfer,
+  focusMode,
+  openInPlay,
   profile,
   refreshActiveAnalysisSnapshot,
+  setFocusMode,
   showToast,
   syncActiveAnalysisSnapshot,
+  toggleFocusMode,
 } from '../../store/appStore';
+import type { ThreatSummary } from './AnalysisEnginePanel';
+import type { MistakeDrillState } from './AnalysisReviewPanel';
 import {
   type AnalysisTab,
   buildAnnotatedPgn,
@@ -147,6 +163,21 @@ export function AnalysisModule() {
   const [showLines, setShowLines] = createSignal(true);
   const [showArrows, setShowArrows] = createSignal(true);
   const [showEvalBar, setShowEvalBar] = createSignal(true);
+  const [showThreat, setShowThreat] = createSignal(false);
+  const [showHeatmap, setShowHeatmap] = createSignal(false);
+  const [threat, setThreat] = createSignal<ThreatSummary | null>(null);
+  const [hoveredEngineUci, setHoveredEngineUci] = createSignal<string | null>(null);
+
+  // Non-destructive variation sideline (En Croissant / Lichess style) — never erases mainline when exploring!
+  const [sideline, setSideline] = createSignal<{
+    tabId: string;
+    branchPly: number;
+    moves: MoveEntry[];
+    currentIdx: number;
+  } | null>(null);
+
+  // Lichess / Lucas Chess interactive "Learn from Your Mistakes" drill
+  const [mistakeDrill, setMistakeDrill] = createSignal<MistakeDrillState | null>(null);
 
   const [sfEval, setSfEval] = createSignal<EngineEvaluation | null>(null);
   const [lc0Eval, setLc0Eval] = createSignal<EngineEvaluation | null>(null);
@@ -192,24 +223,55 @@ export function AnalysisModule() {
     setBoardStudioOpen(true);
   };
 
+  const activeSideline = createMemo(() => {
+    const s = sideline();
+    return s && s.tabId === activeTab().id ? s : null;
+  });
+
+  const activeDrillMove = createMemo(() => {
+    const d = mistakeDrill();
+    if (!d || d.status === 'complete') return null;
+    return d.items[d.index] ?? null;
+  });
+
   const currentFen = createMemo(() => {
+    const drillMv = activeDrillMove();
+    if (drillMv) return drillMv.fenBefore;
+    const sl = activeSideline();
+    if (sl && sl.currentIdx > 0) {
+      return sl.moves[sl.currentIdx - 1]?.fen ?? activeTab().baseFen;
+    }
     const tab = activeTab();
     if (tab.currentPly === 0) return tab.baseFen;
     return tab.moves[tab.currentPly - 1]?.fen ?? tab.baseFen;
   });
 
   const prevFen = createMemo(() => {
+    const sl = activeSideline();
+    if (sl && sl.currentIdx > 0) {
+      if (sl.currentIdx > 1) return sl.moves[sl.currentIdx - 2]?.fen ?? activeTab().baseFen;
+      const tab = activeTab();
+      return sl.branchPly === 0 ? tab.baseFen : (tab.moves[sl.branchPly - 1]?.fen ?? tab.baseFen);
+    }
     const tab = activeTab();
     if (tab.currentPly <= 1) return tab.baseFen;
     return tab.moves[tab.currentPly - 2]?.fen ?? tab.baseFen;
   });
 
   const lastMove = createMemo<[string, string] | null>(() => {
+    if (activeDrillMove()) return null;
+    const sl = activeSideline();
+    if (sl && sl.currentIdx > 0) {
+      const m = sl.moves[sl.currentIdx - 1];
+      return m ? [m.from, m.to] : null;
+    }
     const tab = activeTab();
     if (tab.currentPly === 0) return null;
     const m = tab.moves[tab.currentPly - 1];
     return m ? [m.from, m.to] : null;
   });
+
+  const positionInsights = createMemo(() => analyzePositionInsights(currentFen()));
 
   const activeReview = createMemo(() => reviewMap()[activeTab().id] ?? null);
   const currentNag = createMemo<NagSymbol | undefined>(() => activeTab().nags[activeTab().currentPly]);
@@ -446,16 +508,28 @@ export function AnalysisModule() {
       }
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        patchActiveTab((tab) => ({ ...tab, currentPly: Math.max(0, tab.currentPly - 1) }));
+        stepBackward();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        patchActiveTab((tab) => ({ ...tab, currentPly: Math.min(tab.moves.length, tab.currentPly + 1) }));
+        stepForward();
       } else if (e.key === 'Home') {
+        setSideline(null);
         patchActiveTab((tab) => ({ ...tab, currentPly: 0 }));
       } else if (e.key === 'End') {
+        setSideline(null);
         patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }));
       } else if (e.key.toLowerCase() === 'f') {
         patchActiveTab((tab) => ({ ...tab, orientation: tab.orientation === 'white' ? 'black' : 'white' }));
+      } else if (e.key.toLowerCase() === 'x') {
+        setShowThreat((v) => !v);
+      } else if (e.key.toLowerCase() === 'h') {
+        setShowHeatmap((v) => !v);
+      } else if (e.key.toLowerCase() === 'p') {
+        launchPlayFromHere();
+      } else if (e.key.toLowerCase() === 'z') {
+        toggleFocusMode();
+      } else if (e.key === 'Escape' && focusMode()) {
+        setFocusMode(false);
       } else if (e.key === ' ') {
         e.preventDefault();
         setEngineEnabled((v) => !v);
@@ -465,6 +539,7 @@ export function AnalysisModule() {
 
     onCleanup(() => {
       window.removeEventListener('keydown', onKey);
+      setFocusMode(false);
       engineWs.stop('all');
       unsubEval();
       unsubMaia();
@@ -473,9 +548,50 @@ export function AnalysisModule() {
     });
   });
 
+  // Lichess-style Null-Move Threat computation when `Threat` (X) is active
+  createEffect(() => {
+    const enabled = showThreat();
+    const fen = currentFen();
+    if (!enabled || mistakeDrill()) {
+      setThreat(null);
+      return;
+    }
+    const controller = new AbortController();
+    setThreat({ loading: true, available: false, moveUci: null, moveSan: null });
+    void apiRequest<{
+      available: boolean;
+      threatMoveUci: string | null;
+      threatMoveSan: string | null;
+      scoreCp?: number;
+      scoreMate?: number;
+    }>('/api/engines/threat', {
+      method: 'POST',
+      signal: controller.signal,
+      body: JSON.stringify({ fen, depth: 12 }),
+    })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setThreat({
+            loading: false,
+            available: res.available,
+            moveUci: res.threatMoveUci,
+            moveSan: res.threatMoveSan,
+            scoreCp: res.scoreCp,
+            scoreMate: res.scoreMate,
+          });
+        }
+      })
+      .catch((err) => {
+        if (!isAbortError(err)) {
+          setThreat({ loading: false, available: false, moveUci: null, moveSan: null });
+        }
+      });
+    onCleanup(() => controller.abort());
+  });
+
   createEffect(() => {
     const fen = currentFen();
-    const enabled = engineEnabled();
+    const enabled = engineEnabled() && !mistakeDrill();
     const mode = engineMode();
     const mpv = multiPv();
     const depth = sfDepth();
@@ -546,23 +662,38 @@ export function AnalysisModule() {
     });
   });
 
-  const handleBoardMove = (from: string, to: string, promotion?: string) => {
-    const chess = new Chess(currentFen());
-    const move = chess.move({ from, to, promotion: promotion ?? 'q' });
-    if (!move) return;
+  const stepBackward = () => {
+    const sl = activeSideline();
+    if (sl) {
+      if (sl.currentIdx > 1) {
+        setSideline({ ...sl, currentIdx: sl.currentIdx - 1 });
+      } else {
+        setSideline(null);
+      }
+      return;
+    }
+    patchActiveTab((tab) => ({ ...tab, currentPly: Math.max(0, tab.currentPly - 1) }));
+  };
 
-    const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
-    playChessSound(
-      chess.inCheck() ? 'check' : move.captured ? 'capture' : move.san.startsWith('O-O') ? 'castle' : 'move',
-      soundOn()
-    );
+  const stepForward = () => {
+    const sl = activeSideline();
+    if (sl) {
+      if (sl.currentIdx < sl.moves.length) {
+        setSideline({ ...sl, currentIdx: sl.currentIdx + 1 });
+      }
+      return;
+    }
+    patchActiveTab((tab) => ({ ...tab, currentPly: Math.min(tab.moves.length, tab.currentPly + 1) }));
+  };
 
+  const promoteSidelineToMainline = () => {
+    const sl = activeSideline();
+    if (!sl || sl.moves.length === 0) return;
     patchActiveTab((tab) => {
-      const kept = tab.moves.slice(0, tab.currentPly);
-      const nextPly = kept.length + 1;
-      const nextList: MoveEntry[] = [
+      const kept = tab.moves.slice(0, sl.branchPly);
+      const merged: MoveEntry[] = [
         ...kept,
-        { ply: nextPly, san: move.san, uci, fen: chess.fen(), from: move.from, to: move.to },
+        ...sl.moves.map((m, idx) => ({ ...m, ply: kept.length + idx + 1 })),
       ];
       const nextNags: Record<number, NagSymbol> = {};
       const nextComments: Record<number, string> = {};
@@ -574,10 +705,170 @@ export function AnalysisModule() {
       }
       return {
         ...tab,
-        moves: nextList,
-        currentPly: nextList.length,
+        moves: merged,
+        currentPly: kept.length + sl.currentIdx,
         nags: nextNags,
         comments: nextComments,
+      };
+    });
+    setSideline(null);
+    showToast(tr('Variation promoted to mainline.', 'Variante promovida a línea principal.'), 'ok', {
+      duration: 1800,
+    });
+  };
+
+  const launchPlayFromHere = () => {
+    const tab = activeTab();
+    const fen = currentFen();
+    const turnColor = fen.split(' ')[1] === 'b' ? 'black' : 'white';
+    openInPlay({
+      fen,
+      color: tab.orientation ?? turnColor,
+      title: tab.title,
+    });
+  };
+
+  const startMistakeDrill = (items: GameReviewReport['moves']) => {
+    if (items.length === 0) return;
+    setSideline(null);
+    setRightTab('report');
+    const first = items[0];
+    patchActiveTab((tab) => ({
+      ...tab,
+      currentPly: Math.max(0, first.ply - 1),
+      orientation: first.color === 'b' ? 'black' : 'white',
+    }));
+    setMistakeDrill({
+      items,
+      index: 0,
+      solvedCount: 0,
+      status: 'prompt',
+      hintShown: false,
+    });
+  };
+
+  const advanceMistakeDrill = () => {
+    const d = mistakeDrill();
+    if (!d) return;
+    const nextIdx = d.index + 1;
+    if (nextIdx >= d.items.length) {
+      setMistakeDrill({ ...d, status: 'complete', hintShown: false });
+      playChessSound('finish', soundOn());
+      return;
+    }
+    const nextMove = d.items[nextIdx];
+    patchActiveTab((tab) => ({
+      ...tab,
+      currentPly: Math.max(0, nextMove.ply - 1),
+      orientation: nextMove.color === 'b' ? 'black' : 'white',
+    }));
+    setMistakeDrill({
+      ...d,
+      index: nextIdx,
+      status: 'prompt',
+      lastTriedSan: undefined,
+      hintShown: false,
+    });
+  };
+
+  const handleBoardMove = (from: string, to: string, promotion?: string) => {
+    const chess = new Chess(currentFen());
+    const move = chess.move({ from, to, promotion: promotion ?? 'q' });
+    if (!move) return;
+    const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
+
+    // 1. Intercept when Interactive Mistake Drill is active!
+    const drill = mistakeDrill();
+    if (drill && drill.status !== 'complete') {
+      const target = drill.items[drill.index];
+      if (!target) return;
+      if (drill.status === 'solved' || drill.status === 'revealed') return;
+      const expectedUci = (target.bestMoveUci ?? '').toLowerCase();
+      if (uci.toLowerCase() === expectedUci || (expectedUci.length === 4 && uci.startsWith(expectedUci))) {
+        playChessSound('move', soundOn());
+        setMistakeDrill({
+          ...drill,
+          solvedCount: drill.solvedCount + 1,
+          status: 'solved',
+          lastTriedSan: move.san,
+        });
+      } else {
+        playChessSound('wrong', soundOn());
+        setMistakeDrill({
+          ...drill,
+          status: 'wrong',
+          lastTriedSan: move.san,
+        });
+      }
+      return;
+    }
+
+    playChessSound(
+      chess.inCheck() ? 'check' : move.captured ? 'capture' : move.san.startsWith('O-O') ? 'castle' : 'move',
+      soundOn()
+    );
+
+    const tab = activeTab();
+    const sl = activeSideline();
+
+    // 2. If already exploring a sideline, append or follow within the sideline
+    if (sl) {
+      const existingNext = sl.moves[sl.currentIdx];
+      if (existingNext && existingNext.uci === uci) {
+        setSideline({ ...sl, currentIdx: sl.currentIdx + 1 });
+        return;
+      }
+      const keptSl = sl.moves.slice(0, sl.currentIdx);
+      const nextSlMove: MoveEntry = {
+        ply: sl.branchPly + keptSl.length + 1,
+        san: move.san,
+        uci,
+        fen: chess.fen(),
+        from: move.from,
+        to: move.to,
+      };
+      const updatedMoves = [...keptSl, nextSlMove];
+      setSideline({ ...sl, moves: updatedMoves, currentIdx: updatedMoves.length });
+      return;
+    }
+
+    // 3. If stepping inside an existing mainline game:
+    //    - Matching the next mainline move simply advances currentPly
+    //    - Playing a DIFFERENT move opens a non-destructive Sideline (never destroys your game!)
+    if (tab.currentPly < tab.moves.length) {
+      const nextMain = tab.moves[tab.currentPly];
+      if (nextMain && nextMain.uci === uci) {
+        patchActiveTab((prev) => ({ ...prev, currentPly: prev.currentPly + 1 }));
+        return;
+      }
+      const branchMove: MoveEntry = {
+        ply: tab.currentPly + 1,
+        san: move.san,
+        uci,
+        fen: chess.fen(),
+        from: move.from,
+        to: move.to,
+      };
+      setSideline({
+        tabId: tab.id,
+        branchPly: tab.currentPly,
+        moves: [branchMove],
+        currentIdx: 1,
+      });
+      return;
+    }
+
+    // 4. At the end of the mainline -> append normally
+    patchActiveTab((prev) => {
+      const nextPly = prev.moves.length + 1;
+      const nextList: MoveEntry[] = [
+        ...prev.moves,
+        { ply: nextPly, san: move.san, uci, fen: chess.fen(), from: move.from, to: move.to },
+      ];
+      return {
+        ...prev,
+        moves: nextList,
+        currentPly: nextList.length,
       };
     });
   };
@@ -691,19 +982,62 @@ export function AnalysisModule() {
   const topLc0Line = createMemo(() => activeLc0Eval()?.lines[0]);
 
   const arrows = createMemo<BoardArrow[]>(() => {
-    if (!showArrows() || !engineEnabled()) return [];
+    const drill = mistakeDrill();
+    if (drill && drill.status !== 'complete') {
+      const target = drill.items[drill.index];
+      if (!target) return [];
+      const list: BoardArrow[] = [];
+      if (drill.status === 'solved' || drill.status === 'revealed') {
+        const best = target.bestMoveUci ?? '';
+        if (best.length >= 4) {
+          list.push({ from: best.slice(0, 2), to: best.slice(2, 4), brush: 'green' });
+        }
+      }
+      return list;
+    }
+
     const list: BoardArrow[] = [];
-    const sfBest = topSfLine()?.pvUci[0];
-    if (sfBest && sfBest.length >= 4) {
-      list.push({ from: sfBest.slice(0, 2), to: sfBest.slice(2, 4), brush: 'green' });
+    if (showArrows() && engineEnabled()) {
+      const sfBest = topSfLine()?.pvUci[0];
+      if (sfBest && sfBest.length >= 4) {
+        list.push({ from: sfBest.slice(0, 2), to: sfBest.slice(2, 4), brush: 'green' });
+      }
+      const lc0Best = topLc0Line()?.pvUci[0];
+      if (lc0Best && lc0Best.length >= 4) {
+        list.push({ from: lc0Best.slice(0, 2), to: lc0Best.slice(2, 4), brush: 'purple' });
+      }
+      const maiaBest = activeMaia()?.candidates[0]?.uci;
+      if (maiaBest && maiaBest.length >= 4) {
+        list.push({ from: maiaBest.slice(0, 2), to: maiaBest.slice(2, 4), brush: 'blue' });
+      }
     }
-    const lc0Best = topLc0Line()?.pvUci[0];
-    if (lc0Best && lc0Best.length >= 4) {
-      list.push({ from: lc0Best.slice(0, 2), to: lc0Best.slice(2, 4), brush: 'purple' });
+    if (showThreat() && threat()?.available && threat()?.moveUci && threat()!.moveUci!.length >= 4) {
+      const tUci = threat()!.moveUci!;
+      list.push({ from: tUci.slice(0, 2), to: tUci.slice(2, 4), brush: 'red' });
     }
-    const maiaBest = activeMaia()?.candidates[0]?.uci;
-    if (maiaBest && maiaBest.length >= 4) {
-      list.push({ from: maiaBest.slice(0, 2), to: maiaBest.slice(2, 4), brush: 'blue' });
+    const hov = hoveredEngineUci();
+    if (hov && hov.length >= 4) {
+      list.push({ from: hov.slice(0, 2), to: hov.slice(2, 4), brush: 'yellow' });
+    }
+    return list;
+  });
+
+  const highlightedSquares = createMemo<BoardHighlight[]>(() => {
+    const drill = mistakeDrill();
+    if (drill && drill.status !== 'complete' && drill.hintShown) {
+      const best = drill.items[drill.index]?.bestMoveUci ?? '';
+      if (best.length >= 2) {
+        return [{ square: best.slice(0, 2), brush: 'blue' }];
+      }
+    }
+    if (!showHeatmap()) return [];
+    const ins = positionInsights();
+    const list: BoardHighlight[] = [];
+    for (const h of ins.hangingSquares) {
+      list.push({ square: h.square, brush: 'red' });
+    }
+    for (const c of ins.contestedSquares) {
+      list.push({ square: c, brush: 'yellow' });
     }
     return list;
   });
@@ -734,7 +1068,10 @@ export function AnalysisModule() {
       <button
         type="button"
         data-ply={move.ply}
-        onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: move.ply }))}
+        onClick={() => {
+          setSideline(null);
+          patchActiveTab((tab) => ({ ...tab, currentPly: move.ply }));
+        }}
         class={`flex w-full items-center justify-between gap-1 rounded-[6px] px-2 py-1 text-left text-[12.5px] transition-colors ${
           isActive()
             ? 'font-semibold text-[var(--text-primary)]'
@@ -803,7 +1140,11 @@ export function AnalysisModule() {
                   class="dc-tab"
                   style={{ 'max-inline-size': tabs().length <= 2 ? 'min(320px, 46vw)' : '220px' }}
                   title={`${tab.title} (${tr('right-click for options', 'clic derecho para opciones')})`}
-                  onClick={() => setActiveTabId(tab.id)}
+                  onClick={() => {
+                    setSideline(null);
+                    setMistakeDrill(null);
+                    setActiveTabId(tab.id);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
@@ -952,7 +1293,7 @@ export function AnalysisModule() {
             class="flex w-full items-stretch justify-center gap-2"
             style={{ 'max-width': 'min(100%, 686px, calc(100dvh - 136px))' }}
           >
-            <Show when={showEvalBar()}>
+            <Show when={showEvalBar() && !mistakeDrill()}>
               <EvalBar
                 scoreCp={topSfLine()?.scoreCp ?? topLc0Line()?.scoreCp}
                 scoreMate={topSfLine()?.scoreMate ?? topLc0Line()?.scoreMate}
@@ -964,10 +1305,87 @@ export function AnalysisModule() {
               orientation={activeTab().orientation}
               lastMove={lastMove()}
               arrows={arrows()}
+              highlightedSquares={highlightedSquares()}
               onMove={handleBoardMove}
               maxWidth={660}
             />
           </div>
+
+          <Show when={showHeatmap()}>
+            <div
+              class="flex w-full flex-wrap items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[11px]"
+              style={{
+                'max-width': 'min(100%, 686px, calc(100dvh - 136px))',
+                background: 'var(--bg-surface)',
+                'box-shadow': '0 0 0 1px var(--border-subtle) inset',
+              }}
+            >
+              <Show when={positionInsights().hangingSquares.length > 0}>
+                <span
+                  class="rounded-[5px] px-1.5 py-0.5 font-semibold"
+                  style={{
+                    background: 'color-mix(in oklab, var(--state-danger) 14%, var(--bg-elevated))',
+                    color: 'var(--state-danger)',
+                  }}
+                >
+                  {tr('Hanging:', 'Colgando:')}{' '}
+                  {positionInsights()
+                    .hangingSquares.map((h) => h.square)
+                    .join(', ')}
+                </span>
+              </Show>
+              <Show when={positionInsights().contestedSquares.length > 0}>
+                <span
+                  class="rounded-[5px] px-1.5 py-0.5 font-medium"
+                  style={{
+                    background: 'color-mix(in oklab, var(--state-warn) 14%, var(--bg-elevated))',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {tr('Tension:', 'Tensión:')} {positionInsights().contestedSquares.slice(0, 4).join(', ')}
+                </span>
+              </Show>
+              <Show when={positionInsights().passedPawns.length > 0}>
+                <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                  {tr('Passed:', 'Pasados:')}{' '}
+                  {positionInsights()
+                    .passedPawns.map((p) => p.square)
+                    .join(', ')}
+                </span>
+              </Show>
+              <Show when={positionInsights().bishopPair.white || positionInsights().bishopPair.black}>
+                <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                  {tr('Bishop pair:', 'Pareja alfiles:')}{' '}
+                  {[
+                    positionInsights().bishopPair.white ? tr('W', 'B') : '',
+                    positionInsights().bishopPair.black ? tr('B', 'N') : '',
+                  ]
+                    .filter(Boolean)
+                    .join('/')}
+                </span>
+              </Show>
+              <Show when={positionInsights().openFiles.length > 0}>
+                <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                  {tr('Open files:', 'Columnas abiertas:')} {positionInsights().openFiles.join(', ')}
+                </span>
+              </Show>
+              <Show
+                when={
+                  positionInsights().hangingSquares.length === 0 &&
+                  positionInsights().contestedSquares.length === 0 &&
+                  positionInsights().passedPawns.length === 0 &&
+                  positionInsights().openFiles.length === 0
+                }
+              >
+                <span class="text-[var(--text-muted)]">
+                  {tr(
+                    'Balanced structure — no hanging pieces detected.',
+                    'Estructura equilibrada — sin piezas colgando.'
+                  )}
+                </span>
+              </Show>
+            </div>
+          </Show>
 
           <div
             class="flex w-full items-center justify-between gap-2 rounded-[10px] px-2 py-1"
@@ -980,8 +1398,11 @@ export function AnalysisModule() {
             <div class="flex items-center gap-0.5">
               <button
                 type="button"
-                disabled={activeTab().currentPly <= 0}
-                onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: 0 }))}
+                disabled={activeTab().currentPly <= 0 && !activeSideline()}
+                onClick={() => {
+                  setSideline(null);
+                  patchActiveTab((tab) => ({ ...tab, currentPly: 0 }));
+                }}
                 class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
                 title={tr('Start (Home)', 'Inicio (Home)')}
                 aria-label={tr('Go to start', 'Ir al inicio')}
@@ -990,10 +1411,8 @@ export function AnalysisModule() {
               </button>
               <button
                 type="button"
-                disabled={activeTab().currentPly <= 0}
-                onClick={() =>
-                  patchActiveTab((tab) => ({ ...tab, currentPly: Math.max(0, tab.currentPly - 1) }))
-                }
+                disabled={activeTab().currentPly <= 0 && !activeSideline()}
+                onClick={stepBackward}
                 class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
                 title={tr('Previous (←)', 'Anterior (←)')}
                 aria-label={tr('Previous move', 'Jugada anterior')}
@@ -1002,13 +1421,12 @@ export function AnalysisModule() {
               </button>
               <button
                 type="button"
-                disabled={activeTab().currentPly >= activeTab().moves.length}
-                onClick={() =>
-                  patchActiveTab((tab) => ({
-                    ...tab,
-                    currentPly: Math.min(tab.moves.length, tab.currentPly + 1),
-                  }))
+                disabled={
+                  activeSideline()
+                    ? activeSideline()!.currentIdx >= activeSideline()!.moves.length
+                    : activeTab().currentPly >= activeTab().moves.length
                 }
+                onClick={stepForward}
                 class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
                 title={tr('Next (→)', 'Siguiente (→)')}
                 aria-label={tr('Next move', 'Jugada siguiente')}
@@ -1017,8 +1435,11 @@ export function AnalysisModule() {
               </button>
               <button
                 type="button"
-                disabled={activeTab().currentPly >= activeTab().moves.length}
-                onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }))}
+                disabled={!activeSideline() && activeTab().currentPly >= activeTab().moves.length}
+                onClick={() => {
+                  setSideline(null);
+                  patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }));
+                }}
                 class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
                 title={tr('End (End)', 'Final (End)')}
                 aria-label={tr('Go to end', 'Ir al final')}
@@ -1031,24 +1452,53 @@ export function AnalysisModule() {
               class="text-[11.5px] text-[var(--text-secondary)] tabular-nums"
               style={{ 'font-family': 'var(--app-mono-font)' }}
             >
-              {tr('Ply', 'Jug.')} {activeTab().currentPly}/{activeTab().moves.length}
+              <Show
+                when={activeSideline()}
+                fallback={`${tr('Ply', 'Jug.')} ${activeTab().currentPly}/${activeTab().moves.length}`}
+              >
+                {(sl) => `${tr('Line', 'Var.')} +${sl().currentIdx}/${sl().moves.length}`}
+              </Show>
             </span>
 
-            <button
-              type="button"
-              onClick={() =>
-                patchActiveTab((tab) => ({
-                  ...tab,
-                  orientation: tab.orientation === 'white' ? 'black' : 'white',
-                }))
-              }
-              class="dc-tool-btn dc-tool-btn--compact"
-              title={tr('Flip board (F)', 'Voltear tablero (F)')}
-              aria-label={tr('Flip board', 'Voltear tablero')}
-            >
-              <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
-              <span class="hidden sm:inline">{tr('Flip', 'Voltear')}</span>
-            </button>
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={launchPlayFromHere}
+                class="dc-tool-btn dc-tool-btn--compact"
+                title={tr('Practice vs Engine from this position (P)', 'Practicar vs motor desde aquí (P)')}
+                aria-label={tr('Practice from this position', 'Practicar desde esta posición')}
+              >
+                <Swords class="h-3.5 w-3.5" aria-hidden="true" />
+                <span class="hidden sm:inline">{tr('Play', 'Jugar')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleFocusMode}
+                aria-pressed={focusMode() ? 'true' : 'false'}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hidden sm:inline-flex"
+                title={tr('Focus / Zen Mode (Z)', 'Modo Enfoque / Zen (Z)')}
+                aria-label={tr('Toggle focus mode', 'Activar o salir de modo enfoque')}
+              >
+                <Show when={focusMode()} fallback={<Maximize2 class="h-3.5 w-3.5" aria-hidden="true" />}>
+                  <Minimize2 class="h-3.5 w-3.5" aria-hidden="true" />
+                </Show>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  patchActiveTab((tab) => ({
+                    ...tab,
+                    orientation: tab.orientation === 'white' ? 'black' : 'white',
+                  }))
+                }
+                class="dc-tool-btn dc-tool-btn--compact"
+                title={tr('Flip board (F)', 'Voltear tablero (F)')}
+                aria-label={tr('Flip board', 'Voltear tablero')}
+              >
+                <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
+                <span class="hidden sm:inline">{tr('Flip', 'Voltear')}</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1061,7 +1511,7 @@ export function AnalysisModule() {
             <LazyAnalysisEnginePanel
               engineMode={engineMode()}
               onEngineModeChange={setEngineMode}
-              engineEnabled={engineEnabled()}
+              engineEnabled={engineEnabled() && !mistakeDrill()}
               onEngineEnabledChange={setEngineEnabled}
               sfDepth={sfDepth()}
               onSfDepthChange={setSfDepth}
@@ -1077,12 +1527,18 @@ export function AnalysisModule() {
               onToggleArrows={() => setShowArrows((v) => !v)}
               showEvalBar={showEvalBar()}
               onToggleEvalBar={() => setShowEvalBar((v) => !v)}
+              showThreat={showThreat()}
+              onToggleThreat={() => setShowThreat((v) => !v)}
+              threat={threat()}
+              showHeatmap={showHeatmap()}
+              onToggleHeatmap={() => setShowHeatmap((v) => !v)}
               sfEval={activeSfEval()}
               lc0Eval={activeLc0Eval()}
               lc0Detail={lc0Detail()}
               maiaPred={activeMaia()}
               notation={notation()}
               onPlayUci={handleBoardMove}
+              onHoverUci={setHoveredEngineUci}
             />
           </Suspense>
 
@@ -1105,19 +1561,82 @@ export function AnalysisModule() {
                 ]}
               />
 
-              <Show when={rightTab() === 'report'}>
+              <Show when={rightTab() === 'report' && !mistakeDrill()}>
                 <DuAsyncButton
                   label={tr('Review', 'Revisar')}
                   loadingLabel={tr('Analyzing…', 'Analizando…')}
                   successLabel={tr('Done', 'Listo')}
                   disabled={reviewing() || activeTab().moves.length === 0}
                   onAction={() => runGameReview()}
-                  class="style-7 slim rounded primary-container on-primary-container-text"
+                  class="style-7 slim rounded primary-container on-primary-container-text shrink-0 !h-[30px] !px-2.5 !text-[12px]"
                 />
               </Show>
             </div>
 
             <Show when={rightTab() === 'moves'}>
+              {/* Non-destructive Sideline / Variation Branch Bar (En Croissant / Lichess) */}
+              <Show when={activeSideline()}>
+                {(sl) => (
+                  <div
+                    class="rounded-[8px] px-2.5 py-1.5 space-y-1.5"
+                    style={{
+                      background: 'var(--dc-active-soft)',
+                      'box-shadow': '0 0 0 1px var(--dc-active-border) inset',
+                    }}
+                  >
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                      <span class="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-primary)]">
+                        <GitBranch class="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>
+                          {tr(`Sideline from ply ${sl().branchPly}`, `Variante desde jug. ${sl().branchPly}`)}
+                        </span>
+                      </span>
+                      <div class="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={promoteSidelineToMainline}
+                          class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                          style={{ 'block-size': '22px', padding: '0 7px', 'font-size': '11px' }}
+                        >
+                          <ArrowUpRight class="h-3 w-3" aria-hidden="true" />
+                          <span>{tr('Promote', 'Promover')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSideline(null)}
+                          class="dc-tool-btn dc-tool-btn--compact"
+                          style={{ 'block-size': '22px', padding: '0 7px', 'font-size': '11px' }}
+                        >
+                          {tr('Mainline', 'Principal')}
+                        </button>
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1">
+                      <For each={sl().moves}>
+                        {(mv, idx) => (
+                          <button
+                            type="button"
+                            onClick={() => setSideline({ ...sl(), currentIdx: idx() + 1 })}
+                            class={`rounded-[5px] px-1.5 py-0.5 text-[11.5px] transition-colors ${
+                              sl().currentIdx === idx() + 1
+                                ? 'bg-[var(--dc-active-bg)] font-semibold text-[var(--text-primary)]'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                            }`}
+                            style={{
+                              border: 'none',
+                              cursor: 'pointer',
+                              'font-family': 'var(--app-mono-font)',
+                            }}
+                          >
+                            {formatSan(mv.san, notation())}
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                )}
+              </Show>
+
               <div
                 ref={moveListEl}
                 class="block max-h-40 overflow-y-auto pt-1.5"
@@ -1163,7 +1682,20 @@ export function AnalysisModule() {
                   currentPly={activeTab().currentPly}
                   activeGameId={activeTab().activeGameId}
                   notation={notation()}
-                  onSelectPly={(ply) => patchActiveTab((tab) => ({ ...tab, currentPly: ply }))}
+                  onSelectPly={(ply) => {
+                    setSideline(null);
+                    patchActiveTab((tab) => ({ ...tab, currentPly: ply }));
+                  }}
+                  mistakeDrill={mistakeDrill()}
+                  onStartMistakeDrill={startMistakeDrill}
+                  onExitMistakeDrill={() => setMistakeDrill(null)}
+                  onNextMistake={advanceMistakeDrill}
+                  onRequestMistakeHint={() =>
+                    setMistakeDrill((prev) => (prev ? { ...prev, hintShown: true } : null))
+                  }
+                  onRevealMistakeAnswer={() =>
+                    setMistakeDrill((prev) => (prev ? { ...prev, status: 'revealed' } : null))
+                  }
                 />
               </Suspense>
             </Show>
@@ -1191,17 +1723,19 @@ export function AnalysisModule() {
             </Show>
           </section>
 
-          {/* 3. LAZY OPENING EXPLORER */}
-          <Suspense
-            fallback={<div class="h-36 rounded-xl surface-container-low opacity-60" aria-busy="true" />}
-          >
-            <LazyAnalysisExplorerPanel
-              fen={currentFen()}
-              notation={notation()}
-              onPlaySan={playSanMove}
-              onOpenNotableGame={openNotableGame}
-            />
-          </Suspense>
+          {/* 3. LAZY OPENING EXPLORER (hidden while solving Mistake Drill to avoid spoilers) */}
+          <Show when={!mistakeDrill() || mistakeDrill()?.status === 'complete'}>
+            <Suspense
+              fallback={<div class="h-36 rounded-xl surface-container-low opacity-60" aria-busy="true" />}
+            >
+              <LazyAnalysisExplorerPanel
+                fen={currentFen()}
+                notation={notation()}
+                onPlaySan={playSanMove}
+                onOpenNotableGame={openNotableGame}
+              />
+            </Suspense>
+          </Show>
 
           {/* 4. LAZY NAG ANNOTATIONS & MOVE COMMENT */}
           <Suspense
@@ -1214,6 +1748,8 @@ export function AnalysisModule() {
               onUpdateComment={updateCurrentComment}
               onResetTab={() => {
                 const id = activeTab().id;
+                setSideline(null);
+                setMistakeDrill(null);
                 patchActiveTab((tab) => ({
                   ...tab,
                   baseFen: START_FEN,

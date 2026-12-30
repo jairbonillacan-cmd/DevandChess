@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
-import type { EngineConfig, EngineKind, Lc0Status, MaiaVariant } from '@escaque/shared';
+import {
+  type EngineConfig,
+  type EngineKind,
+  type Lc0Status,
+  type MaiaVariant,
+  makeNullMoveFen,
+} from '@escaque/shared';
 import type { FastifyInstance } from 'fastify';
 import { getDb } from '../db/sqlite.js';
 import { maiaService } from '../engines/maia-service.js';
@@ -10,6 +16,21 @@ import { sendApiError } from '../utils/http.js';
 import { resolveDefaultStockfishConfig } from '../ws/engine-ws.js';
 
 const BUILTIN_ENGINE_IDS = new Set(['stockfish-19', 'lc0-directml', 'maia3-local']);
+
+interface ThreatResult {
+  available: boolean;
+  reason?: 'in_check' | 'game_over' | 'no_threat';
+  nullMoveFen?: string;
+  threatMoveUci: string | null;
+  threatMoveSan: string | null;
+  pvSan: string[];
+  scoreCp?: number;
+  scoreMate?: number;
+  wdl?: [number, number, number];
+}
+
+const THREAT_CACHE_MAX = 128;
+const threatCache = new Map<string, ThreatResult>();
 
 function mapEngine(row: Record<string, unknown>): EngineConfig {
   const kind = String(row.kind) as EngineKind;
@@ -296,6 +317,72 @@ export async function registerEngineRoutes(app: FastifyInstance): Promise<void> 
         500,
         'ENGINE_ERROR',
         err instanceof Error ? err.message : 'Error evaluando posición.'
+      );
+    } finally {
+      await session.quit();
+    }
+  });
+
+  app.post('/api/engines/threat', async (req, reply) => {
+    const body = (req.body ?? {}) as { fen?: string; depth?: number };
+    if (!body.fen) {
+      return sendApiError(reply, 400, 'INVALID_ARGS', 'fen is required.');
+    }
+
+    const depth = Math.max(8, Math.min(16, Number(body.depth ?? 12)));
+    const cacheKey = `${depth}|${body.fen.trim()}`;
+    const cached = threatCache.get(cacheKey);
+    if (cached) {
+      threatCache.delete(cacheKey);
+      threatCache.set(cacheKey, cached);
+      return cached;
+    }
+
+    const nullFen = makeNullMoveFen(body.fen);
+    if (!nullFen) {
+      return {
+        available: false,
+        reason: 'in_check' as const,
+        threatMoveUci: null,
+        threatMoveSan: null,
+        pvSan: [],
+      };
+    }
+
+    const session = new UciSession({
+      kind: 'stockfish',
+      threads: 2,
+      hashMb: 64,
+      multiPv: 1,
+    });
+    try {
+      const ev = await session.evaluate(nullFen, { depth, multiPv: 1 });
+      const top = ev.lines[0];
+      const uci = top?.pvUci[0] ?? ev.bestMoveUci ?? null;
+      const san = top?.pvSan[0] ?? null;
+      const result: ThreatResult = {
+        available: Boolean(uci),
+        ...(uci ? {} : { reason: 'no_threat' as const }),
+        nullMoveFen: nullFen,
+        threatMoveUci: uci,
+        threatMoveSan: san,
+        pvSan: (top?.pvSan ?? []).slice(0, 6),
+        scoreCp: top?.scoreCp,
+        scoreMate: top?.scoreMate,
+        wdl: top?.wdl,
+      };
+      if (threatCache.size >= THREAT_CACHE_MAX) {
+        const oldest = threatCache.keys().next().value;
+        if (oldest !== undefined) threatCache.delete(oldest);
+      }
+      threatCache.set(cacheKey, result);
+      return result;
+    } catch (err) {
+      return sendApiError(
+        reply,
+        500,
+        'ENGINE_ERROR',
+        err instanceof Error ? err.message : 'Could not compute opponent threat.'
       );
     } finally {
       await session.quit();

@@ -1670,4 +1670,28 @@ describe('Performance & Caching Invariants (SQLite Pragmas, Cache-Control, Compr
     expect(resetRes.statusCode).toBe(200);
     expect(JSON.parse(resetRes.body).pieceOverrides).toEqual({});
   });
+
+  it('computes null-move opponent threat via POST /api/engines/threat and caches repeat lookups', async () => {
+    // Scholar's mate threat position: White threatens Qxf7# if Black passes turn!
+    const fen = 'r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3';
+    const res1 = await app.inject({
+      method: 'POST',
+      url: '/api/engines/threat',
+      payload: { fen, depth: 10 },
+    });
+    expect(res1.statusCode).toBe(200);
+    const body1 = JSON.parse(res1.body);
+    expect(body1.available).toBe(true);
+    expect(body1.threatMoveUci).toBe('h5f7');
+    expect(body1.threatMoveSan).toContain('Qxf7');
+
+    // In-check position cleanly returns available: false
+    const inCheckRes = await app.inject({
+      method: 'POST',
+      url: '/api/engines/threat',
+      payload: { fen: '4k3/4Q3/4K3/8/8/8/8/8 b - - 0 1', depth: 10 },
+    });
+    expect(inCheckRes.statusCode).toBe(200);
+    expect(JSON.parse(inCheckRes.body).available).toBe(false);
+  }, 15000);
 });

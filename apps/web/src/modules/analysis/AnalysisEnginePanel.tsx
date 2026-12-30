@@ -1,5 +1,5 @@
 import { type EngineEvaluation, formatEvalScore, formatSan, type MaiaPrediction } from '@escaque/shared';
-import { Minus, Plus } from 'lucide-solid';
+import { Minus, Plus, ShieldAlert } from 'lucide-solid';
 import { For, Show } from 'solid-js';
 import {
   DuMagneticSlider,
@@ -9,6 +9,15 @@ import {
 } from '../../components/devand/DevandPrimitives';
 import { localeTag, tr } from '../../lib/i18n';
 import type { EngineMode } from './types';
+
+export interface ThreatSummary {
+  loading: boolean;
+  available: boolean;
+  moveUci: string | null;
+  moveSan: string | null;
+  scoreCp?: number;
+  scoreMate?: number;
+}
 
 export interface AnalysisEnginePanelProps {
   engineMode: EngineMode;
@@ -29,16 +38,32 @@ export interface AnalysisEnginePanelProps {
   onToggleArrows: () => void;
   showEvalBar: boolean;
   onToggleEvalBar: () => void;
+  showThreat: boolean;
+  onToggleThreat: () => void;
+  threat: ThreatSummary | null;
+  showHeatmap: boolean;
+  onToggleHeatmap: () => void;
   sfEval: EngineEvaluation | null;
   lc0Eval: EngineEvaluation | null;
   lc0Detail: string;
   maiaPred: MaiaPrediction | null;
   notation: 'en' | 'es';
   onPlayUci: (from: string, to: string, promo?: string) => void;
+  onHoverUci?: (uci: string | null) => void;
 }
 
 export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
   const topSfLine = () => props.sfEval?.lines[0];
+  const activeWdl = () => {
+    const raw = topSfLine()?.wdl ?? props.lc0Eval?.lines[0]?.wdl;
+    if (!raw) return null;
+    const total = raw[0] + raw[1] + raw[2];
+    if (total <= 0) return null;
+    const w = Math.round((raw[0] / total) * 100);
+    const l = Math.round((raw[2] / total) * 100);
+    const d = Math.max(0, 100 - w - l);
+    return { w, d, l };
+  };
 
   return (
     <section class="content-box surface-container-low gap-6" style={{ padding: '10px 14px' }}>
@@ -128,7 +153,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
         </div>
       </div>
 
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-1.5">
         <fieldset class="dc-toggle-group" aria-label={tr('Engine overlays', 'Visibilidad del motor')}>
           <button
             type="button"
@@ -136,6 +161,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
             aria-pressed={props.showLines ? 'true' : 'false'}
             onClick={props.onToggleLines}
             class="dc-toggle-chip"
+            style={{ padding: '0 7px' }}
           >
             {tr('Lines', 'Líneas')}
           </button>
@@ -145,6 +171,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
             aria-pressed={props.showArrows ? 'true' : 'false'}
             onClick={props.onToggleArrows}
             class="dc-toggle-chip"
+            style={{ padding: '0 7px' }}
           >
             {tr('Arrows', 'Flechas')}
           </button>
@@ -154,15 +181,38 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
             aria-pressed={props.showEvalBar ? 'true' : 'false'}
             onClick={props.onToggleEvalBar}
             class="dc-toggle-chip"
+            style={{ padding: '0 7px' }}
           >
-            {tr('Eval Bar', 'Barra Eval')}
+            {tr('Eval', 'Eval')}
+          </button>
+          <button
+            type="button"
+            data-active={props.showThreat ? 'true' : 'false'}
+            aria-pressed={props.showThreat ? 'true' : 'false'}
+            onClick={props.onToggleThreat}
+            class="dc-toggle-chip"
+            style={{ padding: '0 7px' }}
+            title={tr('Show opponent threat (X)', 'Mostrar amenaza rival (X)')}
+          >
+            {tr('Threat', 'Amenaza')}
+          </button>
+          <button
+            type="button"
+            data-active={props.showHeatmap ? 'true' : 'false'}
+            aria-pressed={props.showHeatmap ? 'true' : 'false'}
+            onClick={props.onToggleHeatmap}
+            class="dc-toggle-chip"
+            style={{ padding: '0 7px' }}
+            title={tr('Tactical heatmap & hanging pieces (H)', 'Mapa táctico y piezas colgando (H)')}
+          >
+            {tr('Heat', 'Táctica')}
           </button>
         </fieldset>
 
         <Show when={props.engineEnabled && topSfLine()}>
           {(line) => (
             <span
-              class="body-small outline-text tabular-nums"
+              class="body-small outline-text tabular-nums shrink-0"
               style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '11px' }}
             >
               d{line().depth}
@@ -173,6 +223,93 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
           )}
         </Show>
       </div>
+
+      {/* Nibbler-inspired live Stockfish 19 / Lc0 Win-Draw-Loss probability bar */}
+      <Show when={props.engineEnabled && activeWdl()}>
+        {(wdl) => (
+          <div class="space-y-0.5">
+            <div
+              class="dc-wdl-bar"
+              style={{ 'block-size': '13px' }}
+              role="img"
+              aria-label={tr(
+                `Win ${wdl().w}%, Draw ${wdl().d}%, Loss ${wdl().l}%`,
+                `Blancas ${wdl().w}%, Tablas ${wdl().d}%, Negras ${wdl().l}%`
+              )}
+            >
+              <Show when={wdl().w > 0}>
+                <span class="dc-wdl-bar__w" style={{ 'inline-size': `${wdl().w}%` }}>
+                  {wdl().w >= 14 ? `${wdl().w}%` : ''}
+                </span>
+              </Show>
+              <Show when={wdl().d > 0}>
+                <span class="dc-wdl-bar__d" style={{ 'inline-size': `${wdl().d}%` }}>
+                  {wdl().d >= 14 ? `${wdl().d}%` : ''}
+                </span>
+              </Show>
+              <Show when={wdl().l > 0}>
+                <span class="dc-wdl-bar__b" style={{ 'inline-size': `${wdl().l}%` }}>
+                  {wdl().l >= 14 ? `${wdl().l}%` : ''}
+                </span>
+              </Show>
+            </div>
+          </div>
+        )}
+      </Show>
+
+      {/* Lichess-style Null-Move Threat Banner */}
+      <Show when={props.showThreat}>
+        <div
+          class="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1 text-[11.5px]"
+          style={{
+            background: 'color-mix(in oklab, var(--state-danger) 10%, var(--bg-elevated))',
+            'box-shadow': '0 0 0 1px color-mix(in oklab, var(--state-danger) 28%, transparent) inset',
+          }}
+        >
+          <span class="flex items-center gap-1.5 min-w-0 truncate text-[var(--text-primary)]">
+            <ShieldAlert
+              class="h-3.5 w-3.5 shrink-0"
+              style={{ color: 'var(--state-danger)' }}
+              aria-hidden="true"
+            />
+            <Show
+              when={!props.threat?.loading}
+              fallback={
+                <span class="text-[var(--text-muted)]">{tr('Checking threat…', 'Analizando amenaza…')}</span>
+              }
+            >
+              <Show
+                when={props.threat?.available && props.threat.moveSan}
+                fallback={
+                  <span class="text-[var(--text-muted)]">
+                    {tr('No pass-turn threat (in check)', 'Sin amenaza directa (en jaque)')}
+                  </span>
+                }
+              >
+                <span class="truncate">
+                  {tr('Threat:', 'Amenaza:')}{' '}
+                  <strong style={{ 'font-family': 'var(--app-mono-font)' }}>
+                    {formatSan(props.threat!.moveSan!, props.notation)}
+                  </strong>
+                </span>
+              </Show>
+            </Show>
+          </span>
+          <Show
+            when={
+              props.threat?.available &&
+              (props.threat.scoreCp !== undefined || props.threat.scoreMate !== undefined)
+            }
+          >
+            <span
+              class="shrink-0 font-semibold tabular-nums"
+              style={{ color: 'var(--state-danger)', 'font-family': 'var(--app-mono-font)' }}
+            >
+              {formatEvalScore(props.threat!.scoreCp, props.threat!.scoreMate)}
+            </span>
+          </Show>
+        </div>
+      </Show>
 
       <Show when={props.showLines}>
         <Show
@@ -212,7 +349,10 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
                     {(line) => (
                       <button
                         type="button"
+                        onPointerEnter={() => props.onHoverUci?.(line.pvUci[0] ?? null)}
+                        onPointerLeave={() => props.onHoverUci?.(null)}
                         onClick={() => {
+                          props.onHoverUci?.(null);
                           const first = line.pvUci[0];
                           if (first && first.length >= 4) {
                             props.onPlayUci(first.slice(0, 2), first.slice(2, 4), first[4]);
@@ -279,7 +419,10 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
                     {(line) => (
                       <button
                         type="button"
+                        onPointerEnter={() => props.onHoverUci?.(line.pvUci[0] ?? null)}
+                        onPointerLeave={() => props.onHoverUci?.(null)}
                         onClick={() => {
+                          props.onHoverUci?.(null);
                           const first = line.pvUci[0];
                           if (first && first.length >= 4) {
                             props.onPlayUci(first.slice(0, 2), first.slice(2, 4), first[4]);

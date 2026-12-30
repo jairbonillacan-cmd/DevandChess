@@ -13,7 +13,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 Initial public early alpha release of DevandChess for Windows.
 
 ### Added
-- **Multi-Tab Analysis Studio**: Open, compare, duplicate, and rename multiple positions or games simultaneously; PGN/FEN import and export; interactive Board Setup editor; embedded Masters and Lichess Opening Explorer with W/D/L bars; NAG annotations (`! ? !! ?? !? ?!`) and move comments.
+- **Multi-Tab Analysis Studio**: Open, compare, duplicate, and rename multiple positions or games simultaneously; non-destructive variation sidelines (`Promote` / `Mainline`) so exploring alternatives never erases your game; PGN/FEN import and export; interactive Board Setup editor; embedded Masters and Lichess Opening Explorer with W/D/L bars; NAG annotations (`! ? !! ?? !? ?!`) and move comments.
+- **Pro Analysis Tools (Inspired by Lichess, En Croissant, Nibbler & Lucas Chess)**:
+  - **Show Threat (`X`)**: Fast null-move Stockfish 19 analysis (`POST /api/engines/threat` with LRU cache) revealing the opponent's strongest threat with a red board arrow and score readout.
+  - **Live WDL Probability Bar & Hover-PV Preview**: Streams Stockfish 19 and Lc0 `UCI_ShowWDL` Win/Draw/Loss percentages live in the Engine panel, plus yellow preview arrows when hovering candidate PV lines.
+  - **Tactical Heatmap (`H`) & Positional Insights**: Real-time sub-millisecond board overlay highlighting hanging pieces and contested squares alongside passed pawns, bishop pair, and open files.
+  - **Learn from Your Mistakes Drill**: Interactive blunder & mistake retry loop directly inside `Analysis > Report` with side filtering, hints, answer reveal, and one-click FSRS export.
+  - **Practice from Here (`P`) & Focus / Zen Mode (`Z`)**: Jump straight from any Analysis position into a live Play match against Maia-3, Stockfish 19, or Lc0, or collapse navigation chrome for distraction-free study.
 - **Triple Engine Support**: Parallel local analysis and sparring with **Stockfish 19** (CPU), **Leela Chess Zero** (DirectML GPU / CPU-DNNL), and **Maia-3** (ONNX human-like move predictions from 600 to 2600 Elo), plus custom UCI engine registration.
 - **Offline Board & Piece Customization**:
   - **20 offline SVG piece sets** (240 local SVGs): 6 original & distinctive editions (`inkbit`, `pixel`, `bauhaus`, `icpieces`, `riohacha`, `spatial`) plus 14 classic/tournament sets (`cburnett`, `merida`, `alpha`, `staunty`, `california`, `maestro`, `neo`, `cardinal`, `fresca`, `tatiana`, `governor`, `dubrovny`, `kosal`, and `companion`).

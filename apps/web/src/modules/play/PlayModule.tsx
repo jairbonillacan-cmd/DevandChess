@@ -38,7 +38,7 @@ import {
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { formatPlayerDisplayName, lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
-import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
+import { boardPrefs, consumePlayTransfer, openInAnalysis, profile, showToast } from '../../store/appStore';
 
 const LocalTournamentsView = lazy(() =>
   import('./LocalTournamentsView').then((m) => ({ default: m.LocalTournamentsView }))
@@ -297,6 +297,8 @@ export function PlayModule() {
   } | null>(null);
   const [hintArrows, setHintArrows] = createSignal<BoardArrow[]>([]);
 
+  const [customPositionTitle, setCustomPositionTitle] = createSignal<string | null>(null);
+
   const [activeTournamentMatch, setActiveTournamentMatch] = createSignal<{
     tournamentId: string;
     matchId: string;
@@ -304,6 +306,42 @@ export function PlayModule() {
   } | null>(null);
 
   onMount(() => {
+    const transfer = consumePlayTransfer();
+    if (transfer?.fen) {
+      const fenTurn = transfer.fen.split(' ')[1] === 'b' ? 'black' : 'white';
+      const chosenColor = transfer.color ?? fenTurn;
+      setCustomPositionTitle(transfer.title || tr('Custom Position', 'Posición personalizada'));
+      setPlayerColor(chosenColor);
+      setBaseFen(transfer.fen);
+      setFen(transfer.fen);
+      setMovesSan([]);
+      setMovesUci([]);
+      setLastMove(null);
+      setPendingFen(null);
+      setPendingLastMove(null);
+      setResult(null);
+      setResultReason('');
+      setSavedGameId(null);
+      setCoachAlert(null);
+      setHintArrows([]);
+      setActive(true);
+      setSetupOpen(false);
+      setTab('sparring');
+      const tc = TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? TIME_CONTROLS[3];
+      setWhiteSec(tc.baseSec);
+      setBlackSec(tc.baseSec);
+      incSeconds = tc.incSec;
+      const sessionId = ++gameSessionId;
+      showToast(
+        tr('Position loaded from Analyze — ready to play!', 'Posición cargada desde Analizar — ¡a jugar!'),
+        'ok',
+        { duration: 2200 }
+      );
+      if (chosenColor !== fenTurn) {
+        void requestBotMove(transfer.fen, [], [], transfer.fen, engineKind(), botElo(), sessionId);
+      }
+    }
+
     onCleanup(() => {
       disposed = true;
       gameSessionId++;
@@ -516,6 +554,7 @@ export function PlayModule() {
       overrides?.label ?? (eng === 'maia3' ? 'Maia-3' : eng === 'lc0' ? 'Lc0 GPU' : 'Stockfish 19');
 
     setPresetId(preset.id);
+    setCustomPositionTitle(null);
     setPlayerColor(col);
     setEngineKind(eng);
     setBotElo(elo);
@@ -849,9 +888,9 @@ export function PlayModule() {
         </div>
 
         <Show when={tab() === 'sparring' && hasLiveSession()}>
-          <span class="text-[12px] text-[var(--text-muted)] tabular-nums">
-            {lang() === 'es' ? activeOpening().nameEs : activeOpening().nameEn}
-            <Show when={activeOpening().eco}>{` · ${activeOpening().eco}`}</Show>
+          <span class="text-[12px] text-[var(--text-muted)] tabular-nums truncate max-w-[260px]">
+            {customPositionTitle() ??
+              `${lang() === 'es' ? activeOpening().nameEs : activeOpening().nameEn}${activeOpening().eco ? ` · ${activeOpening().eco}` : ''}`}
           </span>
         </Show>
       </div>

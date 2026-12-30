@@ -67,6 +67,12 @@ export interface AnalysisTransfer {
   newTab?: boolean;
 }
 
+export interface PlayTransfer {
+  fen: string;
+  color?: 'white' | 'black';
+  title?: string;
+}
+
 export interface BloodStatusSummary {
   mode: 'blood-native' | 'ts-fallback';
   binaryPath?: string;
@@ -359,7 +365,9 @@ const [profile, setProfile] = createSignal<UserProfile | null>(null);
 const [boardPrefs, setBoardPrefsSignal] = createSignal<BoardPreferences>(readStoredBoardPrefs());
 const [bloodStatus, setBloodStatus] = createSignal<BloodStatusSummary | null>(null);
 const [commandOpen, setCommandOpen] = createSignal(false);
+const [focusMode, setFocusMode] = createSignal(false);
 const [analysisTransfer, setAnalysisTransfer] = createSignal<AnalysisTransfer | null>(null);
+const [playTransfer, setPlayTransfer] = createSignal<PlayTransfer | null>(null);
 const [activeAnalysisSnapshot, setActiveAnalysisSnapshotSignal] = createSignal<ActiveAnalysisSnapshot>(
   readActiveAnalysisSnapshot()
 );
@@ -656,6 +664,23 @@ export function consumeAnalysisTransfer(): AnalysisTransfer | null {
   return current;
 }
 
+export function openInPlay(transfer: PlayTransfer): void {
+  setPlayTransfer(transfer);
+  setFocusMode(false);
+  prefetchDestination('play');
+  setActiveDestinationSignal('play');
+}
+
+export function consumePlayTransfer(): PlayTransfer | null {
+  const current = playTransfer();
+  if (current) setPlayTransfer(null);
+  return current;
+}
+
+export function toggleFocusMode(): void {
+  setFocusMode((v) => !v);
+}
+
 export async function loadProfile(): Promise<UserProfile | null> {
   try {
     const res = await api.get<UserProfile>('/api/profile');
@@ -879,6 +904,7 @@ export {
   devandNavStyle,
   devandScheme,
   devandTheme,
+  focusMode,
   formatPlayerDisplayName,
   getThemeSwatch,
   libraryTab,
@@ -889,6 +915,7 @@ export {
   resolvedScheme,
   setCommandOpen,
   setCustomizeTab,
+  setFocusMode,
   setLibraryTab,
   setTrainTab,
   THEME_META_LIST,

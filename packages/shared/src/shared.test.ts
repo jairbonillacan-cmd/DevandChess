@@ -3,6 +3,7 @@ import {
   APP_LANGUAGES,
   APP_STAGE,
   APP_VERSION,
+  analyzePositionInsights,
   BOARD_THEMES,
   classifyMove,
   computeMaterialBalance,
@@ -16,6 +17,7 @@ import {
   isBoardTheme,
   isLanguage,
   isPieceSet,
+  makeNullMoveFen,
   normalizeBoardAnimMs,
   normalizeBoardCoords,
   normalizeBoardPreferences,
@@ -346,5 +348,24 @@ describe('@escaque/shared', () => {
       normalizeBoardPreferences({ customLightSquare: 'not-a-hex', pieceScale: 999 }).customLightSquare
     ).toBeNull();
     expect(normalizeBoardPreferences({ pieceScale: 999 }).pieceScale).toBe(112);
+  });
+
+  it('computes null-move FEN for threat analysis and extracts tactical/positional insights', () => {
+    const startFen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+    const nullFen = makeNullMoveFen(startFen);
+    expect(nullFen).toBeTruthy();
+    expect(nullFen?.split(' ')[1]).toBe('w');
+    expect(nullFen?.split(' ')[3]).toBe('-');
+
+    // Side-to-move in check cannot pass turn -> returns null
+    expect(makeNullMoveFen('4k3/4Q3/4K3/8/8/8/8/8 b - - 0 1')).toBeNull();
+
+    // Hanging knight on e5 + passed pawn on d6 + bishop pair for White + open file a
+    const insights = analyzePositionInsights('4k3/8/3P4/4n3/4P3/5N2/8/2B1KB2 w - - 0 1');
+    expect(insights.hangingSquares.some((h) => h.square === 'e5' && h.piece === 'n')).toBe(true);
+    expect(insights.passedPawns.some((p) => p.square === 'd6' && p.color === 'w')).toBe(true);
+    expect(insights.bishopPair.white).toBe(true);
+    expect(insights.bishopPair.black).toBe(false);
+    expect(insights.openFiles).toContain('a');
   });
 });

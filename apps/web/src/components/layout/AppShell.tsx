@@ -47,6 +47,7 @@ import {
   commandOpen,
   devandNavStyle,
   devandTheme,
+  focusMode,
   type NavDestination,
   type NavModule,
   openCustomizeTab,
@@ -407,7 +408,7 @@ export function AppShell(props: AppShellProps) {
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
   return (
-    <div ref={shellRootEl} class="app-main">
+    <div ref={shellRootEl} class="app-main" data-focus-mode={focusMode() ? 'true' : undefined}>
       <div class="app-container">
         {/* Main View (.app-view + .app-header + .app-view-content) */}
         <div class="app-view">
@@ -877,6 +878,24 @@ export function AppShell(props: AppShellProps) {
                         <div class="simple-container justify-between align-center">
                           <span>{tr('Pause / resume engine', 'Pausar / reanudar motor')}</span>
                           <kbd class="cmdk-kbd">{tr('Space', 'Espacio')}</kbd>
+                        </div>
+                        <div class="simple-container justify-between align-center">
+                          <span>{tr('Show opponent threat arrow', 'Mostrar flecha de amenaza rival')}</span>
+                          <kbd class="cmdk-kbd">X</kbd>
+                        </div>
+                        <div class="simple-container justify-between align-center">
+                          <span>{tr('Toggle tactical heatmap', 'Activar mapa táctico')}</span>
+                          <kbd class="cmdk-kbd">H</kbd>
+                        </div>
+                        <div class="simple-container justify-between align-center">
+                          <span>
+                            {tr('Practice vs engine from position', 'Practicar vs motor desde aquí')}
+                          </span>
+                          <kbd class="cmdk-kbd">P</kbd>
+                        </div>
+                        <div class="simple-container justify-between align-center">
+                          <span>{tr('Focus / Zen mode (hide sidebar)', 'Modo Enfoque / Zen')}</span>
+                          <kbd class="cmdk-kbd">Z</kbd>
                         </div>
                         <div class="simple-container justify-between align-center">
                           <span>

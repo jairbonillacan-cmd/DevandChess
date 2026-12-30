@@ -510,6 +510,11 @@ export class UciSession {
           if (line.startsWith('info ')) {
             const parsed = parseUciInfoLine(line, isBlackToMove);
             if (parsed) {
+              // Guard against async UCI engines (notably Lc0 DirectML) flushing trailing
+              // info lines from a cancelled previous search after `isready` / `readyok`.
+              if (parsed.pvUci.length > 0 && resolvePvSan(parsed.pvUci).length === 0) {
+                return;
+              }
               lineMap.set(parsed.multipv, parsed);
               if (parsed.depth > bestDepth) bestDepth = parsed.depth;
               if (parsed.nodes) latestNodes = parsed.nodes;
@@ -518,7 +523,11 @@ export class UciSession {
             }
           } else if (line.startsWith('bestmove ')) {
             const bestMove = line.split(/\s+/)[1];
-            finish(bestMove && bestMove !== '(none)' ? bestMove : undefined);
+            const validBest = bestMove && bestMove !== '(none)' ? bestMove : undefined;
+            if (validBest && lineMap.size === 0 && uciListToSanList(fen, [validBest]).length === 0) {
+              return;
+            }
+            finish(validBest);
           }
         };
 

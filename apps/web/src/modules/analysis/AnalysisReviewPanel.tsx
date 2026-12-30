@@ -1,7 +1,16 @@
 import { formatSan, type GameReviewReport, MOVE_CLASS_META, type MoveClassification } from '@escaque/shared';
 import { CheckCircle2, Eye, Lightbulb, Play, PlusCircle, RotateCcw, SkipForward, X } from 'lucide-solid';
-import { createMemo, createSignal, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, Show } from 'solid-js';
 import { EvalGraph } from '../../components/charts/EvalGraph';
+import {
+  DuAsyncButton,
+  DuBadge,
+  DuPrettyChoice,
+  DuRollingNumber,
+  DuTooltip,
+  triggerErrorShake,
+  triggerSpringPop,
+} from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
 import { lang, tr } from '../../lib/i18n';
 import { showToast } from '../../store/appStore';
@@ -24,6 +33,7 @@ export interface MistakeDrillState {
   status: 'prompt' | 'wrong' | 'solved' | 'revealed' | 'complete';
   lastTriedSan?: string;
   hintShown: boolean;
+  attemptSeq?: number;
 }
 
 export interface AnalysisReviewPanelProps {
@@ -42,6 +52,32 @@ export interface AnalysisReviewPanelProps {
 
 export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
   const [drillSide, setDrillSide] = createSignal<'both' | 'w' | 'b'>('both');
+  let drillCardEl: HTMLDivElement | undefined;
+  let lastWrongKey = '';
+  let lastSolvedKey = '';
+
+  createEffect(() => {
+    const drill = props.mistakeDrill;
+    if (!drill) {
+      lastWrongKey = '';
+      lastSolvedKey = '';
+      return;
+    }
+    if (!drillCardEl) return;
+    if (drill.status === 'wrong') {
+      const key = `${drill.index}:${drill.attemptSeq ?? 0}:${drill.lastTriedSan ?? ''}`;
+      if (key !== lastWrongKey) {
+        lastWrongKey = key;
+        triggerErrorShake(drillCardEl);
+      }
+    } else if (drill.status === 'solved' || drill.status === 'complete') {
+      const key = `${drill.index}:${drill.status}:${drill.solvedCount}`;
+      if (key !== lastSolvedKey) {
+        lastSolvedKey = key;
+        triggerSpringPop(drillCardEl);
+      }
+    }
+  });
 
   const currentReviewed = () => {
     const ply = props.currentPly;
@@ -67,27 +103,36 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
     return drill.items[drill.index] ?? null;
   };
 
-  const sendErrorToFsrs = async (m: GameReviewReport['moves'][number]) => {
-    if (!m.bestMoveUci) return;
-    await api.post('/api/fsrs/card', {
-      cardType: 'blunder',
-      refId: props.activeGameId ?? 'analysis',
-      title: tr(
-        `Move ${m.moveNumber} mistake (${formatSan(m.san, props.notation)} vs ${formatSan(m.bestMoveSan ?? m.bestMoveUci, props.notation)})`,
-        `Error en jugada ${m.moveNumber} (${formatSan(m.san, props.notation)} por ${formatSan(m.bestMoveSan ?? m.bestMoveUci, props.notation)})`
-      ),
-      fen: m.fenBefore,
-      solutionUci: [m.bestMoveUci],
-      promptNote: tr(
-        `You played ${formatSan(m.san, props.notation)}. Find the stronger continuation.`,
-        `Jugaste ${formatSan(m.san, props.notation)}. Encuentra la continuación exacta.`
-      ),
-    });
-    showToast(tr('Added to your FSRS review deck.', 'Añadido a tu mazo de repaso FSRS.'), 'ok');
+  const sendErrorToFsrs = async (m: GameReviewReport['moves'][number]): Promise<boolean> => {
+    if (!m.bestMoveUci) return false;
+    try {
+      await api.post('/api/fsrs/card', {
+        cardType: 'blunder',
+        refId: props.activeGameId ?? 'analysis',
+        title: tr(
+          `Move ${m.moveNumber} mistake (${formatSan(m.san, props.notation)} vs ${formatSan(m.bestMoveSan ?? m.bestMoveUci, props.notation)})`,
+          `Error en jugada ${m.moveNumber} (${formatSan(m.san, props.notation)} por ${formatSan(m.bestMoveSan ?? m.bestMoveUci, props.notation)})`
+        ),
+        fen: m.fenBefore,
+        solutionUci: [m.bestMoveUci],
+        promptNote: tr(
+          `You played ${formatSan(m.san, props.notation)}. Find the stronger continuation.`,
+          `Jugaste ${formatSan(m.san, props.notation)}. Encuentra la continuación exacta.`
+        ),
+      });
+      showToast(tr('Added to your FSRS review deck.', 'Añadido a tu mazo de repaso FSRS.'), 'ok');
+      return true;
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : tr('Could not add FSRS card.', 'No se pudo añadir a FSRS.'),
+        'err'
+      );
+      return false;
+    }
   };
 
   return (
-    <div class="pt-2" style={{ 'border-block-start': '1px solid var(--border-subtle)' }}>
+    <div class="dc-view-enter pt-2" style={{ 'border-block-start': '1px solid var(--border-subtle)' }}>
       <Show
         when={props.review}
         fallback={
@@ -107,20 +152,42 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
               fallback={
                 <>
                   <div class="grid grid-cols-2 gap-2">
-                    <div class="dc-row-card space-y-0.5" style={{ padding: '8px 10px' }}>
+                    <div class="dc-row-card space-y-1" style={{ padding: '8px 10px' }}>
                       <span class="label-small outline-text">{tr('White', 'Blancas')}</span>
-                      <div class="title-medium on-surface-text tabular-nums">{rev().accuracyWhite}%</div>
-                      <div class="body-small outline-text tabular-nums">
-                        ACPL {rev().acplWhite} · {rev().summaryWhite.blunder} ?? ·{' '}
-                        {rev().summaryWhite.mistake} ?
+                      <div class="title-medium on-surface-text tabular-nums">
+                        <DuRollingNumber value={rev().accuracyWhite} suffix="%" />
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1 body-small outline-text tabular-nums">
+                        <DuRollingNumber value={rev().acplWhite} prefix="ACPL " />
+                        <Show when={rev().summaryWhite.blunder > 0}>
+                          <DuBadge tone="danger" size="xs" mono>
+                            {rev().summaryWhite.blunder}??
+                          </DuBadge>
+                        </Show>
+                        <Show when={rev().summaryWhite.mistake > 0}>
+                          <DuBadge tone="warning" size="xs" mono>
+                            {rev().summaryWhite.mistake}?
+                          </DuBadge>
+                        </Show>
                       </div>
                     </div>
-                    <div class="dc-row-card space-y-0.5" style={{ padding: '8px 10px' }}>
+                    <div class="dc-row-card space-y-1" style={{ padding: '8px 10px' }}>
                       <span class="label-small outline-text">{tr('Black', 'Negras')}</span>
-                      <div class="title-medium on-surface-text tabular-nums">{rev().accuracyBlack}%</div>
-                      <div class="body-small outline-text tabular-nums">
-                        ACPL {rev().acplBlack} · {rev().summaryBlack.blunder} ?? ·{' '}
-                        {rev().summaryBlack.mistake} ?
+                      <div class="title-medium on-surface-text tabular-nums">
+                        <DuRollingNumber value={rev().accuracyBlack} suffix="%" />
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1 body-small outline-text tabular-nums">
+                        <DuRollingNumber value={rev().acplBlack} prefix="ACPL " />
+                        <Show when={rev().summaryBlack.blunder > 0}>
+                          <DuBadge tone="danger" size="xs" mono>
+                            {rev().summaryBlack.blunder}??
+                          </DuBadge>
+                        </Show>
+                        <Show when={rev().summaryBlack.mistake > 0}>
+                          <DuBadge tone="warning" size="xs" mono>
+                            {rev().summaryBlack.mistake}?
+                          </DuBadge>
+                        </Show>
                       </div>
                     </div>
                   </div>
@@ -131,44 +198,23 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                       class="dc-row-card flex flex-wrap items-center justify-between gap-2"
                       style={{ padding: '8px 10px' }}
                     >
-                      <fieldset
-                        class="dc-toggle-group"
-                        aria-label={tr('Mistake drill side', 'Bando de errores a practicar')}
-                      >
-                        <button
-                          type="button"
-                          class="dc-toggle-chip"
-                          data-active={drillSide() === 'both' ? 'true' : 'false'}
-                          aria-pressed={drillSide() === 'both' ? 'true' : 'false'}
-                          onClick={() => setDrillSide('both')}
-                        >
-                          {tr('Both', 'Ambos')}
-                        </button>
-                        <button
-                          type="button"
-                          class="dc-toggle-chip"
-                          data-active={drillSide() === 'w' ? 'true' : 'false'}
-                          aria-pressed={drillSide() === 'w' ? 'true' : 'false'}
-                          onClick={() => setDrillSide('w')}
-                        >
-                          {tr('White', 'Blancas')}
-                        </button>
-                        <button
-                          type="button"
-                          class="dc-toggle-chip"
-                          data-active={drillSide() === 'b' ? 'true' : 'false'}
-                          aria-pressed={drillSide() === 'b' ? 'true' : 'false'}
-                          onClick={() => setDrillSide('b')}
-                        >
-                          {tr('Black', 'Negras')}
-                        </button>
-                      </fieldset>
+                      <DuPrettyChoice
+                        compact
+                        ariaLabel={tr('Mistake drill side', 'Bando de errores a practicar')}
+                        value={drillSide()}
+                        onChange={setDrillSide}
+                        options={[
+                          { id: 'both', label: tr('Both', 'Ambos') },
+                          { id: 'w', label: tr('White', 'Blancas') },
+                          { id: 'b', label: tr('Black', 'Negras') },
+                        ]}
+                      />
 
                       <button
                         type="button"
                         disabled={drillCandidates().length === 0}
                         onClick={() => props.onStartMistakeDrill(drillCandidates())}
-                        class="style-7 slim rounded primary-container on-primary-container-text disabled:opacity-40"
+                        class="style-7 slim rounded primary-container on-primary-container-text anim-ripple disabled:opacity-40"
                       >
                         <Play class="h-3 w-3" aria-hidden="true" />
                         <span>
@@ -184,6 +230,7 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                   <EvalGraph
                     moves={rev().moves}
                     currentPly={props.currentPly}
+                    notation={props.notation}
                     onSelectPly={props.onSelectPly}
                   />
 
@@ -197,18 +244,24 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                               : MOVE_CLASS_LABEL_EN[crit().classification]}
                             :
                           </strong>{' '}
-                          {tr('Played', 'Jugado')} {formatSan(crit().san, props.notation)} ·{' '}
-                          {tr('Best', 'Mejor')}{' '}
-                          <strong>{formatSan(crit().bestMoveSan ?? '', props.notation)}</strong>
+                          {tr('Played', 'Jugado')}{' '}
+                          <span style={{ 'font-family': 'var(--app-mono-font)' }}>
+                            {formatSan(crit().san, props.notation)}
+                          </span>{' '}
+                          · {tr('Best', 'Mejor')}{' '}
+                          <strong style={{ 'font-family': 'var(--app-mono-font)' }}>
+                            {formatSan(crit().bestMoveSan ?? '', props.notation)}
+                          </strong>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => void sendErrorToFsrs(crit())}
+                        <DuAsyncButton
+                          compact
+                          label={tr('To FSRS', 'A FSRS')}
+                          loadingLabel={tr('Saving…', 'Guardando…')}
+                          successLabel={tr('Added', 'Añadido')}
+                          icon={() => <PlusCircle class="h-3.5 w-3.5" aria-hidden="true" />}
+                          onAction={() => sendErrorToFsrs(crit())}
                           class="style-7 slim rounded primary-container on-primary-container-text shrink-0"
-                        >
-                          <PlusCircle class="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{tr('To FSRS', 'A FSRS')}</span>
-                        </button>
+                        />
                       </div>
                     )}
                   </Show>
@@ -217,32 +270,50 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
             >
               {(drill) => (
                 <div
-                  class="dc-row-card space-y-2.5"
+                  ref={drillCardEl}
+                  class="dc-row-card dc-view-enter space-y-2.5"
                   style={{
                     padding: '10px 12px',
                     'box-shadow': '0 0 0 1px var(--dc-active-border) inset',
                   }}
                 >
                   <div class="flex items-center justify-between gap-2">
-                    <span class="label-large on-surface-text tabular-nums">
-                      <Show
-                        when={drill().status !== 'complete'}
-                        fallback={tr('Mistake Drill Complete', 'Práctica de errores completada')}
-                      >
-                        {tr(
-                          `Mistake ${drill().index + 1}/${drill().items.length}`,
-                          `Error ${drill().index + 1}/${drill().items.length}`
-                        )}
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="label-large on-surface-text tabular-nums truncate">
+                        <Show
+                          when={drill().status !== 'complete'}
+                          fallback={tr('Mistake Drill Complete', 'Práctica de errores completada')}
+                        >
+                          {tr(
+                            `Mistake ${drill().index + 1}/${drill().items.length}`,
+                            `Error ${drill().index + 1}/${drill().items.length}`
+                          )}
+                        </Show>
+                      </span>
+                      <Show when={drill().status === 'solved'}>
+                        <DuBadge tone="success" size="xs" dot>
+                          {tr('Solved', 'Resuelto')}
+                        </DuBadge>
                       </Show>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={props.onExitMistakeDrill}
-                      class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
-                      aria-label={tr('Exit mistake drill', 'Salir de práctica de errores')}
-                    >
-                      <X class="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
+                      <Show when={drill().status === 'wrong'}>
+                        <DuBadge tone="warning" size="xs" dot>
+                          {tr('Retry', 'Reintenta')}
+                        </DuBadge>
+                      </Show>
+                    </div>
+                    <DuTooltip text={tr('Exit mistake drill', 'Salir de práctica de errores')}>
+                      {(hintId) => (
+                        <button
+                          type="button"
+                          {...({ interestfor: hintId } as Record<string, string>)}
+                          onClick={props.onExitMistakeDrill}
+                          class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
+                          aria-label={tr('Exit mistake drill', 'Salir de práctica de errores')}
+                        >
+                          <X class="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </DuTooltip>
                   </div>
 
                   <Show
@@ -256,10 +327,11 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                             aria-hidden="true"
                           />
                           <span class="tabular-nums">
-                            {tr(
-                              `Solved ${drill().solvedCount} of ${drill().items.length} critical moments.`,
-                              `Resolviste ${drill().solvedCount} de ${drill().items.length} momentos críticos.`
-                            )}
+                            {tr('Solved', 'Resolviste')}{' '}
+                            <strong>
+                              <DuRollingNumber value={drill().solvedCount} />/{drill().items.length}
+                            </strong>{' '}
+                            {tr('critical moments.', 'momentos críticos.')}
                           </span>
                         </div>
                         <div class="flex items-center gap-1.5">
@@ -274,7 +346,7 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                           <button
                             type="button"
                             onClick={props.onExitMistakeDrill}
-                            class="style-7 slim rounded primary-container on-primary-container-text"
+                            class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
                           >
                             {tr('Back to Report', 'Volver al reporte')}
                           </button>
@@ -303,6 +375,8 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                             class="rounded-[7px] px-2.5 py-1.5 text-[11.5px]"
                             style={{
                               background: 'color-mix(in oklab, var(--state-warn) 12%, var(--bg-surface))',
+                              'box-shadow':
+                                '0 0 0 1px color-mix(in oklab, var(--state-warn) 28%, transparent) inset',
                               color: 'var(--text-primary)',
                             }}
                           >
@@ -321,6 +395,10 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                                 drill().status === 'solved'
                                   ? 'color-mix(in oklab, var(--state-good) 14%, var(--bg-surface))'
                                   : 'var(--bg-surface)',
+                              'box-shadow':
+                                drill().status === 'solved'
+                                  ? '0 0 0 1px color-mix(in oklab, var(--state-good) 32%, transparent) inset'
+                                  : '0 0 0 1px var(--border-subtle) inset',
                               color: 'var(--text-primary)',
                             }}
                           >
@@ -368,7 +446,7 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                             <button
                               type="button"
                               onClick={props.onNextMistake}
-                              class="style-7 slim rounded primary-container on-primary-container-text"
+                              class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
                             >
                               <span>
                                 {drill().index + 1 < drill().items.length
@@ -376,14 +454,15 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                                   : tr('Finish drill', 'Terminar')}
                               </span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => void sendErrorToFsrs(mv())}
+                            <DuAsyncButton
+                              compact
+                              label={tr('To FSRS', 'A FSRS')}
+                              loadingLabel={tr('Saving…', 'Guardando…')}
+                              successLabel={tr('Added', 'Añadido')}
+                              icon={() => <PlusCircle class="h-3 w-3" aria-hidden="true" />}
+                              onAction={() => sendErrorToFsrs(mv())}
                               class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-                            >
-                              <PlusCircle class="h-3 w-3" aria-hidden="true" />
-                              <span>{tr('To FSRS', 'A FSRS')}</span>
-                            </button>
+                            />
                           </Show>
                         </div>
                       </div>

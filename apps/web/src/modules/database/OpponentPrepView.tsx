@@ -2,7 +2,18 @@ import { formatSan, type OpponentMoveNode, type OpponentPrepReport } from '@esca
 import { GitBranch, UserSearch } from 'lucide-solid';
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { WdlBar } from '../../components/board/WdlBar';
-import { DuMatrixThinking, DuPrettyDetails } from '../../components/devand/DevandPrimitives';
+import {
+  DuAsyncButton,
+  DuBadge,
+  DuMatrixThinking,
+  DuPrettyChoice,
+  DuPrettyDetails,
+  DuRollingNumber,
+  DuSkeletonReveal,
+  DuTag,
+  triggerErrorShake,
+  triggerSpringPop,
+} from '../../components/devand/DevandPrimitives';
 import { apiRequest, isAbortError } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { profile, showToast } from '../../store/appStore';
@@ -92,12 +103,24 @@ export function OpponentPrepView() {
 
   let disposed = false;
   let prepAbort: AbortController | null = null;
+  let userInputEl: HTMLInputElement | undefined;
+  let reportWrapEl: HTMLDivElement | undefined;
 
   const [prepUser, setPrepUser] = createSignal('');
   const [prepPlatform, setPrepPlatform] = createSignal<'lichess' | 'chesscom'>('lichess');
   const [prepColorTab, setPrepColorTab] = createSignal<'asWhite' | 'asBlack'>('asWhite');
   const [prepReport, setPrepReport] = createSignal<OpponentPrepReport | null>(null);
   const [prepLoading, setPrepLoading] = createSignal(false);
+
+  const platformOptions = createMemo(() => [
+    { id: 'lichess' as const, label: 'Lichess' },
+    { id: 'chesscom' as const, label: 'Chess.com' },
+  ]);
+
+  const colorTabOptions = createMemo(() => [
+    { id: 'asWhite' as const, label: tr('As White', 'Con Blancas') },
+    { id: 'asBlack' as const, label: tr('As Black', 'Con Negras') },
+  ]);
 
   onMount(() => {
     onCleanup(() => {
@@ -107,9 +130,13 @@ export function OpponentPrepView() {
     });
   });
 
-  const runOpponentPrep = async () => {
+  const runOpponentPrep = async (): Promise<boolean> => {
     const u = prepUser().trim();
-    if (!u) return;
+    if (!u) {
+      triggerErrorShake(userInputEl);
+      userInputEl?.focus();
+      return false;
+    }
     prepAbort?.abort();
     const ac = new AbortController();
     prepAbort = ac;
@@ -124,8 +151,9 @@ export function OpponentPrepView() {
           max: 40,
         }),
       });
-      if (disposed || ac.signal.aborted) return;
+      if (disposed || ac.signal.aborted) return false;
       setPrepReport(res);
+      queueMicrotask(() => triggerSpringPop(reportWrapEl));
       showToast(
         tr(
           `Report ready for ${res.username} (${res.gamesAnalyzed} games).`,
@@ -133,6 +161,7 @@ export function OpponentPrepView() {
         ),
         'ok'
       );
+      return true;
     } catch (err) {
       if (!isAbortError(err)) {
         showToast(
@@ -142,6 +171,7 @@ export function OpponentPrepView() {
           'err'
         );
       }
+      return false;
     } finally {
       if (!disposed && !ac.signal.aborted) setPrepLoading(false);
     }
@@ -150,18 +180,19 @@ export function OpponentPrepView() {
   return (
     <section class="content-box surface-container-low" style={{ padding: '16px', gap: '16px' }}>
       <div class="space-y-3">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-[14px] font-semibold text-[var(--text-primary)] flex items-center gap-2 m-0">
             <UserSearch class="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
             <span>{tr('Opponent Prep', 'Preparación contra rival')}</span>
           </h3>
-          <span class="text-[11.5px] text-[var(--text-muted)]">
-            {tr('Scouts last 40 public games', 'Analiza las últimas 40 partidas públicas')}
-          </span>
+          <DuBadge tone="neutral" size="xs">
+            {tr('Scouts last 40 public games', 'Analiza últimas 40 partidas públicas')}
+          </DuBadge>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
           <input
+            ref={userInputEl}
             type="text"
             autocomplete="off"
             spellcheck={false}
@@ -170,45 +201,35 @@ export function OpponentPrepView() {
             onInput={(e) => setPrepUser(e.currentTarget.value)}
             onKeyDown={(e) => e.key === 'Enter' && void runOpponentPrep()}
             placeholder={tr('Public opponent username…', 'Usuario público del rival…')}
-            class="style-2 min-w-[220px] flex-1"
+            class="style-2 min-w-[200px] flex-1"
           />
-          <fieldset aria-label={tr('Opponent platform', 'Plataforma del rival')} class="dc-toggle-group">
-            <button
-              type="button"
-              class="dc-toggle-chip"
-              data-active={prepPlatform() === 'lichess' ? 'true' : 'false'}
-              aria-pressed={prepPlatform() === 'lichess' ? 'true' : 'false'}
-              onClick={() => setPrepPlatform('lichess')}
-            >
-              Lichess
-            </button>
-            <button
-              type="button"
-              class="dc-toggle-chip"
-              data-active={prepPlatform() === 'chesscom' ? 'true' : 'false'}
-              aria-pressed={prepPlatform() === 'chesscom' ? 'true' : 'false'}
-              onClick={() => setPrepPlatform('chesscom')}
-            >
-              Chess.com
-            </button>
-          </fieldset>
-          <button
-            type="button"
-            disabled={prepLoading()}
-            onClick={() => void runOpponentPrep()}
-            class={`style-7 slim rounded primary-container on-primary-container-text disabled:opacity-50 ${
-              prepLoading() ? 'anim-shimmer-sweep' : ''
-            }`}
-            style={{ 'min-block-size': '34px' }}
-          >
-            {prepLoading() ? tr('Scouting…', 'Perfilando…') : tr('Scout Opponent', 'Analizar rival')}
-          </button>
+          <DuPrettyChoice
+            compact
+            ariaLabel={tr('Opponent platform', 'Plataforma del rival')}
+            value={prepPlatform()}
+            onChange={setPrepPlatform}
+            options={platformOptions()}
+          />
+          <DuAsyncButton
+            compact
+            label={tr('Scout Opponent', 'Analizar rival')}
+            loadingLabel={tr('Scouting…', 'Perfilando…')}
+            successLabel={tr('Ready', 'Listo')}
+            icon={() => <UserSearch class="h-3.5 w-3.5" aria-hidden="true" />}
+            onAction={runOpponentPrep}
+            class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
+          />
         </div>
 
         <Show when={prepLoading()}>
-          <DuMatrixThinking
-            label={tr('Fetching games and building opening tree…', 'Construyendo árbol de aperturas…')}
-          />
+          <div class="space-y-3">
+            <DuMatrixThinking
+              label={tr('Fetching games and building opening tree…', 'Construyendo árbol de aperturas…')}
+            />
+            <Show when={!prepReport()}>
+              <DuSkeletonReveal variant="lines" rows={4} />
+            </Show>
+          </div>
         </Show>
       </div>
 
@@ -222,35 +243,24 @@ export function OpponentPrepView() {
             prepColorTab() === 'asWhite' ? (pr().moveTree?.asWhite ?? []) : (pr().moveTree?.asBlack ?? []);
 
           return (
-            <div class="space-y-4 pt-3 border-t border-[var(--border-subtle)]">
+            <div ref={reportWrapEl} class="space-y-4 pt-3 border-t border-[var(--border-subtle)]">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="text-[13.5px] font-semibold text-[var(--text-primary)] tabular-nums">
-                  {pr().username} ({pr().source ?? pr().platform}) · {pr().gamesAnalyzed}{' '}
-                  {tr('games', 'partidas')}
+                <div class="flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-[var(--text-primary)] tabular-nums">
+                  <span>{pr().username}</span>
+                  <DuTag tone="primary" size="xs">
+                    {pr().source ?? pr().platform}
+                  </DuTag>
+                  <DuBadge tone="neutral" size="xs" mono>
+                    <DuRollingNumber value={pr().gamesAnalyzed} /> {tr('games', 'partidas')}
+                  </DuBadge>
                 </div>
-                <fieldset
-                  aria-label={tr('Opponent color', 'Color del rival')}
-                  class="dc-toggle-group h-7 border-0 m-0 min-w-0"
-                >
-                  <button
-                    type="button"
-                    class="dc-toggle-pill"
-                    data-active={prepColorTab() === 'asWhite' ? 'true' : 'false'}
-                    aria-pressed={prepColorTab() === 'asWhite' ? 'true' : 'false'}
-                    onClick={() => setPrepColorTab('asWhite')}
-                  >
-                    {tr('As White', 'Con Blancas')}
-                  </button>
-                  <button
-                    type="button"
-                    class="dc-toggle-pill"
-                    data-active={prepColorTab() === 'asBlack' ? 'true' : 'false'}
-                    aria-pressed={prepColorTab() === 'asBlack' ? 'true' : 'false'}
-                    onClick={() => setPrepColorTab('asBlack')}
-                  >
-                    {tr('As Black', 'Con Negras')}
-                  </button>
-                </fieldset>
+                <DuPrettyChoice
+                  compact
+                  ariaLabel={tr('Opponent color', 'Color del rival')}
+                  value={prepColorTab()}
+                  onChange={setPrepColorTab}
+                  options={colorTabOptions()}
+                />
               </div>
 
               <Show when={pr().recommendations.length > 0}>
@@ -266,7 +276,7 @@ export function OpponentPrepView() {
                 </div>
               </Show>
 
-              {/* Hairline-divided Opening Breakdown (zero nested dark boxes!) */}
+              {/* Hairline-divided Opening Breakdown */}
               <div class="space-y-2 pt-3 border-t border-[var(--border-subtle)]">
                 <div class="text-[12.5px] font-semibold text-[var(--text-primary)]">
                   {tr('Opening breakdown', 'Desglose de aperturas')} (
@@ -294,9 +304,9 @@ export function OpponentPrepView() {
                       {(o) => (
                         <div class="grid grid-cols-12 items-center gap-2 rounded-[7px] px-1 py-1 text-[12px] hover:bg-[var(--dc-row-hover)] transition-colors">
                           <div class="col-span-5 truncate text-[var(--text-primary)]">
-                            <span class="mr-1.5 rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--accent)]">
+                            <DuTag tone="primary" size="xs" mono class="mr-1.5">
                               {o.eco}
-                            </span>
+                            </DuTag>
                             <span>{o.name}</span>
                           </div>
                           <span class="col-span-2 text-right text-[var(--text-muted)] tabular-nums">

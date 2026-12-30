@@ -1,7 +1,6 @@
 import type { EngineConfig } from '@escaque/shared';
 import {
   Brain,
-  CheckCircle2,
   Cpu,
   Gauge,
   Plus,
@@ -12,12 +11,21 @@ import {
   Trash2,
   User,
 } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, For, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import {
   DuAsyncButton,
-  DuHoldConfirmButton,
+  DuBadge,
+  type DuBadgeTone,
+  DuHoldButton,
+  DuMagneticSlider,
+  DuPrettyChoice,
   DuPrettyDetails,
+  DuPrettySelect,
   DuRollingNumber,
+  type DuSelectOption,
+  DuSkeletonReveal,
+  DuStepper,
+  triggerErrorShake,
 } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
 import { formatPlayerDisplayName, lang, localeTag, t, tr } from '../../lib/i18n';
@@ -58,6 +66,18 @@ interface LlmStatusResponse {
   availableModels: string[];
 }
 
+const HASH_SNAPS = [128, 256, 512, 1024, 2048] as const;
+const LC0_NODES_SNAPS = [400, 800, 1600, 3200] as const;
+const ELO_SNAPS = [800, 1200, 1600, 2000, 2400] as const;
+
+const LC0_BACKEND_OPTIONS: readonly DuSelectOption<string>[] = [
+  { value: 'onnx-dml', label: 'DirectML (ONNX GPU)', meta: 'Windows AMD / NVIDIA / Intel GPU' },
+  { value: 'dx12', label: 'DirectX 12', meta: 'Native Windows GPU backend' },
+  { value: 'eigen', label: 'Eigen (CPU)', meta: 'Portable CPU fallback' },
+  { value: 'blas', label: 'OpenBLAS (CPU)', meta: 'Optimized CPU BLAS' },
+  { value: 'cuda-auto', label: 'CUDA Auto', meta: 'NVIDIA CUDA GPUs' },
+];
+
 export function EnginesAdvancedPanel() {
   const [data, setData] = createSignal<EnginesResponse | null>(null);
   const [benchResult, setBenchResult] = createSignal<Record<string, string>>({});
@@ -65,6 +85,8 @@ export function EnginesAdvancedPanel() {
 
   const [customName, setCustomName] = createSignal('');
   const [customPath, setCustomPath] = createSignal('');
+  let customNameInputEl: HTMLInputElement | undefined;
+  let customPathInputEl: HTMLInputElement | undefined;
 
   const [bloodTestOutput, setBloodTestOutput] = createSignal('');
   const [bloodTesting, setBloodTesting] = createSignal(false);
@@ -73,13 +95,21 @@ export function EnginesAdvancedPanel() {
   const [llmBaseUrl, setLlmBaseUrl] = createSignal('http://127.0.0.1:11434');
   const [llmModel, setLlmModel] = createSignal('');
   const [llmStatus, setLlmStatus] = createSignal<LlmStatusResponse | null>(null);
-  const [checkingLlm, setCheckingLlm] = createSignal(false);
 
   const [displayName, setDisplayName] = createSignal(profile()?.displayName ?? 'Player');
   const [estimatedElo, setEstimatedElo] = createSignal(profile()?.estimatedElo ?? 1000);
   const [stage, setStage] = createSignal<1 | 2 | 3 | 4>(profile()?.stage ?? 1);
   const [lichessUser, setLichessUser] = createSignal(profile()?.lichessUsername ?? '');
   const [chesscomUser, setChesscomUser] = createSignal(profile()?.chesscomUsername ?? '');
+
+  const patchTimers = new Map<string, number>();
+
+  onCleanup(() => {
+    for (const timer of patchTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    patchTimers.clear();
+  });
 
   const loadEngines = async () => {
     try {
@@ -90,16 +120,15 @@ export function EnginesAdvancedPanel() {
     }
   };
 
-  const checkLlmStatus = async () => {
-    setCheckingLlm(true);
+  const checkLlmStatus = async (): Promise<boolean> => {
     try {
       const res = await api.get<LlmStatusResponse>('/api/coach/llm-status');
       setLlmStatus(res);
       if (res.model && !llmModel()) setLlmModel(res.model);
+      return true;
     } catch {
       setLlmStatus(null);
-    } finally {
-      setCheckingLlm(false);
+      return false;
     }
   };
 
@@ -135,15 +164,68 @@ export function EnginesAdvancedPanel() {
   const tunableEngines = createMemo(() =>
     (data()?.engines ?? []).filter((e) => e.kind === 'stockfish' || e.kind === 'lc0' || e.kind === 'uci')
   );
+  const maxThreads = createMemo(() => Math.max(1, Math.min(8, data()?.hardware?.logicalCores ?? 8)));
 
-  const engineAccent = (kind: EngineConfig['kind']) => {
-    if (kind === 'stockfish') return 'var(--engine-sf)';
-    if (kind === 'lc0') return 'var(--engine-lc0)';
-    if (kind === 'maia3') return 'var(--engine-maia)';
-    return 'var(--md-sys-color-primary)';
+  const maiaVariantOptions = createMemo<ReadonlyArray<{ id: '5m' | '23m' | '79m'; label: string }>>(() => [
+    { id: '5m', label: '5M' },
+    { id: '23m', label: '23M' },
+    { id: '79m', label: '79M' },
+  ]);
+
+  const llmProviderOptions = createMemo<
+    ReadonlyArray<{ id: 'none' | 'ollama' | 'llamacpp' | 'custom'; label: string }>
+  >(() => [
+    { id: 'none', label: tr('Built-in only', 'Solo integrado') },
+    { id: 'ollama', label: 'Ollama' },
+    { id: 'llamacpp', label: 'llama.cpp' },
+    { id: 'custom', label: 'OpenAI Local' },
+  ]);
+
+  const detectedLlmOptions = createMemo<readonly DuSelectOption<string>[]>(() =>
+    (llmStatus()?.availableModels ?? []).map((m) => ({ value: m, label: m }))
+  );
+
+  const engineTone = (kind: EngineConfig['kind']): DuBadgeTone => {
+    if (kind === 'stockfish') return 'sf';
+    if (kind === 'lc0') return 'lc0';
+    if (kind === 'maia3') return 'maia';
+    return 'primary';
   };
 
-  const runBenchmark = async (id: string) => {
+  const patchEngineConfig = (
+    id: string,
+    patch: Partial<Pick<EngineRowItem, 'threads' | 'hashMb' | 'multiPv' | 'nodesLimit' | 'backend'>>,
+    debounceMs = 0
+  ) => {
+    // Optimistically update local engine state so sliders/steppers stay 1:1 responsive
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            engines: prev.engines.map((e) => (e.id === id ? { ...e, ...patch } : e)),
+          }
+        : prev
+    );
+
+    const key = `${id}:${Object.keys(patch).sort().join(',')}`;
+    const existing = patchTimers.get(key);
+    if (existing !== undefined) window.clearTimeout(existing);
+
+    const commit = () => {
+      patchTimers.delete(key);
+      void api.patch(`/api/engines/${id}`, patch).catch(() => {
+        void loadEngines();
+      });
+    };
+
+    if (debounceMs > 0) {
+      patchTimers.set(key, window.setTimeout(commit, debounceMs));
+    } else {
+      commit();
+    }
+  };
+
+  const runBenchmark = async (id: string): Promise<boolean> => {
     setBenchResult((b) => ({
       ...b,
       [id]: tr('Running benchmark…', 'Ejecutando prueba…'),
@@ -166,11 +248,13 @@ export function EnginesAdvancedPanel() {
         }));
       }
       await loadEngines();
+      return true;
     } catch (err) {
       setBenchResult((b) => ({
         ...b,
         [id]: err instanceof Error ? err.message : tr('Benchmark failed.', 'Error ejecutando benchmark.'),
       }));
+      return false;
     }
   };
 
@@ -192,8 +276,17 @@ export function EnginesAdvancedPanel() {
     }
   };
 
-  const addCustomEngine = async () => {
-    if (!customName().trim() || !customPath().trim()) return;
+  const addCustomEngine = async (): Promise<boolean> => {
+    if (!customName().trim()) {
+      triggerErrorShake(customNameInputEl);
+      customNameInputEl?.focus();
+      return false;
+    }
+    if (!customPath().trim()) {
+      triggerErrorShake(customPathInputEl);
+      customPathInputEl?.focus();
+      return false;
+    }
     try {
       await api.post('/api/engines', {
         name: customName().trim(),
@@ -204,11 +297,13 @@ export function EnginesAdvancedPanel() {
       setCustomPath('');
       await loadEngines();
       showToast(tr('Custom UCI engine added.', 'Motor UCI añadido.'), 'ok');
+      return true;
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : tr('Could not add engine.', 'No se pudo añadir el motor.'),
         'err'
       );
+      return false;
     }
   };
 
@@ -293,228 +388,202 @@ export function EnginesAdvancedPanel() {
           </h2>
           <Show when={data()?.hardware}>
             {(hw) => (
-              <span class="body-small outline-text tabular-nums">
-                {hw().cpuModel} · {hw().logicalCores} {tr('threads', 'hilos')} · {hw().totalMemoryGb}&nbsp;GB
+              <span class="body-small outline-text inline-flex flex-wrap items-center gap-1.5 tabular-nums">
+                <span class="truncate max-w-[220px] sm:max-w-none">{hw().cpuModel}</span>
+                <span>·</span>
+                <span>
+                  <DuRollingNumber value={hw().logicalCores} /> {tr('threads', 'hilos')}
+                </span>
+                <span>·</span>
+                <span>
+                  <DuRollingNumber value={hw().totalMemoryGb} suffix=" GB" />
+                </span>
               </span>
             )}
           </Show>
         </div>
 
-        <div>
-          <For each={builtinEngines()}>
-            {(eng) => (
-              <div class="dc-list-row flex-wrap">
-                <div class="flex min-w-0 flex-1 items-center gap-3">
-                  <span
-                    class="h-2 w-2 rounded-full shrink-0"
-                    style={{ background: engineAccent(eng.kind) }}
-                    aria-hidden="true"
-                  />
-                  <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-1.5 text-[13.5px] font-medium text-[var(--text-primary)]">
-                      <span class="truncate">{eng.name}</span>
-                      <Show when={eng.available}>
-                        <CheckCircle2
-                          class="h-3.5 w-3.5 shrink-0"
-                          style={{ color: 'var(--md-sys-color-success)' }}
-                          aria-hidden="true"
-                        />
+        <DuSkeletonReveal loading={!data()} variant="list" rows={3}>
+          <div>
+            <For each={builtinEngines()}>
+              {(eng) => (
+                <div class="dc-list-row flex-wrap">
+                  <div class="flex min-w-0 flex-1 items-center gap-3">
+                    <div class="min-w-0 flex-1 space-y-0.5">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-[13.5px] font-medium text-[var(--text-primary)] truncate">
+                          {eng.name}
+                        </span>
+                        <DuBadge tone={eng.available ? engineTone(eng.kind) : 'warning'} size="xs" dot>
+                          {eng.available ? tr('Ready', 'Listo') : tr('Missing', 'Faltante')}
+                        </DuBadge>
+                        <Show when={eng.backend}>
+                          {(b) => (
+                            <DuBadge tone="neutral" size="xs" variant="tag" mono>
+                              {b()}
+                            </DuBadge>
+                          )}
+                        </Show>
+                      </div>
+                      <div class="body-small outline-text truncate tabular-nums">
+                        {[
+                          eng.version,
+                          eng.kind === 'stockfish'
+                            ? `${eng.threads}T · ${eng.hashMb} MB · MPV ${eng.multiPv}`
+                            : eng.kind === 'lc0'
+                              ? `${eng.nodesLimit ?? 800}n · MPV ${eng.multiPv}`
+                              : tr('Human neural policy', 'Red neuronal humana'),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                      <Show when={benchResult()[eng.id]}>
+                        <div
+                          class="body-small tabular-nums pt-0.5"
+                          style={{ color: 'var(--md-sys-color-success)', 'font-weight': '600' }}
+                        >
+                          {benchResult()[eng.id]}
+                        </div>
                       </Show>
                     </div>
-                    <div class="body-small outline-text truncate tabular-nums">
-                      {[
-                        eng.version,
-                        eng.backend,
-                        eng.kind === 'stockfish'
-                          ? `${eng.threads}T · ${eng.hashMb} MB · MPV ${eng.multiPv}`
-                          : eng.kind === 'lc0'
-                            ? `${eng.nodesLimit ?? 800}n · MPV ${eng.multiPv}`
-                            : tr('Human neural policy', 'Red neuronal humana'),
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </div>
-                    <Show when={benchResult()[eng.id]}>
-                      <div
-                        class="body-small tabular-nums mt-0.5"
-                        style={{ color: 'var(--md-sys-color-success)', 'font-weight': '600' }}
-                      >
-                        {benchResult()[eng.id]}
-                      </div>
+                  </div>
+
+                  <div class="flex shrink-0 items-center gap-2">
+                    <Show when={eng.kind === 'maia3'}>
+                      <DuPrettyChoice
+                        compact
+                        disabled={switchingMaia()}
+                        ariaLabel={tr('Maia-3 model variant', 'Variante de Maia-3')}
+                        value={data()?.maia.variant ?? '23m'}
+                        onChange={(v) => void switchMaiaVariant(v)}
+                        options={maiaVariantOptions()}
+                      />
                     </Show>
+
+                    <DuAsyncButton
+                      compact
+                      disabled={!eng.available}
+                      label={tr('Benchmark', 'Probar')}
+                      loadingLabel={tr('Testing…', 'Probando…')}
+                      successLabel={tr('Done', 'Listo')}
+                      icon={() => <Gauge class="h-3.5 w-3.5" aria-hidden="true" />}
+                      onAction={() => runBenchmark(eng.id)}
+                      class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                    />
                   </div>
                 </div>
-
-                <div class="flex shrink-0 items-center gap-2">
-                  <Show when={eng.kind === 'maia3'}>
-                    <fieldset
-                      class="dc-toggle-group"
-                      aria-label={tr('Maia-3 model variant', 'Variante de Maia-3')}
-                    >
-                      <For each={['5m', '23m', '79m'] as const}>
-                        {(v) => (
-                          <button
-                            type="button"
-                            disabled={switchingMaia()}
-                            class="dc-toggle-chip uppercase"
-                            data-active={(data()?.maia.variant ?? '23m') === v ? 'true' : 'false'}
-                            aria-pressed={(data()?.maia.variant ?? '23m') === v ? 'true' : 'false'}
-                            onClick={() => void switchMaiaVariant(v)}
-                          >
-                            {v}
-                          </button>
-                        )}
-                      </For>
-                    </fieldset>
-                  </Show>
-
-                  <button
-                    type="button"
-                    onClick={() => void runBenchmark(eng.id)}
-                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-                  >
-                    <Gauge class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{tr('Benchmark', 'Probar')}</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </For>
-        </div>
+              )}
+            </For>
+          </div>
+        </DuSkeletonReveal>
       </section>
 
       {/* ==================== 2. COLLAPSIBLE POWER-USER DRAWERS (ZERO WALL OF FORMS) ==================== */}
       <DuPrettyDetails
-        summary={
-          <span class="inline-flex items-center gap-2">
-            <SlidersHorizontal class="h-4 w-4 primary-text" aria-hidden="true" />
-            <span>{tr('Engine Tuning & Custom UCI', 'Ajustes de motor y UCI personalizados')}</span>
-            <Show when={customUciEngines().length > 0}>
-              <span class="body-small outline-text tabular-nums">+{customUciEngines().length}</span>
-            </Show>
-          </span>
-        }
+        icon={() => <SlidersHorizontal class="h-4 w-4 primary-text shrink-0" aria-hidden="true" />}
+        summary={tr('Engine Tuning & Custom UCI', 'Ajustes de motor y UCI personalizados')}
+        badge={customUciEngines().length > 0 ? `+${customUciEngines().length}` : undefined}
       >
         <div class="space-y-3 pt-2">
           <div class="space-y-2.5">
             <For each={tunableEngines()}>
               {(eng) => (
-                <div class="dc-row-card space-y-2">
+                <div class="dc-row-card space-y-3">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <div class="min-w-0">
-                      <div class="label-large on-surface-text truncate">{eng.name}</div>
+                      <div class="flex items-center gap-2">
+                        <span class="label-large on-surface-text truncate">{eng.name}</span>
+                        <DuBadge tone={engineTone(eng.kind)} size="xs" variant="tag" mono>
+                          {eng.kind.toUpperCase()}
+                        </DuBadge>
+                      </div>
                       <div class="body-small outline-text truncate">{eng.binaryPath}</div>
                     </div>
                     <Show when={eng.kind === 'uci'}>
-                      <DuHoldConfirmButton
+                      <DuHoldButton
+                        compact
                         label={tr('Hold to remove', 'Mantén para quitar')}
                         confirmedLabel={tr('Removed', 'Eliminado')}
                         icon={() => <Trash2 class="h-3.5 w-3.5" />}
                         onConfirm={() => {
                           void api.delete(`/api/engines/${eng.id}`).then(() => loadEngines());
                         }}
-                        class="py-1 px-2.5 text-xs"
                       />
                     </Show>
                   </div>
 
                   <Show when={eng.kind === 'lc0'}>
-                    <div class="grid max-w-md grid-cols-2 gap-2.5">
-                      <div>
-                        <label class="du-field-label" for={`eng-${eng.id}-nodes`}>
-                          {tr('GPU node limit', 'Límite de nodos GPU')}
-                        </label>
-                        <input
-                          id={`eng-${eng.id}-nodes`}
-                          type="number"
-                          step={100}
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-end">
+                      <div class="sm:col-span-5">
+                        <DuMagneticSlider
+                          label={tr('GPU node limit', 'Límite de nodos GPU')}
                           min={100}
                           max={4000}
+                          step={100}
+                          snapPoints={LC0_NODES_SNAPS}
                           value={eng.nodesLimit ?? 800}
-                          onBlur={(e) =>
-                            void api.patch(`/api/engines/${eng.id}`, {
-                              nodesLimit: Number(e.currentTarget.value),
-                            })
-                          }
-                          class="style-2 full-width tabular-nums mt-1"
+                          unit={tr('nodes', 'nodos')}
+                          accentColor="var(--engine-lc0)"
+                          onChange={(v) => patchEngineConfig(eng.id, { nodesLimit: v }, 220)}
                         />
                       </div>
-                      <div>
-                        <label class="du-field-label" for={`eng-${eng.id}-lc0-mpv`}>
-                          MultiPV
-                        </label>
-                        <input
-                          id={`eng-${eng.id}-lc0-mpv`}
-                          type="number"
+                      <div class="space-y-1 sm:col-span-4">
+                        <span class="text-[11.5px] font-medium text-[var(--text-secondary)] block">
+                          {tr('Compute backend', 'Backend de cómputo')}
+                        </span>
+                        <DuPrettySelect
+                          compact
+                          class="w-full"
+                          ariaLabel={tr('Lc0 compute backend', 'Backend de cómputo Lc0')}
+                          value={eng.backend ?? 'onnx-dml'}
+                          options={LC0_BACKEND_OPTIONS}
+                          onChange={(val) => patchEngineConfig(eng.id, { backend: val })}
+                        />
+                      </div>
+                      <div class="sm:col-span-3 flex sm:justify-end">
+                        <DuStepper
+                          compact
+                          label="MultiPV"
                           min={1}
                           max={4}
                           value={eng.multiPv}
-                          onBlur={(e) =>
-                            void api.patch(`/api/engines/${eng.id}`, {
-                              multiPv: Number(e.currentTarget.value),
-                            })
-                          }
-                          class="style-2 full-width tabular-nums mt-1"
+                          onChange={(v) => patchEngineConfig(eng.id, { multiPv: v })}
                         />
                       </div>
                     </div>
                   </Show>
 
                   <Show when={eng.kind === 'stockfish' || eng.kind === 'uci'}>
-                    <div class="grid max-w-md grid-cols-3 gap-2.5">
-                      <div>
-                        <label class="du-field-label" for={`eng-${eng.id}-threads`}>
-                          {tr('CPU threads', 'Hilos CPU')}
-                        </label>
-                        <input
-                          id={`eng-${eng.id}-threads`}
-                          type="number"
-                          min={1}
-                          max={data()?.hardware?.logicalCores ?? 12}
-                          value={eng.threads}
-                          onBlur={(e) =>
-                            void api.patch(`/api/engines/${eng.id}`, {
-                              threads: Number(e.currentTarget.value),
-                            })
-                          }
-                          class="style-2 full-width tabular-nums mt-1"
-                        />
-                      </div>
-                      <div>
-                        <label class="du-field-label" for={`eng-${eng.id}-hash`}>
-                          Hash (MB)
-                        </label>
-                        <input
-                          id={`eng-${eng.id}-hash`}
-                          type="number"
-                          step={128}
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-center">
+                      <div class="sm:col-span-5">
+                        <DuMagneticSlider
+                          label={tr('Hash memory', 'Memoria Hash')}
                           min={64}
-                          max={4096}
-                          value={eng.hashMb}
-                          onBlur={(e) =>
-                            void api.patch(`/api/engines/${eng.id}`, {
-                              hashMb: Number(e.currentTarget.value),
-                            })
-                          }
-                          class="style-2 full-width tabular-nums mt-1"
+                          max={2048}
+                          step={64}
+                          snapPoints={HASH_SNAPS}
+                          value={Math.max(64, Math.min(2048, eng.hashMb))}
+                          unit="MB"
+                          accentColor={eng.kind === 'stockfish' ? 'var(--engine-sf)' : undefined}
+                          onChange={(v) => patchEngineConfig(eng.id, { hashMb: v }, 220)}
                         />
                       </div>
-                      <div>
-                        <label class="du-field-label" for={`eng-${eng.id}-mpv`}>
-                          MultiPV
-                        </label>
-                        <input
-                          id={`eng-${eng.id}-mpv`}
-                          type="number"
+                      <div class="flex flex-wrap items-center gap-3 sm:col-span-7 sm:justify-end">
+                        <DuStepper
+                          compact
+                          label={tr('Threads', 'Hilos')}
+                          min={1}
+                          max={maxThreads()}
+                          value={Math.min(maxThreads(), eng.threads)}
+                          onChange={(v) => patchEngineConfig(eng.id, { threads: v })}
+                        />
+                        <DuStepper
+                          compact
+                          label="MultiPV"
                           min={1}
                           max={5}
                           value={eng.multiPv}
-                          onBlur={(e) =>
-                            void api.patch(`/api/engines/${eng.id}`, {
-                              multiPv: Number(e.currentTarget.value),
-                            })
-                          }
-                          class="style-2 full-width tabular-nums mt-1"
+                          onChange={(v) => patchEngineConfig(eng.id, { multiPv: v })}
                         />
                       </div>
                     </div>
@@ -530,6 +599,7 @@ export function EnginesAdvancedPanel() {
             </div>
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-12">
               <input
+                ref={customNameInputEl}
                 type="text"
                 name="custom-engine-name"
                 autocomplete="off"
@@ -540,6 +610,7 @@ export function EnginesAdvancedPanel() {
                 class="style-2 sm:col-span-4"
               />
               <input
+                ref={customPathInputEl}
                 type="text"
                 name="custom-engine-path"
                 autocomplete="off"
@@ -550,27 +621,26 @@ export function EnginesAdvancedPanel() {
                 aria-label={tr('Custom engine binary path', 'Ruta al binario del motor')}
                 class="style-2 sm:col-span-6"
               />
-              <button
-                type="button"
-                onClick={() => void addCustomEngine()}
+              <DuAsyncButton
+                compact
+                label={tr('Add', 'Añadir')}
+                loadingLabel={tr('Adding…', 'Añadiendo…')}
+                successLabel={tr('Added', 'Añadido')}
+                icon={() => <Plus class="h-3.5 w-3.5" aria-hidden="true" />}
+                onAction={addCustomEngine}
                 class="style-7 slim rounded primary-container on-primary-container-text sm:col-span-2"
-              >
-                <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{tr('Add', 'Añadir')}</span>
-              </button>
+              />
             </div>
           </div>
         </div>
       </DuPrettyDetails>
 
       <DuPrettyDetails
-        summary={
-          <span class="inline-flex items-center gap-2">
-            <User class="h-4 w-4 primary-text" aria-hidden="true" />
-            <span>{tr('Profile & Linked Accounts', 'Perfil y cuentas en línea')}</span>
-            <span class="body-small outline-text tabular-nums">
-              · {formatPlayerDisplayName(displayName(), lang())} ({estimatedElo()})
-            </span>
+        icon={() => <User class="h-4 w-4 primary-text shrink-0" aria-hidden="true" />}
+        summary={tr('Profile & Linked Accounts', 'Perfil y cuentas en línea')}
+        meta={
+          <span class="tabular-nums">
+            {formatPlayerDisplayName(displayName(), lang())} · <DuRollingNumber value={estimatedElo()} />
           </span>
         }
       >
@@ -589,17 +659,16 @@ export function EnginesAdvancedPanel() {
                 class="style-2 full-width"
               />
             </div>
-            <div class="du-field-group">
-              <label class="du-field-label" for="prof-elo">
-                {tr('Estimated Elo', 'Elo estimado')}
-              </label>
-              <input
-                id="prof-elo"
-                type="number"
+            <div class="du-field-group justify-center">
+              <DuMagneticSlider
+                label={tr('Estimated Elo', 'Elo estimado')}
+                min={400}
+                max={2800}
                 step={50}
+                snapPoints={ELO_SNAPS}
                 value={estimatedElo()}
-                onInput={(e) => setEstimatedElo(Number(e.currentTarget.value))}
-                class="style-2 full-width tabular-nums"
+                unit="Elo"
+                onChange={setEstimatedElo}
               />
             </div>
             <div class="du-field-group sm:col-span-2">
@@ -688,6 +757,7 @@ export function EnginesAdvancedPanel() {
           </div>
 
           <DuAsyncButton
+            compact
             label={tr('Save profile', 'Guardar perfil')}
             loadingLabel={t('common.saving')}
             successLabel={t('common.saved')}
@@ -699,16 +769,14 @@ export function EnginesAdvancedPanel() {
       </DuPrettyDetails>
 
       <DuPrettyDetails
-        summary={
-          <span class="inline-flex items-center gap-2">
-            <Brain class="h-4 w-4 primary-text" aria-hidden="true" />
-            <span>{tr('Local LLM Coach (Optional)', 'Coach LLM local (Opcional)')}</span>
-            <Show when={llmStatus()?.reachable}>
-              <span class="status-chip" data-tone="success">
-                {tr('Connected', 'Conectado')}
-              </span>
-            </Show>
-          </span>
+        icon={() => <Brain class="h-4 w-4 primary-text shrink-0" aria-hidden="true" />}
+        summary={tr('Local LLM Coach (Optional)', 'Coach LLM local (Opcional)')}
+        meta={
+          <Show when={llmStatus()?.reachable}>
+            <DuBadge tone="success" size="xs" dot>
+              {tr('Connected', 'Conectado')}
+            </DuBadge>
+          </Show>
         }
       >
         <div class="space-y-3 pt-2">
@@ -719,15 +787,15 @@ export function EnginesAdvancedPanel() {
                 'Las explicaciones deterministas funcionan siempre sin conexión. Conecta Ollama o llama.cpp si deseas comentarios extra.'
               )}
             </p>
-            <button
-              type="button"
-              disabled={checkingLlm()}
-              onClick={() => void checkLlmStatus()}
+            <DuAsyncButton
+              compact
+              label={tr('Check', 'Probar')}
+              loadingLabel={tr('Checking…', 'Probando…')}
+              successLabel={tr('Checked', 'Listo')}
+              icon={() => <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />}
+              onAction={checkLlmStatus}
               class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0"
-            >
-              <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{tr('Check', 'Probar')}</span>
-            </button>
+            />
           </div>
 
           <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -735,48 +803,63 @@ export function EnginesAdvancedPanel() {
               <span class="du-field-label" id="llm-provider-label">
                 {tr('Provider', 'Proveedor')}
               </span>
-              <fieldset aria-labelledby="llm-provider-label" class="dc-toggle-group flex-wrap mt-1">
-                <For
-                  each={[
-                    { id: 'none' as const, label: tr('Built-in only', 'Solo integrado') },
-                    { id: 'ollama' as const, label: 'Ollama' },
-                    { id: 'llamacpp' as const, label: 'llama.cpp' },
-                    { id: 'custom' as const, label: tr('OpenAI Local', 'OpenAI Local') },
-                  ]}
-                >
-                  {(prov) => (
-                    <button
-                      type="button"
-                      class="dc-toggle-chip"
-                      data-active={llmProvider() === prov.id ? 'true' : 'false'}
-                      aria-pressed={llmProvider() === prov.id ? 'true' : 'false'}
-                      onClick={() => {
-                        setLlmProvider(prov.id);
-                        if (prov.id === 'ollama') setLlmBaseUrl('http://127.0.0.1:11434');
-                        if (prov.id === 'llamacpp') setLlmBaseUrl('http://127.0.0.1:8080');
-                      }}
-                    >
-                      {prov.label}
-                    </button>
-                  )}
-                </For>
-              </fieldset>
+              <div class="pt-1">
+                <DuPrettyChoice
+                  compact
+                  ariaLabel={tr('Local LLM provider', 'Proveedor LLM local')}
+                  value={llmProvider()}
+                  onChange={(prov) => {
+                    setLlmProvider(prov);
+                    if (prov === 'ollama') setLlmBaseUrl('http://127.0.0.1:11434');
+                    if (prov === 'llamacpp') setLlmBaseUrl('http://127.0.0.1:8080');
+                  }}
+                  options={llmProviderOptions()}
+                />
+              </div>
             </div>
 
             <div class="du-field-group">
               <label class="du-field-label" for="llm-model">
                 {tr('Model', 'Modelo')}
               </label>
-              <input
-                id="llm-model"
-                type="text"
-                autocomplete="off"
-                spellcheck={false}
-                value={llmModel()}
-                onInput={(e) => setLlmModel(e.currentTarget.value)}
-                placeholder="qwen2.5:7b, llama3.2…"
-                class="style-2 full-width"
-              />
+              <Show
+                when={detectedLlmOptions().length > 0}
+                fallback={
+                  <input
+                    id="llm-model"
+                    type="text"
+                    autocomplete="off"
+                    spellcheck={false}
+                    value={llmModel()}
+                    onInput={(e) => setLlmModel(e.currentTarget.value)}
+                    placeholder="qwen2.5:7b, llama3.2…"
+                    class="style-2 full-width"
+                  />
+                }
+              >
+                <div class="space-y-1.5">
+                  <DuPrettySelect
+                    compact
+                    searchable
+                    class="w-full"
+                    ariaLabel={tr('Detected local models', 'Modelos locales detectados')}
+                    placeholder={tr('Choose detected model…', 'Elegir modelo detectado…')}
+                    value={llmModel()}
+                    options={detectedLlmOptions()}
+                    onChange={setLlmModel}
+                  />
+                  <input
+                    id="llm-model"
+                    type="text"
+                    autocomplete="off"
+                    spellcheck={false}
+                    value={llmModel()}
+                    onInput={(e) => setLlmModel(e.currentTarget.value)}
+                    placeholder="qwen2.5:7b, llama3.2…"
+                    class="style-2 full-width"
+                  />
+                </div>
+              </Show>
             </div>
 
             <div class="du-field-group">
@@ -797,31 +880,19 @@ export function EnginesAdvancedPanel() {
 
           <Show when={llmStatus()}>
             {(st) => (
-              <div class="dc-row-card space-y-2">
-                <div class="simple-container align-center gap-8 body-small">
-                  <span class="on-surface-variant-text">{tr('Status:', 'Estado:')}</span>
-                  <span class="status-chip" data-tone={st().reachable ? 'success' : 'primary'}>
-                    {st().reachable
-                      ? tr('Connected locally', 'Conectado localmente')
-                      : tr('Not detected at this URL', 'No detectado en esta URL')}
-                  </span>
-                </div>
-                <Show when={st().availableModels.length > 0}>
-                  <div class="simple-container wrap gap-1.5">
-                    <For each={st().availableModels.slice(0, 6)}>
-                      {(m) => (
-                        <button type="button" onClick={() => setLlmModel(m)} class="dc-filter-pill">
-                          {m}
-                        </button>
-                      )}
-                    </For>
-                  </div>
-                </Show>
+              <div class="dc-row-card flex flex-wrap items-center justify-between gap-2">
+                <span class="body-small on-surface-variant-text">{tr('Connection status', 'Estado')}</span>
+                <DuBadge tone={st().reachable ? 'success' : 'neutral'} size="xs" dot>
+                  {st().reachable
+                    ? tr('Connected locally', 'Conectado localmente')
+                    : tr('Not detected at this URL', 'No detectado en esta URL')}
+                </DuBadge>
               </div>
             )}
           </Show>
 
           <DuAsyncButton
+            compact
             label={tr('Save LLM settings', 'Guardar configuración LLM')}
             loadingLabel={t('common.saving')}
             successLabel={t('common.saved')}
@@ -833,12 +904,8 @@ export function EnginesAdvancedPanel() {
       </DuPrettyDetails>
 
       <DuPrettyDetails
-        summary={
-          <span class="inline-flex items-center gap-2">
-            <Terminal class="h-4 w-4 primary-text" aria-hidden="true" />
-            <span>{tr('System & Blood Core Diagnostics', 'Diagnóstico del sistema y Blood Core')}</span>
-          </span>
-        }
+        icon={() => <Terminal class="h-4 w-4 primary-text shrink-0" aria-hidden="true" />}
+        summary={tr('System & Blood Core Diagnostics', 'Diagnóstico del sistema y Blood Core')}
       >
         <div class="space-y-3 pt-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -848,39 +915,47 @@ export function EnginesAdvancedPanel() {
                 'Todos tus datos viven localmente en data/escaque.db (SQLite) y archivos Parquet.'
               )}
             </p>
-            <button
-              type="button"
-              onClick={() => void loadBloodStatus()}
+            <DuAsyncButton
+              compact
+              label={tr('Refresh', 'Actualizar')}
+              loadingLabel={tr('Refreshing…', 'Actualizando…')}
+              successLabel={tr('Updated', 'Actualizado')}
+              icon={() => <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />}
+              onAction={async () => {
+                await loadBloodStatus();
+                return true;
+              }}
               class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-            >
-              <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{tr('Refresh', 'Actualizar')}</span>
-            </button>
+            />
           </div>
 
           <Show when={bloodStatus()}>
             {(b) => (
-              <div class="dc-row-card space-y-1.5 tabular-nums">
+              <div class="dc-row-card space-y-2 tabular-nums">
                 <div class="simple-container justify-between align-center">
                   <span class="body-small on-surface-variant-text">{tr('Core mode', 'Modo activo')}</span>
-                  <span class="status-chip" data-tone={b().mode === 'blood-native' ? 'success' : 'alert'}>
+                  <DuBadge tone={b().mode === 'blood-native' ? 'success' : 'warning'} size="xs" dot>
                     {b().mode === 'blood-native'
                       ? tr('Native Blood binary', 'Binario nativo Blood')
                       : tr('TypeScript fallback', 'Respaldo TypeScript')}
-                  </span>
+                  </DuBadge>
                 </div>
                 <Show when={b().bloodVersion}>
                   <div class="simple-container justify-between align-center">
                     <span class="body-small on-surface-variant-text">Blood</span>
-                    <span class="label-large on-surface-text">v{b().bloodVersion}</span>
+                    <DuBadge tone="neutral" size="xs" variant="tag" mono>
+                      v{b().bloodVersion}
+                    </DuBadge>
                   </div>
                 </Show>
                 <div class="simple-container justify-between align-center">
                   <span class="body-small on-surface-variant-text">
                     {tr('Latency / Requests', 'Latencia / Solicitudes')}
                   </span>
-                  <span class="label-large on-surface-text">
-                    {b().pingMs ?? 0}&nbsp;ms · <DuRollingNumber value={b().requestsServed ?? 0} />
+                  <span class="label-large on-surface-text inline-flex items-center gap-1.5">
+                    <DuRollingNumber value={b().pingMs ?? 0} suffix=" ms" />
+                    <span class="outline-text">·</span>
+                    <DuRollingNumber value={b().requestsServed ?? 0} />
                   </span>
                 </div>
               </div>

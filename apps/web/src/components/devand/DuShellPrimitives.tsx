@@ -1,6 +1,222 @@
-import { createEffect, createUniqueId, For, type JSX, onCleanup, onMount, Show } from 'solid-js';
-import { loadDevandUiLazy } from '../../lib/devandRuntime';
+import {
+  createEffect,
+  createSignal,
+  createUniqueId,
+  For,
+  type JSX,
+  mergeProps,
+  onCleanup,
+  onMount,
+  Show,
+} from 'solid-js';
+import { isReducedMotionPreferred, loadDevandUiLazy } from '../../lib/devandRuntime';
 import { tr } from '../../lib/i18n';
+
+/* ---------- Micro-animation imperative triggers (anim.error-shake / anim.spring-pop) ---------- */
+const activeAnimTimers = new WeakMap<HTMLElement, number>();
+
+function runClassAnimation(el: HTMLElement | null | undefined, className: string, fallbackMs: number): void {
+  if (!el?.isConnected || isReducedMotionPreferred()) return;
+  const prevTimer = activeAnimTimers.get(el);
+  if (prevTimer !== undefined) {
+    window.clearTimeout(prevTimer);
+    activeAnimTimers.delete(el);
+  }
+  el.classList.remove(className);
+  // Force synchronous reflow so re-adding restarts CSS keyframe cleanly
+  void el.offsetWidth;
+  el.classList.add(className);
+
+  const cleanup = () => {
+    el.classList.remove(className);
+    const t = activeAnimTimers.get(el);
+    if (t !== undefined) {
+      window.clearTimeout(t);
+      activeAnimTimers.delete(el);
+    }
+  };
+  el.addEventListener('animationend', cleanup, { once: true });
+  const timer = window.setTimeout(cleanup, fallbackMs);
+  activeAnimTimers.set(el, timer);
+}
+
+/** Triggers devand-ui `anim.error-shake` (±5px horizontal vibration, 320ms, reduced-motion safe). */
+export function triggerErrorShake(el: HTMLElement | null | undefined): void {
+  runClassAnimation(el, 'anim-error-shake', 420);
+}
+
+/** Triggers devand-ui `anim.spring-pop` (`animation-spring-pop`, reduced-motion safe). */
+export function triggerSpringPop(el: HTMLElement | null | undefined): void {
+  runClassAnimation(el, 'animation-spring-pop', 960);
+}
+
+/* ---------- Semantic Badge & Tag (Light + Dark calibrated across all 19 themes) ---------- */
+export type DuBadgeTone =
+  'neutral' | 'primary' | 'success' | 'warning' | 'danger' | 'info' | 'sf' | 'lc0' | 'maia';
+
+export interface DuBadgeProps {
+  tone?: DuBadgeTone;
+  size?: 'xs' | 'sm' | 'md';
+  variant?: 'pill' | 'tag';
+  dot?: boolean;
+  pulse?: boolean;
+  mono?: boolean;
+  icon?: () => JSX.Element;
+  class?: string;
+  title?: string;
+  children: JSX.Element;
+}
+
+export function DuBadge(props: DuBadgeProps) {
+  const tone = () => props.tone ?? 'neutral';
+  const size = () => props.size ?? 'sm';
+  const variant = () => props.variant ?? 'pill';
+
+  return (
+    <span
+      class={`dc-badge dc-badge--${size()} ${variant() === 'tag' ? 'dc-badge--tag' : ''} ${
+        props.mono ? 'tabular-nums' : ''
+      } ${props.class ?? ''}`}
+      data-tone={tone()}
+      title={props.title}
+      style={props.mono ? { 'font-family': 'var(--app-mono-font)' } : undefined}
+    >
+      <Show when={props.dot}>
+        <span class={`dc-badge__dot ${props.pulse ? 'is-pulsing' : ''}`} aria-hidden="true" />
+      </Show>
+      <Show when={props.icon}>{(renderIcon) => renderIcon()()}</Show>
+      <span class="dc-badge__text">{props.children}</span>
+    </span>
+  );
+}
+
+export function DuTag(props: DuBadgeProps) {
+  const merged = mergeProps({ variant: 'tag' as const }, props);
+  return <DuBadge {...merged} />;
+}
+
+/* ---------- Skeleton Reveal (comp.skeleton-reveal — semantic aria-busy + oklab shimmer + crisp reveal) ---------- */
+export interface DuSkeletonRevealProps {
+  loading?: boolean;
+  rows?: number;
+  variant?: 'lines' | 'card' | 'list' | 'board' | 'bar';
+  height?: string;
+  class?: string;
+  ariaLabel?: string;
+  children?: JSX.Element;
+}
+
+const LINE_WIDTHS = ['88%', '100%', '72%', '94%', '64%', '82%'] as const;
+
+export function DuSkeletonReveal(props: DuSkeletonRevealProps) {
+  const isLoading = () => (props.loading === undefined ? !props.children : props.loading);
+  const [wasLoading, setWasLoading] = createSignal(isLoading());
+
+  createEffect(() => {
+    if (isLoading()) setWasLoading(true);
+  });
+
+  const rowIndexes = () => {
+    const count = Math.max(1, Math.min(12, props.rows ?? (props.variant === 'bar' ? 1 : 3)));
+    return Array.from({ length: count }, (_, i) => i);
+  };
+
+  const variant = () => props.variant ?? 'lines';
+
+  return (
+    <Show
+      when={!isLoading()}
+      fallback={
+        <div
+          role="status"
+          class={`du-skeleton-host dc-skel-group ${props.class ?? ''}`}
+          aria-busy="true"
+          aria-live="polite"
+          aria-label={props.ariaLabel ?? tr('Loading content…', 'Cargando contenido…')}
+          style={props.height ? { 'min-block-size': props.height } : undefined}
+        >
+          <Show when={variant() === 'board'}>
+            <div class="du-skel-target dc-skel-board" />
+          </Show>
+          <Show when={variant() === 'bar'}>
+            <div
+              class="du-skel-target dc-skel-line"
+              style={{ 'block-size': props.height ?? '18px', 'inline-size': '100%' }}
+            />
+          </Show>
+          <Show when={variant() === 'card'}>
+            <div class="dc-skel-card">
+              <div class="flex items-center justify-between gap-3">
+                <div
+                  class="du-skel-target dc-skel-line"
+                  style={{ 'inline-size': '38%', 'block-size': '14px' }}
+                />
+                <div
+                  class="du-skel-target dc-skel-line"
+                  style={{ 'inline-size': '18%', 'block-size': '12px' }}
+                />
+              </div>
+              <For each={rowIndexes()}>
+                {(idx) => (
+                  <div
+                    class="du-skel-target dc-skel-line"
+                    style={{
+                      'inline-size': LINE_WIDTHS[idx % LINE_WIDTHS.length],
+                      'block-size': idx === 0 ? '13px' : '11px',
+                    }}
+                  />
+                )}
+              </For>
+            </div>
+          </Show>
+          <Show when={variant() === 'list'}>
+            <div class="space-y-2">
+              <For each={rowIndexes()}>
+                {(idx) => (
+                  <div class="dc-skel-list-row">
+                    <div class="du-skel-target dc-skel-avatar" />
+                    <div class="flex-1 space-y-1.5">
+                      <div
+                        class="du-skel-target dc-skel-line"
+                        style={{
+                          'inline-size': LINE_WIDTHS[idx % LINE_WIDTHS.length],
+                          'block-size': '12px',
+                        }}
+                      />
+                      <div
+                        class="du-skel-target dc-skel-line"
+                        style={{ 'inline-size': '44%', 'block-size': '10px' }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
+          <Show when={variant() === 'lines'}>
+            <div class="space-y-2">
+              <For each={rowIndexes()}>
+                {(idx) => (
+                  <div
+                    class="du-skel-target dc-skel-line"
+                    style={{
+                      'inline-size': LINE_WIDTHS[idx % LINE_WIDTHS.length],
+                      'block-size': idx === 0 ? '13px' : '11px',
+                    }}
+                  />
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+      }
+    >
+      <div class={`du-skeleton-host ${wasLoading() ? 'dc-view-enter' : ''} ${props.class ?? ''}`}>
+        {props.children}
+      </div>
+    </Show>
+  );
+}
 
 /* ---------- PrettyTabs (comp.pretty-tabs + Native CSS Anchor Positioning) ---------- */
 export interface PrettyTabOption<T extends string = string> {
@@ -89,6 +305,7 @@ export function DuPrettyTabs<T extends string = string>(props: DuPrettyTabsProps
         `.pretty-tabs__tab[data-value="${CSS.escape(target.id)}"]`
       );
       tabBtn?.focus();
+      tabBtn?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   };
 
@@ -123,7 +340,7 @@ export function DuPrettyTabs<T extends string = string>(props: DuPrettyTabsProps
               <Show when={opt.icon}>{(renderIcon) => renderIcon()()}</Show>
               <span>{opt.label}</span>
               <Show when={opt.badge !== undefined}>
-                <span class="du-badge" style={{ 'min-inline-size': '20px', 'block-size': '20px' }}>
+                <span class="du-badge" style={{ 'min-inline-size': '19px', 'block-size': '19px' }}>
                   {opt.badge}
                 </span>
               </Show>

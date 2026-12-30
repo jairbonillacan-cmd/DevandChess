@@ -1,6 +1,6 @@
 import { Compass, Crown, Eye, Target } from 'lucide-solid';
 import { lazy, Match, Suspense, Switch } from 'solid-js';
-import { DuPrettyTabs } from '../../components/devand/DevandPrimitives';
+import { DuPrettyTabs, DuSkeletonReveal } from '../../components/devand/DevandPrimitives';
 import { t, tr } from '../../lib/i18n';
 import { setTrainTab, type TrainSubTab, trainTab } from '../../store/appStore';
 
@@ -36,16 +36,16 @@ function preloadTrainTab(tabId: string | undefined): void {
 
 function TrainLoadingFallback() {
   return (
-    <div
-      role="status"
-      class="grid grid-cols-1 gap-4 lg:grid-cols-12"
-      aria-busy="true"
-      aria-label={tr('Loading training workspace…', 'Cargando entrenamiento…')}
-    >
-      <div class="content-box surface-container-low aspect-square w-full max-w-[540px] justify-self-center opacity-70 lg:col-span-7" />
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div class="w-full max-w-[540px] justify-self-center lg:col-span-7">
+        <DuSkeletonReveal
+          variant="board"
+          ariaLabel={tr('Loading training workspace…', 'Cargando entrenamiento…')}
+        />
+      </div>
       <div class="space-y-3 lg:col-span-5">
-        <div class="content-box surface-container-low h-52 opacity-70" />
-        <div class="content-box surface-container-low h-28 opacity-50" />
+        <DuSkeletonReveal variant="card" rows={4} />
+        <DuSkeletonReveal variant="card" rows={2} />
       </div>
     </div>
   );

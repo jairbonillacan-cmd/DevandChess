@@ -1,6 +1,6 @@
 import { BookOpen, Database, Library, Radio } from 'lucide-solid';
 import { lazy, Match, Suspense, Switch } from 'solid-js';
-import { DuPrettyTabs } from '../../components/devand/DevandPrimitives';
+import { DuPrettyTabs, DuSkeletonReveal } from '../../components/devand/DevandPrimitives';
 import { t, tr } from '../../lib/i18n';
 import { type LibrarySubTab, libraryTab, setLibraryTab } from '../../store/appStore';
 
@@ -35,14 +35,13 @@ function preloadLibraryTab(tabId: string | undefined): void {
 
 function LibraryLoadingFallback() {
   return (
-    <div
-      role="status"
-      class="space-y-3"
-      aria-busy="true"
-      aria-label={tr('Loading library section…', 'Cargando sección de biblioteca…')}
-    >
-      <div class="content-box surface-container-low h-12 opacity-70" />
-      <div class="content-box surface-container-low h-72 opacity-55" />
+    <div class="space-y-3">
+      <DuSkeletonReveal
+        variant="bar"
+        height="36px"
+        ariaLabel={tr('Loading library section…', 'Cargando sección de biblioteca…')}
+      />
+      <DuSkeletonReveal variant="list" rows={5} />
     </div>
   );
 }

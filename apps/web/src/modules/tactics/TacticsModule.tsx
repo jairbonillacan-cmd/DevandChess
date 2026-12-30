@@ -10,10 +10,34 @@ import {
   uciToSan,
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { CheckCircle2, HelpCircle, Microscope, RefreshCw, XCircle } from 'lucide-solid';
-import { createEffect, createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from 'solid-js';
+import { CheckCircle2, Copy, HelpCircle, Microscope, RefreshCw, Sparkles, XCircle } from 'lucide-solid';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
-import { DuRollingNumber, DuSwitch } from '../../components/devand/DevandPrimitives';
+import {
+  DuAsyncButton,
+  DuBadge,
+  DuIconSwapButton,
+  DuPrettyDetails,
+  DuPrettySelect,
+  DuRollingNumber,
+  DuSkeletonReveal,
+  DuSlotText,
+  DuStepper,
+  DuSwitch,
+  DuTag,
+  triggerErrorShake,
+  triggerSpringPop,
+} from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { lang, localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
@@ -66,6 +90,10 @@ export function TacticsModule() {
   let puzzleAbort: AbortController | null = null;
   let statsAbort: AbortController | null = null;
   let fsrsAbort: AbortController | null = null;
+  let boardWrapEl: HTMLDivElement | undefined;
+  let feedbackEl: HTMLDivElement | undefined;
+  let streakEl: HTMLDivElement | undefined;
+  let eloBadgeEl: HTMLSpanElement | undefined;
 
   const clearPendingTimer = () => {
     if (pendingTimer !== undefined) {
@@ -77,6 +105,8 @@ export function TacticsModule() {
   const [tab, setTab] = createSignal<TacticsTab>('adaptive');
   const [stats, setStats] = createSignal<StatsCompat | null>(null);
   const [dueFsrsCount, setDueFsrsCount] = createSignal(0);
+  const [loadingPuzzle, setLoadingPuzzle] = createSignal(true);
+  const [loadingFsrs, setLoadingFsrs] = createSignal(false);
 
   const [themeFilter, setThemeFilter] = createSignal('all');
   const [minRating, setMinRating] = createSignal(600);
@@ -141,6 +171,7 @@ export function TacticsModule() {
     fsrsAbort?.abort();
     const ac = new AbortController();
     fsrsAbort = ac;
+    setLoadingFsrs(true);
     try {
       const res = await apiRequest<{ cards: FsrsCardRecord[] }>('/api/fsrs/due?type=all&all=1&limit=50', {
         signal: ac.signal,
@@ -156,6 +187,8 @@ export function TacticsModule() {
       if (!isAbortError(err)) {
         // ignore transient error
       }
+    } finally {
+      if (!disposed && !ac.signal.aborted) setLoadingFsrs(false);
     }
   };
 
@@ -188,6 +221,7 @@ export function TacticsModule() {
     puzzleAbort?.abort();
     const ac = new AbortController();
     puzzleAbort = ac;
+    if (!puzzle()) setLoadingPuzzle(true);
 
     const params = new URLSearchParams();
     const mode = overrideMode ?? tab();
@@ -220,6 +254,8 @@ export function TacticsModule() {
       if (!isAbortError(err)) {
         // ignore transient error
       }
+    } finally {
+      if (!disposed && !ac.signal.aborted) setLoadingPuzzle(false);
     }
   };
 
@@ -267,10 +303,13 @@ export function TacticsModule() {
         setStatus('solved');
         setFsrsAwaitingGrade(true);
         playChessSound('correct', soundOn());
+        queueMicrotask(() => triggerSpringPop(feedbackEl));
       } else {
         setStatus('wrong');
         playChessSound('wrong', soundOn());
         setHintArrow([{ from: expected.slice(0, 2), to: expected.slice(2, 4), brush: 'yellow' }]);
+        triggerErrorShake(boardWrapEl);
+        queueMicrotask(() => triggerErrorShake(feedbackEl));
       }
       return;
     }
@@ -294,6 +333,8 @@ export function TacticsModule() {
       setSessionStreak(0);
       setStatus('wrong');
       playChessSound('wrong', soundOn());
+      triggerErrorShake(boardWrapEl);
+      queueMicrotask(() => triggerErrorShake(feedbackEl));
       if (tab() === 'storm' && stormActive()) {
         setStormStreak(0);
         setStormErrors((e) => e + 1);
@@ -310,6 +351,10 @@ export function TacticsModule() {
     if (nextIdx >= activePuz.movesUci.length || chess.isCheckmate()) {
       setStatus('solved');
       playChessSound('correct', soundOn());
+      queueMicrotask(() => {
+        triggerSpringPop(feedbackEl);
+        triggerSpringPop(streakEl);
+      });
       const elapsedMs = Date.now() - startTimeMs;
 
       const wp = activeWp();
@@ -375,6 +420,7 @@ export function TacticsModule() {
       if (disposed) return;
       setRatingDelta(res.delta);
       setSessionStreak((s) => (failedOnce() ? 0 : s + 1));
+      if (!failedOnce()) triggerSpringPop(eloBadgeEl);
       await loadStats();
       await loadProfile();
       return;
@@ -459,6 +505,22 @@ export function TacticsModule() {
   const turnSide = () => (fen().split(' ')[1] === 'b' ? 'black' : 'white');
   const totalInParquet = () => stats()?.totalInParquet ?? stats()?.totalInDb ?? 50000;
 
+  const themeSelectOptions = createMemo(() => [
+    { value: 'all', label: tr('All motifs', 'Todos los motivos') },
+    ...THEME_ENTRIES.map(([k, v]) => ({
+      value: k,
+      label: lang() === 'es' ? v.label : formatThemeLabel(k),
+    })),
+  ]);
+
+  const statusHeading = createMemo(() => {
+    if (status() === 'solved') return tr('Solved!', '¡Resuelto!');
+    if (status() === 'wrong') return tr('Try again', 'Intenta otra vez');
+    return orientation() === 'white'
+      ? tr('White to move', 'Juegan las Blancas')
+      : tr('Black to move', 'Juegan las Negras');
+  });
+
   return (
     <div class="space-y-3">
       {/* Sleek borderless underline sub-tabs (eliminates stacked dark pill tower) */}
@@ -483,9 +545,9 @@ export function TacticsModule() {
                 >
                   <span>{lang() === 'es' ? opt.labelEs : opt.labelEn}</span>
                   <Show when={opt.id === 'fsrs' && dueFsrsCount() > 0}>
-                    <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] tabular-nums">
+                    <DuBadge tone="primary" size="xs" mono>
                       {dueFsrsCount()}
-                    </span>
+                    </DuBadge>
                   </Show>
                 </button>
               );
@@ -496,14 +558,10 @@ export function TacticsModule() {
         <Show when={stats()}>
           {(st) => (
             <div class="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
-              <span
-                class="rounded-[7px] bg-[var(--bg-surface)] px-2.5 py-0.5 font-medium text-[var(--text-primary)]"
-                style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
-              >
-                {tr('Tactical Elo', 'Elo táctico')}{' '}
-                <strong class="ml-0.5 text-[var(--accent)]">
-                  <DuRollingNumber value={st().tacticalRating ?? 1000} />
-                </strong>
+              <span ref={eloBadgeEl} class="inline-flex">
+                <DuBadge tone="primary" size="sm" mono>
+                  {tr('Tactical Elo', 'Elo táctico')} <DuRollingNumber value={st().tacticalRating ?? 1000} />
+                </DuBadge>
               </span>
               <span class="text-[var(--text-muted)]">
                 {totalInParquet().toLocaleString(localeTag())} {tr('puzzles', 'puzzles')}
@@ -518,7 +576,11 @@ export function TacticsModule() {
         fallback={
           <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
             <div class="flex justify-center lg:col-span-7">
-              <div class="w-full" style={{ 'max-width': 'min(calc(100dvh - 210px), 560px)' }}>
+              <div
+                ref={boardWrapEl}
+                class="w-full"
+                style={{ 'max-width': 'min(calc(100dvh - 210px), 560px)' }}
+              >
                 <ChessboardSolid
                   fen={fen()}
                   orientation={orientation()}
@@ -555,8 +617,8 @@ export function TacticsModule() {
                           </strong>
                         </div>
                         <div>
-                          {tr('Streak:', 'Racha:')} {stormStreak()} · {tr('Misses:', 'Errores:')}{' '}
-                          {stormErrors()}
+                          {tr('Streak:', 'Racha:')} <DuRollingNumber value={stormStreak()} /> ·{' '}
+                          {tr('Misses:', 'Errores:')} {stormErrors()}
                         </div>
                       </div>
                     </div>
@@ -570,7 +632,7 @@ export function TacticsModule() {
                         setStormActive(true);
                         void fetchNextPuzzle('storm');
                       }}
-                      class="style-7 slim rounded primary-container on-primary-container-text"
+                      class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
                     >
                       {stormActive() ? tr('Restart', 'Reiniciar') : tr('Start Storm', 'Iniciar Storm')}
                     </button>
@@ -606,262 +668,293 @@ export function TacticsModule() {
                 <Show
                   when={tab() === 'fsrs'}
                   fallback={
-                    <>
-                      <div class="flex items-center justify-between gap-2">
-                        <div class="flex items-center gap-2">
-                          <span
-                            class="inline-block h-2.5 w-2.5 rounded-full shrink-0"
-                            style={{
-                              background: orientation() === 'white' ? '#f4f2ec' : '#1e2127',
-                              border: SIDE_DOT_BORDER,
-                            }}
-                            aria-hidden="true"
-                          />
-                          <span class="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
-                            {orientation() === 'white'
-                              ? tr('White to move', 'Juegan las Blancas')
-                              : tr('Black to move', 'Juegan las Negras')}
-                          </span>
-                        </div>
-                        <Show when={puzzle()}>
-                          {(p) => (
-                            <span class="rounded-[7px] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
-                              {p().rating} Elo
-                            </span>
-                          )}
-                        </Show>
-                      </div>
-
-                      <Show when={tab() === 'blindfold'}>
-                        <p class="text-[12.5px] text-[var(--text-secondary)] m-0">
-                          {tr(
-                            'Hover the board briefly to peek at piece placement.',
-                            'Pasa el cursor sobre el tablero para confirmar posiciones.'
-                          )}
-                        </p>
-                      </Show>
-
-                      <div aria-live="polite">
-                        <Show when={status() === 'solved'}>
-                          <div
-                            class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px]"
-                            style={{
-                              background: 'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))',
-                              color: 'var(--text-primary)',
-                            }}
-                          >
-                            <CheckCircle2
-                              class="h-4 w-4 shrink-0"
-                              style={{ color: 'var(--state-good)' }}
+                    <DuSkeletonReveal loading={loadingPuzzle() && !puzzle()} variant="lines" rows={4}>
+                      <div class="space-y-3">
+                        <div class="flex items-center justify-between gap-2">
+                          <div class="flex items-center gap-2 min-w-0">
+                            <span
+                              class="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+                              style={{
+                                background: orientation() === 'white' ? '#f4f2ec' : '#1e2127',
+                                border: SIDE_DOT_BORDER,
+                              }}
                               aria-hidden="true"
                             />
-                            <span>
-                              {tr('Solved.', 'Resuelto.')}{' '}
-                              <Show when={ratingDelta() !== null}>
-                                <strong class="tabular-nums">
-                                  ({(ratingDelta() ?? 0) >= 0 ? `+${ratingDelta()}` : ratingDelta()} Elo)
-                                </strong>
-                              </Show>
+                            <span class="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                              <DuSlotText text={statusHeading()} />
                             </span>
                           </div>
+                          <Show when={puzzle()}>
+                            {(p) => (
+                              <DuBadge tone="neutral" size="sm" mono>
+                                {p().rating} Elo
+                              </DuBadge>
+                            )}
+                          </Show>
+                        </div>
+
+                        <Show when={tab() === 'blindfold'}>
+                          <p class="text-[12.5px] text-[var(--text-secondary)] m-0">
+                            {tr(
+                              'Hover the board briefly to peek at piece placement.',
+                              'Pasa el cursor sobre el tablero para confirmar posiciones.'
+                            )}
+                          </p>
                         </Show>
 
-                        <Show when={status() === 'wrong'}>
-                          <div
-                            class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px] anim-error-shake"
-                            style={{
-                              background: 'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
-                              color: 'var(--state-danger)',
-                            }}
-                          >
-                            <XCircle class="h-4 w-4 shrink-0" aria-hidden="true" />
-                            <span>
-                              {tr(
-                                'Not the strongest move. Check forcing lines and try again.',
-                                'No es la más fuerte. Revisa jugadas forzadas e intenta de nuevo.'
-                              )}
-                            </span>
-                          </div>
-                        </Show>
-                      </div>
+                        <div aria-live="polite">
+                          <Show when={status() === 'solved'}>
+                            <div
+                              ref={feedbackEl}
+                              class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px]"
+                              style={{
+                                background: 'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              <CheckCircle2
+                                class="h-4 w-4 shrink-0"
+                                style={{ color: 'var(--state-good)' }}
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {tr('Solved.', 'Resuelto.')}{' '}
+                                <Show when={ratingDelta() !== null}>
+                                  <strong class="tabular-nums">
+                                    ({(ratingDelta() ?? 0) >= 0 ? `+${ratingDelta()}` : ratingDelta()} Elo)
+                                  </strong>
+                                </Show>
+                              </span>
+                            </div>
+                          </Show>
 
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <button type="button" onClick={showHint} class="dc-tool-btn dc-tool-btn--tonal">
-                          <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{tr('Hint', 'Pista')}</span>
-                        </button>
-                        <Show when={puzzle() && status() !== 'solved'}>
+                          <Show when={status() === 'wrong'}>
+                            <div
+                              ref={feedbackEl}
+                              class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px]"
+                              style={{
+                                background:
+                                  'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
+                                color: 'var(--state-danger)',
+                              }}
+                            >
+                              <XCircle class="h-4 w-4 shrink-0" aria-hidden="true" />
+                              <span>
+                                {tr(
+                                  'Not the strongest move. Check forcing lines and try again.',
+                                  'No es la más fuerte. Revisa jugadas forzadas e intenta de nuevo.'
+                                )}
+                              </span>
+                            </div>
+                          </Show>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <button type="button" onClick={showHint} class="dc-tool-btn dc-tool-btn--tonal">
+                            <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Hint', 'Pista')}</span>
+                          </button>
+                          <Show when={puzzle() && status() !== 'solved'}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const exp = puzzle()?.movesUci[moveIndex()];
+                                if (exp) {
+                                  const san = uciToSan(fen(), exp) ?? exp;
+                                  showToast(
+                                    tr(
+                                      `Best move: ${formatSan(san, notation())}`,
+                                      `Mejor jugada: ${formatSan(san, notation())}`
+                                    ),
+                                    'info'
+                                  );
+                                  setHintArrow([
+                                    { from: exp.slice(0, 2), to: exp.slice(2, 4), brush: 'green' },
+                                  ]);
+                                }
+                              }}
+                              class="dc-tool-btn dc-tool-btn--tonal"
+                            >
+                              {tr('Solution', 'Ver solución')}
+                            </button>
+                          </Show>
                           <button
                             type="button"
-                            onClick={() => {
-                              const exp = puzzle()?.movesUci[moveIndex()];
-                              if (exp) {
-                                const san = uciToSan(fen(), exp) ?? exp;
-                                showToast(
-                                  tr(
-                                    `Best move: ${formatSan(san, notation())}`,
-                                    `Mejor jugada: ${formatSan(san, notation())}`
-                                  ),
-                                  'info'
-                                );
-                                setHintArrow([
-                                  { from: exp.slice(0, 2), to: exp.slice(2, 4), brush: 'green' },
-                                ]);
-                              }
-                            }}
+                            onClick={() =>
+                              openInAnalysis({
+                                fen: fen(),
+                                title: `${tr('Puzzle', 'Ejercicio')} #${puzzle()?.id ?? ''}`,
+                              })
+                            }
                             class="dc-tool-btn dc-tool-btn--tonal"
                           >
-                            {tr('Solution', 'Ver solución')}
+                            <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Analyze', 'Analizar')}</span>
                           </button>
-                        </Show>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openInAnalysis({
-                              fen: fen(),
-                              title: `${tr('Puzzle', 'Ejercicio')} #${puzzle()?.id ?? ''}`,
-                            })
-                          }
-                          class="dc-tool-btn dc-tool-btn--tonal"
-                        >
-                          <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{tr('Analyze', 'Analizar')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void fetchNextPuzzle()}
-                          class="ml-auto style-7 slim rounded primary-container on-primary-container-text"
-                        >
-                          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{tr('Next', 'Siguiente')}</span>
-                        </button>
-                      </div>
-
-                      <Show when={puzzle() && status() === 'solved'}>
-                        <div class="flex flex-wrap gap-1.5 pt-0.5">
-                          <For each={puzzle()!.themes.slice(0, 5)}>
-                            {(th) => (
-                              <span class="rounded-[6px] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                                {formatThemeLabel(th)}
-                              </span>
-                            )}
-                          </For>
-                        </div>
-                      </Show>
-
-                      {/* Quiet Session Stats Footer — balances right rail next to 560px board */}
-                      <div
-                        class="grid grid-cols-3 gap-2 pt-3 tabular-nums"
-                        style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
-                      >
-                        <div>
-                          <div class="text-[11px] text-[var(--text-muted)]">
-                            {tr('Solved today', 'Resueltos hoy')}
-                          </div>
-                          <div class="text-[13px] font-semibold text-[var(--text-primary)]">
-                            <DuRollingNumber value={stats()?.solvedToday ?? 0} />
-                          </div>
-                        </div>
-                        <div>
-                          <div class="text-[11px] text-[var(--text-muted)]">{tr('Streak', 'Racha')}</div>
-                          <div class="text-[13px] font-semibold text-[var(--text-primary)]">
-                            <DuRollingNumber value={sessionStreak()} />
-                          </div>
-                        </div>
-                        <div class="text-right">
-                          <div class="text-[11px] text-[var(--text-muted)]">
-                            {tr('Puzzle ID', 'ID puzzle')}
-                          </div>
-                          <div
-                            class="text-[12.5px] font-medium text-[var(--text-secondary)] truncate"
-                            style={{ 'font-family': 'var(--app-mono-font)' }}
+                          <DuIconSwapButton
+                            icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
+                            iconOnly
+                            title={tr('Copy FEN', 'Copiar FEN')}
+                            ariaLabel={tr('Copy puzzle FEN', 'Copiar FEN del ejercicio')}
+                            class="dc-tool-btn dc-tool-btn--icon dc-tool-btn--tonal"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard?.writeText(fen());
+                                showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
+                              } catch {
+                                showToast(
+                                  tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'),
+                                  'info'
+                                );
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void fetchNextPuzzle()}
+                            class="ml-auto style-7 slim rounded primary-container on-primary-container-text anim-ripple"
                           >
-                            {puzzle()?.id ? `#${puzzle()!.id}` : '—'}
-                          </div>
+                            <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Next', 'Siguiente')}</span>
+                          </button>
                         </div>
-                      </div>
-                    </>
-                  }
-                >
-                  <Show
-                    when={activeFsrsCard()}
-                    fallback={
-                      <p class="text-[12.5px] text-[var(--text-secondary)] m-0">
-                        {tr(
-                          'No tactical review cards due. Missed puzzles and mistakes from Analyze queue here automatically.',
-                          'Sin tarjetas FSRS pendientes. Los puzzles fallados y errores de Analizar aparecerán aquí.'
-                        )}
-                      </p>
-                    }
-                  >
-                    {(card) => (
-                      <div class="space-y-3">
-                        <div class="flex items-center justify-between text-[12px] text-[var(--text-muted)] tabular-nums">
-                          <span>
-                            {tr('Card', 'Tarjeta')} {fsrsIdx() + 1} / {fsrsQueue().length}
-                          </span>
-                          <span>
-                            {tr('Reps:', 'Repasos:')} {card().reps}
-                          </span>
-                        </div>
-                        <h3 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
-                          {card().title}
-                        </h3>
-                        <p class="text-[12.5px] text-[var(--text-secondary)] m-0">{card().promptNote}</p>
 
-                        <Show when={fsrsAwaitingGrade()}>
-                          <div class="space-y-2 pt-1" aria-live="polite">
-                            <p class="text-[12px] font-medium m-0" style={{ color: 'var(--state-good)' }}>
-                              {tr(
-                                'Correct. Rate recall to schedule the next interval:',
-                                'Exacto. Califica tu recuerdo para programar el siguiente intervalo:'
-                              )}
-                            </p>
-                            <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                              <button
-                                type="button"
-                                onClick={() => void gradeFsrs(1)}
-                                class="dc-tool-btn justify-center"
-                                style={{
-                                  background:
-                                    'color-mix(in oklab, var(--state-danger) 15%, var(--bg-elevated))',
-                                  color: 'var(--state-danger)',
-                                }}
-                              >
-                                {tr('Again', 'Otra vez')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void gradeFsrs(2)}
-                                class="dc-tool-btn dc-tool-btn--tonal justify-center"
-                              >
-                                {tr('Hard', 'Difícil')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void gradeFsrs(3)}
-                                class="style-7 slim rounded primary-container on-primary-container-text justify-center"
-                              >
-                                {tr('Good', 'Bien')}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void gradeFsrs(4)}
-                                class="dc-tool-btn justify-center"
-                                style={{
-                                  background:
-                                    'color-mix(in oklab, var(--state-good) 15%, var(--bg-elevated))',
-                                  color: 'var(--state-good)',
-                                }}
-                              >
-                                {tr('Easy', 'Fácil')}
-                              </button>
+                        <Show when={puzzle() && status() === 'solved'}>
+                          <DuPrettyDetails
+                            open
+                            icon={() => <Sparkles class="h-3.5 w-3.5 text-[var(--accent)]" />}
+                            summary={tr('Tactical themes', 'Temas tácticos')}
+                            badge={puzzle()!.themes.length}
+                          >
+                            <div class="flex flex-wrap gap-1.5 pt-1">
+                              <For each={puzzle()!.themes.slice(0, 6)}>
+                                {(th) => (
+                                  <DuTag tone="neutral" size="xs">
+                                    {formatThemeLabel(th)}
+                                  </DuTag>
+                                )}
+                              </For>
+                            </div>
+                          </DuPrettyDetails>
+                        </Show>
+
+                        {/* Quiet Session Stats Footer — balances right rail next to 560px board */}
+                        <div
+                          class="grid grid-cols-3 gap-2 pt-3 tabular-nums"
+                          style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                        >
+                          <div>
+                            <div class="text-[11px] text-[var(--text-muted)]">
+                              {tr('Solved today', 'Resueltos hoy')}
+                            </div>
+                            <div class="text-[13px] font-semibold text-[var(--text-primary)]">
+                              <DuRollingNumber value={stats()?.solvedToday ?? 0} />
                             </div>
                           </div>
-                        </Show>
+                          <div ref={streakEl}>
+                            <div class="text-[11px] text-[var(--text-muted)]">{tr('Streak', 'Racha')}</div>
+                            <div class="text-[13px] font-semibold text-[var(--text-primary)]">
+                              <DuRollingNumber value={sessionStreak()} />
+                            </div>
+                          </div>
+                          <div class="text-right">
+                            <div class="text-[11px] text-[var(--text-muted)]">
+                              {tr('Puzzle ID', 'ID puzzle')}
+                            </div>
+                            <div
+                              class="text-[12.5px] font-medium text-[var(--text-secondary)] truncate"
+                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                            >
+                              {puzzle()?.id ? `#${puzzle()!.id}` : '—'}
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                    )}
-                  </Show>
+                    </DuSkeletonReveal>
+                  }
+                >
+                  <DuSkeletonReveal loading={loadingFsrs()} variant="lines" rows={3}>
+                    <Show
+                      when={activeFsrsCard()}
+                      fallback={
+                        <p class="text-[12.5px] text-[var(--text-secondary)] m-0">
+                          {tr(
+                            'No tactical review cards due. Missed puzzles and mistakes from Analyze queue here automatically.',
+                            'Sin tarjetas FSRS pendientes. Los puzzles fallados y errores de Analizar aparecerán aquí.'
+                          )}
+                        </p>
+                      }
+                    >
+                      {(card) => (
+                        <div class="space-y-3">
+                          <div class="flex items-center justify-between text-[12px] text-[var(--text-muted)] tabular-nums">
+                            <span>
+                              {tr('Card', 'Tarjeta')} <DuRollingNumber value={fsrsIdx() + 1} /> /{' '}
+                              {fsrsQueue().length}
+                            </span>
+                            <DuBadge tone="neutral" size="xs" mono>
+                              {tr('Reps:', 'Repasos:')} <DuRollingNumber value={card().reps} />
+                            </DuBadge>
+                          </div>
+                          <h3 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
+                            {card().title}
+                          </h3>
+                          <p class="text-[12.5px] text-[var(--text-secondary)] m-0">{card().promptNote}</p>
+
+                          <Show when={fsrsAwaitingGrade()}>
+                            <div ref={feedbackEl} class="space-y-2 pt-1" aria-live="polite">
+                              <p class="text-[12px] font-medium m-0" style={{ color: 'var(--state-good)' }}>
+                                {tr(
+                                  'Correct. Rate recall to schedule the next interval:',
+                                  'Exacto. Califica tu recuerdo para programar el siguiente intervalo:'
+                                )}
+                              </p>
+                              <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                                <button
+                                  type="button"
+                                  onClick={() => void gradeFsrs(1)}
+                                  class="dc-tool-btn justify-center"
+                                  style={{
+                                    background:
+                                      'color-mix(in oklab, var(--state-danger) 15%, var(--bg-elevated))',
+                                    color: 'var(--state-danger)',
+                                  }}
+                                >
+                                  {tr('Again', 'Otra vez')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void gradeFsrs(2)}
+                                  class="dc-tool-btn dc-tool-btn--tonal justify-center"
+                                >
+                                  {tr('Hard', 'Difícil')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void gradeFsrs(3)}
+                                  class="style-7 slim rounded primary-container on-primary-container-text justify-center anim-ripple"
+                                >
+                                  {tr('Good', 'Bien')}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void gradeFsrs(4)}
+                                  class="dc-tool-btn justify-center"
+                                  style={{
+                                    background:
+                                      'color-mix(in oklab, var(--state-good) 15%, var(--bg-elevated))',
+                                    color: 'var(--state-good)',
+                                  }}
+                                >
+                                  {tr('Easy', 'Fácil')}
+                                </button>
+                              </div>
+                            </div>
+                          </Show>
+                        </div>
+                      )}
+                    </Show>
+                  </DuSkeletonReveal>
                 </Show>
               </section>
 
@@ -893,25 +986,17 @@ export function TacticsModule() {
                         }}
                       </For>
 
-                      <select
+                      <DuPrettySelect
                         id="tactics-theme-select"
-                        aria-label={tr('More tactical motifs', 'Más motivos tácticos')}
+                        compact
+                        searchable
+                        ariaLabel={tr('More tactical motifs', 'Más motivos tácticos')}
+                        placeholder={tr('More motifs…', 'Más motivos…')}
+                        searchPlaceholder={tr('Search motif…', 'Buscar motivo…')}
                         value={themeFilter()}
-                        onChange={(e) => applyThemeFilter(e.currentTarget.value)}
-                        class="du-custom-select"
-                        style={{
-                          'min-block-size': '27px',
-                          padding: '3px 26px 3px 9px',
-                          'font-size': '12px',
-                        }}
-                      >
-                        <option value="all">{tr('More motifs…', 'Más motivos…')}</option>
-                        <For each={THEME_ENTRIES}>
-                          {([k, v]) => (
-                            <option value={k}>{lang() === 'es' ? v.label : formatThemeLabel(k)}</option>
-                          )}
-                        </For>
-                      </select>
+                        onChange={applyThemeFilter}
+                        options={themeSelectOptions()}
+                      />
                     </div>
                   </div>
 
@@ -926,24 +1011,37 @@ export function TacticsModule() {
                     />
 
                     <Show when={customRange()}>
-                      <div class="grid grid-cols-2 gap-2">
-                        <input
-                          type="number"
-                          step={50}
-                          aria-label={tr('Minimum Elo', 'Elo mínimo')}
-                          value={minRating()}
-                          onInput={(e) => setMinRating(Number(e.currentTarget.value))}
-                          class="style-2 full-width tabular-nums"
-                          placeholder={tr('Min', 'Mín.')}
-                        />
-                        <input
-                          type="number"
-                          step={50}
-                          aria-label={tr('Maximum Elo', 'Elo máximo')}
-                          value={maxRating()}
-                          onInput={(e) => setMaxRating(Number(e.currentTarget.value))}
-                          class="style-2 full-width tabular-nums"
-                          placeholder={tr('Max', 'Máx.')}
+                      <div class="space-y-2.5">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <DuStepper
+                            compact
+                            label={tr('Min', 'Mín.')}
+                            value={minRating()}
+                            min={400}
+                            max={Math.max(500, maxRating() - 100)}
+                            step={50}
+                            unit="Elo"
+                            onChange={setMinRating}
+                          />
+                          <DuStepper
+                            compact
+                            label={tr('Max', 'Máx.')}
+                            value={maxRating()}
+                            min={Math.min(2900, minRating() + 100)}
+                            max={3000}
+                            step={50}
+                            unit="Elo"
+                            onChange={setMaxRating}
+                          />
+                        </div>
+                        <DuAsyncButton
+                          compact
+                          label={tr('Apply range', 'Aplicar rango')}
+                          loadingLabel={tr('Loading…', 'Cargando…')}
+                          successLabel={tr('Applied', 'Aplicado')}
+                          icon={() => <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />}
+                          onAction={() => fetchNextPuzzle()}
+                          class="style-7 slim rounded surface-container anim-ripple"
                         />
                       </div>
                     </Show>
@@ -956,14 +1054,17 @@ export function TacticsModule() {
       >
         <Suspense
           fallback={
-            <div
-              role="status"
-              aria-busy="true"
-              class="grid grid-cols-1 gap-4 lg:grid-cols-12"
-              aria-label={tr('Loading Woodpecker sets…', 'Cargando sets Woodpecker…')}
-            >
-              <div class="content-box surface-container-low h-60 opacity-70 lg:col-span-5" />
-              <div class="content-box surface-container-low h-60 opacity-55 lg:col-span-7" />
+            <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div class="lg:col-span-5">
+                <DuSkeletonReveal
+                  variant="card"
+                  rows={4}
+                  ariaLabel={tr('Loading Woodpecker sets…', 'Cargando sets Woodpecker…')}
+                />
+              </div>
+              <div class="lg:col-span-7">
+                <DuSkeletonReveal variant="card" rows={4} />
+              </div>
             </div>
           }
         >

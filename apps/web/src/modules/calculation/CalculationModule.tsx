@@ -15,10 +15,17 @@ import {
   ChessboardSolid,
 } from '../../components/board/ChessboardSolid';
 import {
+  DuAsyncButton,
+  DuBadge,
   DuMatrixThinking,
+  DuPrettyChoice,
+  DuPrettyDetails,
   DuRollingNumber,
+  DuSkeletonReveal,
   DuSlotText,
   DuSwitch,
+  triggerErrorShake,
+  triggerSpringPop,
 } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { lang, tr } from '../../lib/i18n';
@@ -62,6 +69,12 @@ export function CalculationModule() {
   let hangingAbort: AbortController | null = null;
   let candAbort: AbortController | null = null;
   let evalAbort: AbortController | null = null;
+  let coordBoardEl: HTMLDivElement | undefined;
+  let coordCardEl: HTMLDivElement | undefined;
+  let colorCardEl: HTMLDivElement | undefined;
+  let hangingBoardEl: HTMLDivElement | undefined;
+  let hangingDoneEl: HTMLDivElement | undefined;
+  let candEvalWrapEl: HTMLDivElement | undefined;
 
   const [tab, setTab] = createSignal<'coordinates' | 'colors' | 'hanging' | 'candidates'>('coordinates');
 
@@ -78,6 +91,7 @@ export function CalculationModule() {
   const [colorTotal, setColorTotal] = createSignal(0);
   const [colorFeedback, setColorFeedback] = createSignal('');
 
+  const [loadingHanging, setLoadingHanging] = createSignal(false);
   const [scanFen, setScanFen] = createSignal(
     'r1bqk2r/pppp1ppp/2n5/4n3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 5'
   );
@@ -86,6 +100,7 @@ export function CalculationModule() {
   const [foundSquares, setFoundSquares] = createSignal<string[]>([]);
   const [scanDone, setScanDone] = createSignal(false);
 
+  const [loadingCandPos, setLoadingCandPos] = createSignal(false);
   const [candFen, setCandFen] = createSignal(
     'r2q1rk1/ppp2ppp/2np1n2/2b1p1B1/2B1P3/2NP1N2/PPP2PPP/R2Q1RK1 w - - 2 8'
   );
@@ -93,6 +108,31 @@ export function CalculationModule() {
   const [candPlan, setCandPlan] = createSignal('');
   const [candEval, setCandEval] = createSignal<EngineEvaluation | null>(null);
   const [candLoading, setCandLoading] = createSignal(false);
+
+  const orientOptions = createMemo(() => [
+    {
+      id: 'white' as const,
+      label: tr('White', 'Blancas'),
+      icon: () => (
+        <span
+          class="inline-block h-2 w-2 rounded-full shrink-0"
+          style={{ background: '#f4f2ec', border: SIDE_DOT_BORDER }}
+          aria-hidden="true"
+        />
+      ),
+    },
+    {
+      id: 'black' as const,
+      label: tr('Black', 'Negras'),
+      icon: () => (
+        <span
+          class="inline-block h-2 w-2 rounded-full shrink-0"
+          style={{ background: '#1e2127', border: SIDE_DOT_BORDER }}
+          aria-hidden="true"
+        />
+      ),
+    },
+  ]);
 
   const handleColorGuess = (guessLight: boolean) => {
     const target = colorTarget();
@@ -111,6 +151,7 @@ export function CalculationModule() {
         )
       );
       playChessSound('correct', soundOn());
+      triggerSpringPop(colorCardEl);
     } else {
       setColorFeedback(
         tr(
@@ -119,6 +160,7 @@ export function CalculationModule() {
         )
       );
       playChessSound('wrong', soundOn());
+      triggerErrorShake(colorCardEl);
     }
     setColorTarget(randomSquare());
     if (nextTotal % 10 === 0) {
@@ -180,6 +222,7 @@ export function CalculationModule() {
     hangingAbort?.abort();
     const ac = new AbortController();
     hangingAbort = ac;
+    setLoadingHanging(true);
     try {
       const res = await apiRequest<{
         fen: string;
@@ -196,7 +239,6 @@ export function CalculationModule() {
       setTargetHangingSquares(undef);
       setFoundSquares([]);
       setScanDone(false);
-      return;
     } catch (err) {
       if (isAbortError(err) || disposed) return;
       const fallback = 'r1bqk2r/pppp1ppp/2n5/4n3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 5';
@@ -206,6 +248,8 @@ export function CalculationModule() {
       setTargetHangingSquares(localFound);
       setFoundSquares([]);
       setScanDone(false);
+    } finally {
+      if (!disposed && !ac.signal.aborted) setLoadingHanging(false);
     }
   };
 
@@ -215,6 +259,7 @@ export function CalculationModule() {
     const ac = new AbortController();
     candAbort = ac;
     setCandLoading(false);
+    setLoadingCandPos(true);
     try {
       const res = await apiRequest<{ puzzle?: PuzzleRecord | null; puzzles?: PuzzleRecord[] }>(
         '/api/puzzles/next?mode=theme&theme=middlegame&minRating=1200&maxRating=1850&limit=1',
@@ -233,6 +278,8 @@ export function CalculationModule() {
     } catch (err) {
       if (isAbortError(err)) return;
       // keep default
+    } finally {
+      if (!disposed && !ac.signal.aborted) setLoadingCandPos(false);
     }
     if (disposed) return;
     setCandInput('');
@@ -252,9 +299,11 @@ export function CalculationModule() {
     if (sq === coordTarget()) {
       setCoordScore((s) => s + 1);
       playChessSound('correct', soundOn());
+      triggerSpringPop(coordCardEl);
       setCoordTarget(randomSquare());
     } else {
       playChessSound('wrong', soundOn());
+      triggerErrorShake(coordBoardEl);
     }
   };
 
@@ -269,6 +318,7 @@ export function CalculationModule() {
         if (next.length >= targets.length) {
           setScanDone(true);
           playChessSound('finish', soundOn());
+          queueMicrotask(() => triggerSpringPop(hangingDoneEl));
           void api.post('/api/calculation/log', {
             drillType: 'hanging_scanner',
             score: next.length,
@@ -280,6 +330,7 @@ export function CalculationModule() {
       }
     } else {
       playChessSound('wrong', soundOn());
+      triggerErrorShake(hangingBoardEl);
       showToast(
         tr(
           `${sq} is defended or empty. Look for attacked pieces with zero defenders.`,
@@ -290,7 +341,7 @@ export function CalculationModule() {
     }
   };
 
-  const revealCandidates = async () => {
+  const revealCandidates = async (): Promise<boolean> => {
     evalAbort?.abort();
     const ac = new AbortController();
     evalAbort = ac;
@@ -305,18 +356,21 @@ export function CalculationModule() {
           multiPv: 3,
         }),
       });
-      if (disposed || ac.signal.aborted) return;
+      if (disposed || ac.signal.aborted) return false;
       setCandEval(ev);
+      queueMicrotask(() => triggerSpringPop(candEvalWrapEl));
       await api.post('/api/calculation/log', {
         drillType: 'candidates',
         score: 1,
         total: 1,
         durationSec: 60,
       });
+      return true;
     } catch (err) {
       if (!isAbortError(err)) {
         showToast(tr('Engine evaluation failed.', 'Error al evaluar con el motor.'), 'err');
       }
+      return false;
     } finally {
       if (!disposed && !ac.signal.aborted) setCandLoading(false);
     }
@@ -371,7 +425,7 @@ export function CalculationModule() {
       <Show when={tab() === 'coordinates'}>
         <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
-            <div class="relative w-full" style={{ 'max-width': '540px' }}>
+            <div ref={coordBoardEl} class="relative w-full" style={{ 'max-width': '540px' }}>
               <ChessboardSolid
                 fen="8/8/8/8/8/8/8/8 w - - 0 1"
                 orientation={coordOrient()}
@@ -408,7 +462,7 @@ export function CalculationModule() {
                     <button
                       type="button"
                       onClick={startCoordRound}
-                      class="style-7 slim rounded primary-container on-primary-container-text mt-1"
+                      class="style-7 slim rounded primary-container on-primary-container-text mt-1 anim-ripple"
                     >
                       <Play class="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
@@ -434,11 +488,12 @@ export function CalculationModule() {
                 class="text-[20px] font-semibold text-[var(--accent)] tabular-nums"
                 style={{ 'font-family': 'var(--app-mono-font)' }}
               >
-                <DuRollingNumber value={coordSeconds()} />s
+                <DuRollingNumber value={coordSeconds()} suffix="s" />
               </span>
             </div>
 
             <div
+              ref={coordCardEl}
               class="dc-row-card flex flex-col items-center justify-center gap-1.5"
               style={{ padding: '24px 16px' }}
             >
@@ -450,7 +505,7 @@ export function CalculationModule() {
                 <strong class="text-[var(--text-primary)]">
                   <DuRollingNumber value={coordScore()} />
                 </strong>{' '}
-                / {coordTotal()}
+                / <DuRollingNumber value={coordTotal()} />
               </div>
             </div>
 
@@ -461,35 +516,13 @@ export function CalculationModule() {
                 label={tr('Hide board coordinates', 'Ocultar coordenadas')}
               />
 
-              <fieldset
-                aria-label={tr('Board orientation', 'Orientación del tablero')}
-                class="dc-toggle-group"
-              >
-                <For each={['white', 'black'] as const}>
-                  {(side) => {
-                    const selected = () => coordOrient() === side;
-                    return (
-                      <button
-                        type="button"
-                        class="dc-toggle-chip"
-                        data-active={selected() ? 'true' : 'false'}
-                        aria-pressed={selected() ? 'true' : 'false'}
-                        onClick={() => setCoordOrient(side)}
-                      >
-                        <span
-                          class="inline-block h-2 w-2 rounded-full shrink-0"
-                          style={{
-                            background: side === 'white' ? '#f4f2ec' : '#1e2127',
-                            border: SIDE_DOT_BORDER,
-                          }}
-                          aria-hidden="true"
-                        />
-                        <span>{side === 'white' ? tr('White', 'Blancas') : tr('Black', 'Negras')}</span>
-                      </button>
-                    );
-                  }}
-                </For>
-              </fieldset>
+              <DuPrettyChoice
+                compact
+                ariaLabel={tr('Board orientation', 'Orientación del tablero')}
+                value={coordOrient()}
+                onChange={setCoordOrient}
+                options={orientOptions()}
+              />
             </div>
 
             <Show when={coordActive()}>
@@ -516,15 +549,16 @@ export function CalculationModule() {
             <span class="text-[14px] font-semibold text-[var(--text-primary)]">
               {tr('Square color', 'Color de casilla')}
             </span>
-            <span class="text-[12.5px] text-[var(--text-secondary)] tabular-nums">
-              <strong class="text-[var(--text-primary)]">
-                <DuRollingNumber value={colorScore()} />
-              </strong>{' '}
-              / {colorTotal()}
-            </span>
+            <DuBadge tone="primary" size="sm" mono>
+              <DuRollingNumber value={colorScore()} /> / <DuRollingNumber value={colorTotal()} />
+            </DuBadge>
           </div>
 
-          <div class="dc-row-card flex items-center justify-center" style={{ padding: '28px 16px' }}>
+          <div
+            ref={colorCardEl}
+            class="dc-row-card flex items-center justify-center"
+            style={{ padding: '28px 16px' }}
+          >
             <div class="display-large text-[var(--text-primary)] leading-none">
               <DuSlotText text={colorTarget()} />
             </div>
@@ -560,8 +594,12 @@ export function CalculationModule() {
           </div>
 
           <div class="min-h-[20px] text-[12px] text-[var(--text-secondary)]" aria-live="polite">
-            {colorFeedback() ||
-              tr('Use L / D or arrow keys for instant drills.', 'Usa L / D o flechas para entrenar rápido.')}
+            <DuSlotText
+              text={
+                colorFeedback() ||
+                tr('Use L / D or arrow keys for instant drills.', 'Usa L / D o flechas para entrenar rápido.')
+              }
+            />
           </div>
         </section>
       </Show>
@@ -569,13 +607,17 @@ export function CalculationModule() {
       <Show when={tab() === 'hanging'}>
         <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
-            <ChessboardSolid
-              fen={scanFen()}
-              interactive={false}
-              highlightedSquares={hangingHighlights()}
-              onSquareClick={handleHangingClick}
-              maxWidth={540}
-            />
+            <div ref={hangingBoardEl} class="w-full" style={{ 'max-width': '540px' }}>
+              <DuSkeletonReveal loading={loadingHanging()} variant="board">
+                <ChessboardSolid
+                  fen={scanFen()}
+                  interactive={false}
+                  highlightedSquares={hangingHighlights()}
+                  onSquareClick={handleHangingClick}
+                  maxWidth={540}
+                />
+              </DuSkeletonReveal>
+            </div>
           </div>
           <section
             class="content-box surface-container-low lg:col-span-6"
@@ -586,9 +628,9 @@ export function CalculationModule() {
                 <ShieldAlert class="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
                 <span>{tr('Undefended Pieces', 'Piezas sin defensa')}</span>
               </div>
-              <span class="rounded-[7px] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--accent)] tabular-nums">
+              <DuBadge tone={scanDone() ? 'success' : 'primary'} size="sm" mono>
                 <DuRollingNumber value={foundSquares().length} /> / {targetHangingSquares().length}
-              </span>
+              </DuBadge>
             </div>
 
             <p class="text-[12.5px] text-[var(--text-secondary)] m-0 leading-relaxed">
@@ -598,25 +640,25 @@ export function CalculationModule() {
               )}
             </p>
 
-            <Show when={bloodInspection()}>
-              {(ins) => (
-                <div
-                  class="dc-row-card text-[12px] text-[var(--text-secondary)] tabular-nums"
-                  style={{ padding: '8px 12px' }}
-                >
-                  {tr('Phase:', 'Fase:')}{' '}
-                  <strong class="text-[var(--text-primary)]">{formatGamePhase(ins().phase)}</strong> ·{' '}
-                  {tr('Material:', 'Material:')}{' '}
-                  <strong class="text-[var(--text-primary)]">
-                    {ins().material.white} vs {ins().material.black}
-                  </strong>
-                </div>
-              )}
-            </Show>
+            <DuSkeletonReveal loading={loadingHanging()} variant="lines" rows={2}>
+              <Show when={bloodInspection()}>
+                {(ins) => (
+                  <div class="flex flex-wrap items-center gap-2">
+                    <DuBadge tone="neutral" size="sm">
+                      {tr('Phase:', 'Fase:')} {formatGamePhase(ins().phase)}
+                    </DuBadge>
+                    <DuBadge tone="neutral" size="sm" mono>
+                      {tr('Material:', 'Material:')} {ins().material.white} vs {ins().material.black}
+                    </DuBadge>
+                  </div>
+                )}
+              </Show>
+            </DuSkeletonReveal>
 
             <div aria-live="polite">
               <Show when={scanDone()}>
                 <div
+                  ref={hangingDoneEl}
                   class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px] text-[var(--text-primary)]"
                   style={{ background: 'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))' }}
                 >
@@ -632,15 +674,17 @@ export function CalculationModule() {
               </Show>
             </div>
 
-            <button
-              type="button"
-              onClick={() => void loadHangingPosition()}
-              class="style-7 slim rounded primary-container on-primary-container-text"
-              style={{ 'align-self': 'flex-start' }}
-            >
-              <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{tr('Next Position', 'Nueva posición')}</span>
-            </button>
+            <div class="flex">
+              <DuAsyncButton
+                compact
+                label={tr('Next Position', 'Nueva posición')}
+                loadingLabel={tr('Loading…', 'Cargando…')}
+                successLabel={tr('Loaded', 'Lista')}
+                icon={() => <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />}
+                onAction={loadHangingPosition}
+                class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
+              />
+            </div>
           </section>
         </div>
       </Show>
@@ -648,13 +692,17 @@ export function CalculationModule() {
       <Show when={tab() === 'candidates'}>
         <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
-            <ChessboardSolid
-              fen={candFen()}
-              orientation={candFen().split(' ')[1] === 'b' ? 'black' : 'white'}
-              interactive={false}
-              arrows={candArrows()}
-              maxWidth={540}
-            />
+            <div class="w-full" style={{ 'max-width': '540px' }}>
+              <DuSkeletonReveal loading={loadingCandPos()} variant="board">
+                <ChessboardSolid
+                  fen={candFen()}
+                  orientation={candFen().split(' ')[1] === 'b' ? 'black' : 'white'}
+                  interactive={false}
+                  arrows={candArrows()}
+                  maxWidth={540}
+                />
+              </DuSkeletonReveal>
+            </div>
           </div>
           <section
             class="content-box surface-container-low lg:col-span-6"
@@ -664,11 +712,15 @@ export function CalculationModule() {
               <h3 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
                 {tr('Candidate Moves', 'Jugadas candidatas')}
               </h3>
-              <span class="rounded-[7px] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)]">
-                {candFen().split(' ')[1] === 'b'
-                  ? tr('Black to move', 'Juegan Negras')
-                  : tr('White to move', 'Juegan Blancas')}
-              </span>
+              <DuBadge tone="primary" size="sm">
+                <DuSlotText
+                  text={
+                    candFen().split(' ')[1] === 'b'
+                      ? tr('Black to move', 'Juegan Negras')
+                      : tr('White to move', 'Juegan Blancas')
+                  }
+                />
+              </DuBadge>
             </div>
 
             <div class="space-y-1.5">
@@ -702,28 +754,24 @@ export function CalculationModule() {
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={candLoading()}
-                onClick={() => void revealCandidates()}
-                class={`style-7 slim rounded primary-container on-primary-container-text disabled:opacity-50 ${
-                  candLoading() ? 'anim-shimmer-sweep' : ''
-                }`}
-              >
-                <Cpu class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  {candLoading()
-                    ? tr('Evaluating with Stockfish 19…', 'Evaluando con Stockfish 19…')
-                    : tr('Compare with Stockfish 19', 'Comparar con Stockfish 19')}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void loadCandidatePosition()}
-                class="dc-tool-btn dc-tool-btn--tonal"
-              >
-                {tr('Another position', 'Otra posición')}
-              </button>
+              <DuAsyncButton
+                compact
+                label={tr('Compare with Stockfish 19', 'Comparar con Stockfish 19')}
+                loadingLabel={tr('Evaluating…', 'Evaluando…')}
+                successLabel={tr('Evaluated', 'Evaluado')}
+                icon={() => <Cpu class="h-3.5 w-3.5" aria-hidden="true" />}
+                onAction={revealCandidates}
+                class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
+              />
+              <DuAsyncButton
+                compact
+                label={tr('Another position', 'Otra posición')}
+                loadingLabel={tr('Loading…', 'Cargando…')}
+                successLabel={tr('Ready', 'Lista')}
+                icon={() => <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />}
+                onAction={loadCandidatePosition}
+                class="style-7 slim rounded surface-container anim-ripple"
+              />
             </div>
 
             <Show when={candLoading()}>
@@ -732,34 +780,34 @@ export function CalculationModule() {
 
             <Show when={candEval()}>
               {(ev) => (
-                <div class="dc-row-card space-y-2" aria-live="polite">
-                  <div class="text-[12px] font-semibold" style={{ color: 'var(--engine-sf)' }}>
-                    {tr(
-                      `Stockfish 19 Top 3 (Depth ${ev().depth})`,
-                      `Top 3 Stockfish 19 (Prof. ${ev().depth})`
-                    )}
-                  </div>
-                  <For each={ev().lines}>
-                    {(line) => (
-                      <div class="flex items-baseline gap-2.5">
-                        <span
-                          class="w-12 text-right text-[12px] font-semibold text-[var(--accent)] tabular-nums shrink-0"
-                          style={{ 'font-family': 'var(--app-mono-font)' }}
-                        >
-                          {formatEvalScore(line.scoreCp, line.scoreMate)}
-                        </span>
-                        <span
-                          class="text-[12.5px] text-[var(--text-primary)]"
-                          style={{ 'font-family': 'var(--app-mono-font)' }}
-                        >
-                          {line.pvSan
-                            .slice(0, 6)
-                            .map((s) => formatSan(s, notation()))
-                            .join(' ')}
-                        </span>
-                      </div>
-                    )}
-                  </For>
+                <div ref={candEvalWrapEl} aria-live="polite">
+                  <DuPrettyDetails
+                    open
+                    icon={() => <Cpu class="h-3.5 w-3.5" style={{ color: 'var(--engine-sf)' }} />}
+                    summary={tr('Stockfish 19 Top 3', 'Top 3 Stockfish 19')}
+                    badge={`${tr('Depth', 'Prof.')} ${ev().depth}`}
+                  >
+                    <div class="space-y-2 pt-1.5">
+                      <For each={ev().lines}>
+                        {(line) => (
+                          <div class="flex items-baseline gap-2.5">
+                            <DuBadge tone="sf" size="xs" mono class="shrink-0">
+                              {formatEvalScore(line.scoreCp, line.scoreMate)}
+                            </DuBadge>
+                            <span
+                              class="text-[12.5px] text-[var(--text-primary)]"
+                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                            >
+                              {line.pvSan
+                                .slice(0, 6)
+                                .map((s) => formatSan(s, notation()))
+                                .join(' ')}
+                            </span>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </DuPrettyDetails>
                 </div>
               )}
             </Show>

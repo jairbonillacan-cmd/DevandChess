@@ -2,7 +2,7 @@ import { type ExplorerTopGame, formatSan, type OpeningExplorerResult } from '@es
 import { BookOpen, Compass, ExternalLink } from 'lucide-solid';
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { WdlBar } from '../../components/board/WdlBar';
-import { DuMatrixThinking, DuPrettyDetails } from '../../components/devand/DevandPrimitives';
+import { DuBadge, DuPrettyDetails, DuSkeletonReveal } from '../../components/devand/DevandPrimitives';
 import { fetchExplorerCached, getCachedExplorer, isAbortError } from '../../lib/api';
 import { localeTag, tr } from '../../lib/i18n';
 
@@ -11,6 +11,7 @@ export interface AnalysisExplorerPanelProps {
   notation: 'en' | 'es';
   onPlaySan: (san: string) => void;
   onOpenNotableGame: (game: ExplorerTopGame) => void;
+  onHoverUci?: (uci: string | null) => void;
 }
 
 export function AnalysisExplorerPanel(props: AnalysisExplorerPanelProps) {
@@ -61,7 +62,9 @@ export function AnalysisExplorerPanel(props: AnalysisExplorerPanelProps) {
           <Compass class="h-3.5 w-3.5 primary-text shrink-0" aria-hidden="true" />
           <span class="title-small on-surface-text">{tr('Explorer', 'Explorador')}</span>
           <Show when={data()?.offlineFallback}>
-            <span class="body-small outline-text">· {tr('Local book', 'Libro local')}</span>
+            <DuBadge tone="neutral" size="xs">
+              {tr('Local book', 'Libro local')}
+            </DuBadge>
           </Show>
         </div>
 
@@ -95,102 +98,111 @@ export function AnalysisExplorerPanel(props: AnalysisExplorerPanelProps) {
           <span class="col-span-2 text-right">Elo</span>
         </div>
 
-        <Show
-          when={!loading() || data()}
-          fallback={<DuMatrixThinking label={tr('Loading opening book…', 'Consultando libro…')} />}
+        <DuSkeletonReveal
+          loading={loading() && !data()}
+          variant="lines"
+          rows={4}
+          class="px-1 py-1"
+          ariaLabel={tr('Loading opening book…', 'Consultando libro…')}
         >
-          <Show
-            when={(data()?.moves?.length ?? 0) > 0}
-            fallback={
-              <p class="px-1 py-1.5 body-small outline-text" style={{ margin: 0 }}>
-                {tr('Out of book for this position.', 'Fuera de teoría registrada para esta posición.')}
-              </p>
-            }
-          >
-            <div class="max-h-36 space-y-0.5 overflow-y-auto">
-              <For each={(data()?.moves ?? []).slice(0, 8)}>
-                {(m) => {
-                  const tot = m.white + m.draws + m.black;
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => props.onPlaySan(m.san)}
-                      class="grid w-full grid-cols-12 items-center gap-2 rounded-md px-1 py-1 text-left transition-colors hover:bg-[var(--dc-row-hover)]"
-                      style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}
-                    >
-                      <span class="col-span-2 text-[12px] font-semibold on-surface-text truncate">
-                        {formatSan(m.san, props.notation)}
-                      </span>
-                      <span
-                        class="col-span-2 text-right text-[11.5px] outline-text tabular-nums"
-                        style={{ 'font-family': 'var(--app-mono-font)' }}
+          <div class={`transition-opacity duration-150 ${loading() ? 'opacity-65' : 'opacity-100'}`}>
+            <Show
+              when={(data()?.moves?.length ?? 0) > 0}
+              fallback={
+                <p class="px-1 py-1.5 body-small outline-text" style={{ margin: 0 }}>
+                  {tr('Out of book for this position.', 'Fuera de teoría registrada para esta posición.')}
+                </p>
+              }
+            >
+              <div class="max-h-36 space-y-0.5 overflow-y-auto">
+                <For each={(data()?.moves ?? []).slice(0, 8)}>
+                  {(m) => {
+                    const tot = m.white + m.draws + m.black;
+                    return (
+                      <button
+                        type="button"
+                        onPointerEnter={() => props.onHoverUci?.(m.uci ?? null)}
+                        onPointerLeave={() => props.onHoverUci?.(null)}
+                        onClick={() => {
+                          props.onHoverUci?.(null);
+                          props.onPlaySan(m.san);
+                        }}
+                        class="grid w-full cursor-pointer grid-cols-12 items-center gap-2 rounded-md border-0 bg-transparent px-1 py-1 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--dc-row-hover)] active:scale-[0.985]"
                       >
-                        {tot.toLocaleString(localeTag())}
-                      </span>
-                      <div class="col-span-6">
-                        <WdlBar white={m.white} draws={m.draws} black={m.black} />
-                      </div>
-                      <span
-                        class="col-span-2 text-right text-[11.5px] outline-text tabular-nums"
-                        style={{ 'font-family': 'var(--app-mono-font)' }}
-                      >
-                        {m.averageRating ? m.averageRating.toLocaleString(localeTag()) : '—'}
-                      </span>
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
-          </Show>
+                        <span class="col-span-2 text-[12px] font-semibold on-surface-text truncate">
+                          {formatSan(m.san, props.notation)}
+                        </span>
+                        <span
+                          class="col-span-2 text-right text-[11.5px] outline-text tabular-nums"
+                          style={{ 'font-family': 'var(--app-mono-font)' }}
+                        >
+                          {tot.toLocaleString(localeTag())}
+                        </span>
+                        <div class="col-span-6">
+                          <WdlBar white={m.white} draws={m.draws} black={m.black} />
+                        </div>
+                        <span
+                          class="col-span-2 text-right text-[11.5px] outline-text tabular-nums"
+                          style={{ 'font-family': 'var(--app-mono-font)' }}
+                        >
+                          {m.averageRating ? m.averageRating.toLocaleString(localeTag()) : '—'}
+                        </span>
+                      </button>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
 
-          <Show when={totalGames() > 0}>
-            <div class="px-1 pt-0.5 text-[11px] outline-text tabular-nums">
-              {totalGames().toLocaleString(localeTag())}{' '}
-              {tr('games from this position', 'partidas desde esta posición')}
-            </div>
-          </Show>
-        </Show>
+            <Show when={totalGames() > 0}>
+              <div class="px-1 pt-0.5 text-[11px] outline-text tabular-nums">
+                {totalGames().toLocaleString(localeTag())}{' '}
+                {tr('games from this position', 'partidas desde esta posición')}
+              </div>
+            </Show>
+          </div>
+        </DuSkeletonReveal>
       </div>
 
       <Show when={(data()?.topGames?.length ?? 0) > 0}>
         <DuPrettyDetails
-          summary={
-            <span class="inline-flex items-center gap-1.5">
-              <BookOpen class="h-3.5 w-3.5 primary-text" aria-hidden="true" />
-              <span>
-                {tr('Notable games', 'Partidas notables')} ({data()?.topGames.length})
-              </span>
-            </span>
-          }
+          icon={() => <BookOpen class="h-3.5 w-3.5 primary-text shrink-0" aria-hidden="true" />}
+          summary={tr('Notable games', 'Partidas notables')}
+          badge={data()?.topGames.length}
         >
           <div class="space-y-1 pt-1">
             <For each={(data()?.topGames ?? []).slice(0, 5)}>
-              {(g) => (
-                <div
-                  class="dc-row-card flex items-center justify-between gap-2"
-                  style={{ padding: '7px 10px' }}
-                >
-                  <div class="min-w-0">
-                    <div class="truncate body-small on-surface-text">
-                      <strong>{g.white.name}</strong>
-                      {g.white.rating ? ` (${g.white.rating})` : ''} vs <strong>{g.black.name}</strong>
-                      {g.black.rating ? ` (${g.black.rating})` : ''}
-                    </div>
-                    <div class="body-small outline-text tabular-nums">
-                      {g.winner === 'white' ? '1-0' : g.winner === 'black' ? '0-1' : '½-½'}
-                      {g.year ? ` · ${g.year}` : ''}
-                    </div>
-                  </div>
+              {(g) => {
+                const resLabel = g.winner === 'white' ? '1-0' : g.winner === 'black' ? '0-1' : '½-½';
+                return (
                   <button
                     type="button"
                     onClick={() => props.onOpenNotableGame(g)}
-                    class="dc-tool-btn dc-tool-btn--compact shrink-0"
+                    class="dc-row-card group flex w-full cursor-pointer items-center justify-between gap-2 text-left transition-[background-color,transform] duration-150 active:scale-[0.985]"
+                    style={{ padding: '7px 10px' }}
                   >
-                    <ExternalLink class="h-3 w-3" aria-hidden="true" />
-                    <span>{tr('Open', 'Abrir')}</span>
+                    <div class="min-w-0 flex-1">
+                      <div class="truncate body-small on-surface-text">
+                        <strong>{g.white.name}</strong>
+                        {g.white.rating ? ` (${g.white.rating})` : ''} vs <strong>{g.black.name}</strong>
+                        {g.black.rating ? ` (${g.black.rating})` : ''}
+                      </div>
+                      <div class="mt-0.5 flex items-center gap-1.5 body-small outline-text tabular-nums">
+                        <DuBadge tone="neutral" size="xs" mono>
+                          {resLabel}
+                        </DuBadge>
+                        <Show when={g.year}>
+                          <span>{g.year}</span>
+                        </Show>
+                      </div>
+                    </div>
+                    <span class="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-medium outline-text transition-colors duration-150 group-hover:text-[var(--md-sys-color-primary)]">
+                      <span>{tr('Open', 'Abrir')}</span>
+                      <ExternalLink class="h-3 w-3" aria-hidden="true" />
+                    </span>
                   </button>
-                </div>
-              )}
+                );
+              }}
             </For>
           </div>
         </DuPrettyDetails>

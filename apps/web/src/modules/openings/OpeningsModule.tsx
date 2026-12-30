@@ -8,7 +8,7 @@ import {
   uciToSan,
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { BookMarked, CheckCircle2, Play, Plus, Trash2, XCircle } from 'lucide-solid';
+import { BookMarked, CheckCircle2, Copy, Play, Plus, Trash2, XCircle } from 'lucide-solid';
 import {
   createEffect,
   createMemo,
@@ -21,6 +21,19 @@ import {
   Suspense,
 } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
+import {
+  DuAsyncButton,
+  DuBadge,
+  DuHoldButton,
+  DuIconSwapButton,
+  DuPrettyChoice,
+  DuPrettyDetails,
+  DuRollingNumber,
+  DuSkeletonReveal,
+  DuSlotText,
+  triggerErrorShake,
+  triggerSpringPop,
+} from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
@@ -46,8 +59,12 @@ export function OpeningsModule() {
   let disposed = false;
   let repsAbort: AbortController | null = null;
   let treeAbort: AbortController | null = null;
+  let newRepInputEl: HTMLInputElement | undefined;
+  let drillBoardWrapEl: HTMLDivElement | undefined;
+  let drillFeedbackEl: HTMLDivElement | undefined;
 
   const [tab, setTab] = createSignal<OpeningsTab>('repertoires');
+  const [loadingReps, setLoadingReps] = createSignal(true);
   const [repertoires, setRepertoires] = createSignal<RepertoireRecord[]>([]);
   const [selectedRepId, setSelectedRepId] = createSignal('');
   const [activeRep, setActiveRep] = createSignal<RepertoireRecord | null>(null);
@@ -82,6 +99,8 @@ export function OpeningsModule() {
       if (!isAbortError(err)) {
         // ignore transient error
       }
+    } finally {
+      if (!disposed && !ac.signal.aborted) setLoadingReps(false);
     }
   };
 
@@ -234,10 +253,13 @@ export function OpeningsModule() {
       setDrillStatus('solved');
       setDrillHint([]);
       playChessSound('correct', soundOn());
+      queueMicrotask(() => triggerSpringPop(drillFeedbackEl));
     } else {
       setDrillStatus('wrong');
       playChessSound('wrong', soundOn());
       setDrillHint([{ from: expected.slice(0, 2), to: expected.slice(2, 4), brush: 'yellow' }]);
+      triggerErrorShake(drillBoardWrapEl);
+      queueMicrotask(() => triggerErrorShake(drillFeedbackEl));
     }
   };
 
@@ -266,8 +288,12 @@ export function OpeningsModule() {
     }
   };
 
-  const createRepertoire = async () => {
-    if (!newRepName().trim()) return;
+  const createRepertoire = async (): Promise<boolean> => {
+    if (!newRepName().trim()) {
+      triggerErrorShake(newRepInputEl);
+      newRepInputEl?.focus();
+      return false;
+    }
     const res = await api.post<{ id: string }>('/api/repertoires', {
       name: newRepName().trim(),
       color: newRepColor(),
@@ -277,9 +303,41 @@ export function OpeningsModule() {
     await loadRepertoires();
     setSelectedRepId(res.id);
     showToast(tr('Repertoire created.', 'Repertorio creado.'), 'ok');
+    return true;
   };
 
   const activeDrillCard = () => drillCards()[drillIdx()];
+
+  const drillStatusText = createMemo(() => {
+    if (drillStatus() === 'solved') return tr('Exact match!', '¡Jugada exacta!');
+    if (drillStatus() === 'wrong') return tr('Review prepared move', 'Revisa la jugada preparada');
+    return tr('Play your prepared move', 'Juega tu línea preparada');
+  });
+
+  const sideChoiceOptions = createMemo(() => [
+    {
+      id: 'white' as const,
+      label: tr('White', 'Blancas'),
+      icon: () => (
+        <span
+          class="inline-block h-2 w-2 rounded-full shrink-0"
+          style={{ background: '#f4f2ec', border: SIDE_DOT_BORDER }}
+          aria-hidden="true"
+        />
+      ),
+    },
+    {
+      id: 'black' as const,
+      label: tr('Black', 'Negras'),
+      icon: () => (
+        <span
+          class="inline-block h-2 w-2 rounded-full shrink-0"
+          style={{ background: '#1e2127', border: SIDE_DOT_BORDER }}
+          aria-hidden="true"
+        />
+      ),
+    },
+  ]);
 
   const showKeyIdea = createMemo(() => {
     const comment = currentNode()?.comment?.trim() ?? '';
@@ -329,60 +387,69 @@ export function OpeningsModule() {
               class="content-box surface-container-low overflow-hidden"
               style={{ padding: '10px', gap: '6px' }}
             >
-              <div class="text-[12px] font-semibold text-[var(--text-secondary)] px-1.5 py-0.5">
-                {tr('Repertoires', 'Repertorios')}
+              <div class="flex items-center justify-between px-1.5 py-0.5">
+                <span class="text-[12px] font-semibold text-[var(--text-secondary)]">
+                  {tr('Repertoires', 'Repertorios')}
+                </span>
+                <Show when={repertoires().length > 0}>
+                  <DuBadge tone="neutral" size="xs" mono>
+                    <DuRollingNumber value={repertoires().length} />
+                  </DuBadge>
+                </Show>
               </div>
-              <div class="space-y-1 min-w-0">
-                <For each={repertoires()}>
-                  {(r) => {
-                    const active = () => r.id === selectedRepId();
-                    return (
-                      <div
-                        data-active={active() ? 'true' : 'false'}
-                        class="dc-row-card min-w-0 overflow-hidden space-y-1"
-                        style={{ padding: '8px 10px' }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setSelectedRepId(r.id)}
-                          class="flex w-full min-w-0 items-center justify-between gap-2 text-left bg-transparent border-0 p-0 cursor-pointer"
+              <DuSkeletonReveal loading={loadingReps()} variant="list" rows={4}>
+                <div class="space-y-1 min-w-0">
+                  <For each={repertoires()}>
+                    {(r) => {
+                      const active = () => r.id === selectedRepId();
+                      return (
+                        <div
+                          data-active={active() ? 'true' : 'false'}
+                          class="dc-row-card min-w-0 overflow-hidden space-y-1"
+                          style={{ padding: '8px 10px' }}
                         >
-                          <span class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-                            <span
-                              class="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-                              style={{
-                                background: r.color === 'white' ? '#f4f2ec' : '#1e2127',
-                                border: SIDE_DOT_BORDER,
-                              }}
-                              aria-hidden="true"
-                            />
-                            <span class="block min-w-0 flex-1 truncate text-[12.5px] font-semibold text-[var(--text-primary)]">
-                              {r.name}
-                            </span>
-                          </span>
-                          <span class="rounded-[6px] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] shrink-0 tabular-nums">
-                            {r.dueCount ?? 0}
-                          </span>
-                        </button>
-                        <div class="flex min-w-0 items-center justify-between gap-2 text-[11.5px] text-[var(--text-muted)]">
-                          <span class="truncate tabular-nums">
-                            {r.nodeCount ?? 0} {tr('positions', 'posiciones')}
-                          </span>
                           <button
                             type="button"
-                            onClick={() => void startDrill(r.id)}
-                            class="dc-tool-btn dc-tool-btn--compact shrink-0"
-                            style={{ 'block-size': '22px', padding: '0 6px', color: 'var(--accent)' }}
+                            onClick={() => setSelectedRepId(r.id)}
+                            class="flex w-full min-w-0 items-center justify-between gap-2 text-left bg-transparent border-0 p-0 cursor-pointer"
                           >
-                            <Play class="h-3 w-3" aria-hidden="true" />
-                            <span>{tr('Drill', 'Practicar')}</span>
+                            <span class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                              <span
+                                class="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{
+                                  background: r.color === 'white' ? '#f4f2ec' : '#1e2127',
+                                  border: SIDE_DOT_BORDER,
+                                }}
+                                aria-hidden="true"
+                              />
+                              <span class="block min-w-0 flex-1 truncate text-[12.5px] font-semibold text-[var(--text-primary)]">
+                                {r.name}
+                              </span>
+                            </span>
+                            <DuBadge tone={(r.dueCount ?? 0) > 0 ? 'primary' : 'neutral'} size="xs" mono>
+                              {r.dueCount ?? 0}
+                            </DuBadge>
                           </button>
+                          <div class="flex min-w-0 items-center justify-between gap-2 text-[11.5px] text-[var(--text-muted)]">
+                            <span class="truncate tabular-nums">
+                              {r.nodeCount ?? 0} {tr('positions', 'posiciones')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void startDrill(r.id)}
+                              class="dc-tool-btn dc-tool-btn--compact shrink-0"
+                              style={{ 'block-size': '22px', padding: '0 6px', color: 'var(--accent)' }}
+                            >
+                              <Play class="h-3 w-3" aria-hidden="true" />
+                              <span>{tr('Drill', 'Practicar')}</span>
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  }}
-                </For>
-              </div>
+                      );
+                    }}
+                  </For>
+                </div>
+              </DuSkeletonReveal>
             </section>
 
             <section class="content-box surface-container-low" style={{ padding: '12px', gap: '10px' }}>
@@ -390,6 +457,7 @@ export function OpeningsModule() {
                 {tr('New repertoire', 'Nuevo repertorio')}
               </div>
               <input
+                ref={newRepInputEl}
                 type="text"
                 autocomplete="off"
                 aria-label={tr('New repertoire name', 'Nombre del nuevo repertorio')}
@@ -399,41 +467,23 @@ export function OpeningsModule() {
                 placeholder={tr('e.g. Sicilian Dragon…', 'Ej. Siciliana Dragón…')}
                 class="style-2 full-width"
               />
-              <div class="flex items-center gap-2">
-                <fieldset aria-label={tr('Repertoire side', 'Color del repertorio')} class="dc-toggle-group">
-                  <For each={['white', 'black'] as const}>
-                    {(side) => {
-                      const selected = () => newRepColor() === side;
-                      return (
-                        <button
-                          type="button"
-                          class="dc-toggle-chip"
-                          data-active={selected() ? 'true' : 'false'}
-                          aria-pressed={selected() ? 'true' : 'false'}
-                          onClick={() => setNewRepColor(side)}
-                        >
-                          <span
-                            class="inline-block h-2 w-2 rounded-full shrink-0"
-                            style={{
-                              background: side === 'white' ? '#f4f2ec' : '#1e2127',
-                              border: SIDE_DOT_BORDER,
-                            }}
-                            aria-hidden="true"
-                          />
-                          <span>{side === 'white' ? tr('White', 'Blancas') : tr('Black', 'Negras')}</span>
-                        </button>
-                      );
-                    }}
-                  </For>
-                </fieldset>
-                <button
-                  type="button"
-                  onClick={() => void createRepertoire()}
-                  class="style-7 slim rounded primary-container on-primary-container-text flex-1 justify-center"
-                >
-                  <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{tr('Create', 'Crear')}</span>
-                </button>
+              <div class="flex flex-wrap items-center gap-2">
+                <DuPrettyChoice
+                  compact
+                  ariaLabel={tr('Repertoire side', 'Color del repertorio')}
+                  value={newRepColor()}
+                  onChange={setNewRepColor}
+                  options={sideChoiceOptions()}
+                />
+                <DuAsyncButton
+                  compact
+                  label={tr('Create', 'Crear')}
+                  loadingLabel={tr('Creating…', 'Creando…')}
+                  successLabel={tr('Created', 'Creado')}
+                  icon={() => <Plus class="h-3.5 w-3.5" aria-hidden="true" />}
+                  onAction={createRepertoire}
+                  class="style-7 slim rounded primary-container on-primary-container-text flex-1 justify-center anim-ripple"
+                />
               </div>
             </section>
           </div>
@@ -452,137 +502,160 @@ export function OpeningsModule() {
             class="content-box surface-container-low xl:col-span-4"
             style={{ padding: '16px', gap: '14px' }}
           >
-            <Show when={activeRep()}>
-              {(rep) => (
-                <>
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="min-w-0">
-                      <h3 class="text-[14px] font-semibold text-[var(--text-primary)] truncate m-0">
-                        {rep().name}
-                      </h3>
-                      <Show when={rep().description}>
-                        <p class="text-[12px] text-[var(--text-secondary)] mt-1 m-0 leading-relaxed">
-                          {rep().description}
-                        </p>
-                      </Show>
+            <DuSkeletonReveal loading={loadingReps() && !activeRep()} variant="lines" rows={4}>
+              <Show when={activeRep()}>
+                {(rep) => (
+                  <div class="space-y-3.5">
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0">
+                        <h3 class="text-[14px] font-semibold text-[var(--text-primary)] truncate m-0">
+                          {rep().name}
+                        </h3>
+                        <Show when={rep().description}>
+                          <p class="text-[12px] text-[var(--text-secondary)] mt-1 m-0 leading-relaxed">
+                            {rep().description}
+                          </p>
+                        </Show>
+                      </div>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <DuIconSwapButton
+                          icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
+                          iconOnly
+                          title={tr('Copy position FEN', 'Copiar FEN actual')}
+                          ariaLabel={tr('Copy repertoire FEN', 'Copiar FEN del repertorio')}
+                          class="dc-tool-btn dc-tool-btn--icon dc-tool-btn--tonal"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard?.writeText(currentNode()?.fen ?? START_FEN);
+                              showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
+                            } catch {
+                              showToast(
+                                tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'),
+                                'info'
+                              );
+                            }
+                          }}
+                        />
+                        <Show
+                          when={
+                            !rep().id.startsWith('rep-italiana') &&
+                            !rep().id.startsWith('rep-londres') &&
+                            !rep().id.startsWith('rep-carokann') &&
+                            !rep().id.startsWith('rep-gdd')
+                          }
+                        >
+                          <DuHoldButton
+                            compact
+                            label={tr('Delete', 'Eliminar')}
+                            confirmedLabel={tr('Deleted', 'Eliminado')}
+                            icon={() => <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />}
+                            title={tr('Hold to delete repertoire', 'Mantén para eliminar repertorio')}
+                            onConfirm={() => {
+                              void api.delete(`/api/repertoires/${rep().id}`).then(async () => {
+                                setSelectedRepId('');
+                                await loadRepertoires();
+                                showToast(tr('Repertoire deleted.', 'Repertorio eliminado.'), 'info');
+                              });
+                            }}
+                          />
+                        </Show>
+                      </div>
                     </div>
-                    <Show
-                      when={
-                        !rep().id.startsWith('rep-italiana') &&
-                        !rep().id.startsWith('rep-londres') &&
-                        !rep().id.startsWith('rep-carokann') &&
-                        !rep().id.startsWith('rep-gdd')
-                      }
-                    >
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await api.delete(`/api/repertoires/${rep().id}`);
-                          setSelectedRepId('');
-                          await loadRepertoires();
-                        }}
-                        class="dc-tool-btn dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
-                        aria-label={tr('Delete repertoire', 'Eliminar repertorio')}
-                      >
-                        <Trash2 class="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    </Show>
-                  </div>
 
-                  <div
-                    class="space-y-1.5 pt-2.5"
-                    style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
-                  >
-                    <div class="text-[11px] font-medium text-[var(--text-muted)]">
-                      {tr('Current line', 'Línea actual')}
-                    </div>
-                    <div class="flex flex-wrap gap-1">
-                      <For each={pathToCurrent()}>
-                        {(n, i) => {
-                          const isCurrent = () => n.id === currentNode()?.id;
-                          return (
-                            <button
-                              type="button"
-                              aria-pressed={isCurrent() ? 'true' : 'false'}
-                              onClick={() => {
-                                setCurrentNodeId(n.id);
-                                setNodeComment(n.comment);
-                              }}
-                              class="dc-filter-pill tabular-nums"
-                              style={{ 'font-family': i() === 0 ? undefined : 'var(--app-mono-font)' }}
-                            >
-                              {i() === 0
-                                ? tr('Start', 'Inicio')
-                                : `${n.ply % 2 === 1 ? `${Math.ceil(n.ply / 2)}. ` : ''}${formatSan(n.moveSan ?? '', notation())}`}
-                            </button>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  </div>
-
-                  <div
-                    class="space-y-2 pt-2.5"
-                    style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
-                  >
-                    <div class="text-[12px] font-medium text-[var(--text-secondary)]">
-                      {tr('Continuations (move on board to add)', 'Continuaciones (mueve para extender)')}
-                    </div>
-                    <Show
-                      when={childrenOfCurrent().length > 0}
-                      fallback={
-                        <p class="text-[12px] text-[var(--text-muted)] m-0">
-                          {tr(
-                            'End of branch. Play any legal move on the board to add it.',
-                            'Fin de rama. Haz cualquier jugada legal en el tablero para agregarla.'
-                          )}
-                        </p>
-                      }
+                    <div
+                      class="space-y-1.5 pt-2.5"
+                      style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
                     >
-                      <div class="flex flex-wrap gap-1.5">
-                        <For each={childrenOfCurrent()}>
-                          {(c) => (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCurrentNodeId(c.id);
-                                setNodeComment(c.comment);
-                              }}
-                              class="dc-tool-btn dc-tool-btn--tonal"
-                              style={{ 'font-family': 'var(--app-mono-font)' }}
-                            >
-                              {formatSan(c.moveSan ?? '', notation())}
-                            </button>
-                          )}
+                      <div class="text-[11px] font-medium text-[var(--text-muted)]">
+                        {tr('Current line', 'Línea actual')}
+                      </div>
+                      <div class="flex flex-wrap gap-1">
+                        <For each={pathToCurrent()}>
+                          {(n, i) => {
+                            const isCurrent = () => n.id === currentNode()?.id;
+                            return (
+                              <button
+                                type="button"
+                                aria-pressed={isCurrent() ? 'true' : 'false'}
+                                onClick={() => {
+                                  setCurrentNodeId(n.id);
+                                  setNodeComment(n.comment);
+                                }}
+                                class="dc-filter-pill tabular-nums"
+                                style={{ 'font-family': i() === 0 ? undefined : 'var(--app-mono-font)' }}
+                              >
+                                {i() === 0
+                                  ? tr('Start', 'Inicio')
+                                  : `${n.ply % 2 === 1 ? `${Math.ceil(n.ply / 2)}. ` : ''}${formatSan(n.moveSan ?? '', notation())}`}
+                              </button>
+                            );
+                          }}
                         </For>
                       </div>
-                    </Show>
-                  </div>
-
-                  <Show when={showKeyIdea()}>
-                    <div class="dc-row-card space-y-1">
-                      <div class="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--accent)]">
-                        <BookMarked class="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{tr('Key idea', 'Idea estratégica')}</span>
-                      </div>
-                      <p class="text-[12.5px] text-[var(--text-primary)] m-0 leading-relaxed">
-                        {currentNode()?.comment}
-                      </p>
                     </div>
-                  </Show>
 
-                  <button
-                    type="button"
-                    onClick={() => void startDrill(rep().id)}
-                    class="style-7 slim rounded primary-container on-primary-container-text full-width justify-center"
-                    style={{ 'min-block-size': '36px' }}
-                  >
-                    <Play class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{tr('Practice Repertoire (FSRS)', 'Practicar repertorio FSRS')}</span>
-                  </button>
-                </>
-              )}
-            </Show>
+                    <div
+                      class="space-y-2 pt-2.5"
+                      style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                    >
+                      <div class="text-[12px] font-medium text-[var(--text-secondary)]">
+                        {tr('Continuations (move on board to add)', 'Continuaciones (mueve para extender)')}
+                      </div>
+                      <Show
+                        when={childrenOfCurrent().length > 0}
+                        fallback={
+                          <p class="text-[12px] text-[var(--text-muted)] m-0">
+                            {tr(
+                              'End of branch. Play any legal move on the board to add it.',
+                              'Fin de rama. Haz cualquier jugada legal en el tablero para agregarla.'
+                            )}
+                          </p>
+                        }
+                      >
+                        <div class="flex flex-wrap gap-1.5">
+                          <For each={childrenOfCurrent()}>
+                            {(c) => (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCurrentNodeId(c.id);
+                                  setNodeComment(c.comment);
+                                }}
+                                class="dc-tool-btn dc-tool-btn--tonal"
+                                style={{ 'font-family': 'var(--app-mono-font)' }}
+                              >
+                                {formatSan(c.moveSan ?? '', notation())}
+                              </button>
+                            )}
+                          </For>
+                        </div>
+                      </Show>
+                    </div>
+
+                    <Show when={showKeyIdea()}>
+                      <DuPrettyDetails
+                        open
+                        icon={() => <BookMarked class="h-3.5 w-3.5 text-[var(--accent)]" />}
+                        summary={tr('Key idea', 'Idea estratégica')}
+                      >
+                        <p class="text-[12.5px] text-[var(--text-primary)] m-0 pt-1 leading-relaxed">
+                          {currentNode()?.comment}
+                        </p>
+                      </DuPrettyDetails>
+                    </Show>
+
+                    <DuAsyncButton
+                      label={tr('Practice Repertoire (FSRS)', 'Practicar repertorio FSRS')}
+                      loadingLabel={tr('Loading drill…', 'Cargando práctica…')}
+                      successLabel={tr('Ready', 'Listo')}
+                      icon={() => <Play class="h-3.5 w-3.5" aria-hidden="true" />}
+                      onAction={() => startDrill(rep().id)}
+                      class="style-7 slim rounded primary-container on-primary-container-text full-width justify-center anim-ripple"
+                    />
+                  </div>
+                )}
+              </Show>
+            </DuSkeletonReveal>
           </section>
         </div>
       </Show>
@@ -591,14 +664,16 @@ export function OpeningsModule() {
       <Show when={tab() === 'drill'}>
         <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
-            <ChessboardSolid
-              fen={drillFen()}
-              orientation={activeRep()?.color ?? (drillFen().split(' ')[1] === 'b' ? 'black' : 'white')}
-              movableColor={drillFen().split(' ')[1] === 'b' ? 'black' : 'white'}
-              arrows={drillHint()}
-              onMove={handleDrillMove}
-              maxWidth={540}
-            />
+            <div ref={drillBoardWrapEl} class="w-full" style={{ 'max-width': '540px' }}>
+              <ChessboardSolid
+                fen={drillFen()}
+                orientation={activeRep()?.color ?? (drillFen().split(' ')[1] === 'b' ? 'black' : 'white')}
+                movableColor={drillFen().split(' ')[1] === 'b' ? 'black' : 'white'}
+                arrows={drillHint()}
+                onMove={handleDrillMove}
+                maxWidth={540}
+              />
+            </div>
           </div>
           <section
             class="content-box surface-container-low lg:col-span-6"
@@ -619,24 +694,23 @@ export function OpeningsModule() {
                 <>
                   <div class="flex items-center justify-between text-[12px] text-[var(--text-muted)] tabular-nums">
                     <span>
-                      {tr('Card', 'Tarjeta')} {drillIdx() + 1} / {drillCards().length}
+                      {tr('Card', 'Tarjeta')} <DuRollingNumber value={drillIdx() + 1} /> /{' '}
+                      {drillCards().length}
                     </span>
-                    <span>
-                      {tr('Reps:', 'Repasos:')} {card().reps}
-                    </span>
+                    <DuBadge tone="neutral" size="xs" mono>
+                      {tr('Reps:', 'Repasos:')} <DuRollingNumber value={card().reps} />
+                    </DuBadge>
                   </div>
                   <h3 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">{card().title}</h3>
                   <p class="text-[12.5px] text-[var(--text-secondary)] m-0">
-                    {tr(
-                      'Play your prepared repertoire move on the board.',
-                      'Juega tu línea preparada en el tablero.'
-                    )}
+                    <DuSlotText text={drillStatusText()} />
                   </p>
 
                   <div aria-live="polite">
                     <Show when={drillStatus() === 'wrong'}>
                       <div
-                        class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px] anim-error-shake"
+                        ref={drillFeedbackEl}
+                        class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px]"
                         style={{
                           background: 'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
                           color: 'var(--state-danger)',
@@ -653,7 +727,7 @@ export function OpeningsModule() {
                     </Show>
 
                     <Show when={drillStatus() === 'solved'}>
-                      <div class="space-y-3">
+                      <div ref={drillFeedbackEl} class="space-y-3">
                         <div
                           class="flex items-start gap-2 rounded-[10px] px-3 py-2.5"
                           style={{
@@ -699,7 +773,7 @@ export function OpeningsModule() {
                           <button
                             type="button"
                             onClick={() => void submitDrillGrade(3)}
-                            class="style-7 slim rounded primary-container on-primary-container-text justify-center"
+                            class="style-7 slim rounded primary-container on-primary-container-text justify-center anim-ripple"
                           >
                             {tr('Good', 'Bien')}
                           </button>
@@ -729,16 +803,16 @@ export function OpeningsModule() {
       <Show when={tab() === 'explorer'}>
         <Suspense
           fallback={
-            <div
-              role="status"
-              aria-busy="true"
-              class="grid grid-cols-1 gap-4 xl:grid-cols-12"
-              aria-label={tr('Loading opening explorer…', 'Cargando explorador de aperturas…')}
-            >
-              <div class="content-box surface-container-low aspect-square w-full max-w-[500px] justify-self-center opacity-70 xl:col-span-5" />
+            <div class="grid grid-cols-1 gap-4 xl:grid-cols-12">
+              <div class="w-full max-w-[500px] justify-self-center xl:col-span-5">
+                <DuSkeletonReveal
+                  variant="board"
+                  ariaLabel={tr('Loading opening explorer…', 'Cargando explorador de aperturas…')}
+                />
+              </div>
               <div class="space-y-3 xl:col-span-7">
-                <div class="content-box surface-container-low h-56 opacity-70" />
-                <div class="content-box surface-container-low h-48 opacity-55" />
+                <DuSkeletonReveal variant="card" rows={5} />
+                <DuSkeletonReveal variant="card" rows={4} />
               </div>
             </div>
           }

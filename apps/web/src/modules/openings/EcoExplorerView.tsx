@@ -1,14 +1,21 @@
 import { type EcoOpening, formatSan, type OpeningExplorerResult } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { Compass, Search } from 'lucide-solid';
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { Compass, Copy, RotateCcw, Search } from 'lucide-solid';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { WdlBar } from '../../components/board/WdlBar';
-import { DuPrettyDetails } from '../../components/devand/DevandPrimitives';
+import {
+  DuBadge,
+  DuIconSwapButton,
+  DuPrettyChoice,
+  DuPrettyDetails,
+  DuSkeletonReveal,
+  DuTag,
+} from '../../components/devand/DevandPrimitives';
 import { apiRequest, fetchExplorerCached, getCachedExplorer, isAbortError } from '../../lib/api';
 import { lang, localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
-import { boardPrefs, openInAnalysis, profile } from '../../store/appStore';
+import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
 
 interface ExplorerCompat extends OpeningExplorerResult {
   offline?: boolean;
@@ -26,8 +33,15 @@ export function EcoExplorerView() {
   const [expFen, setExpFen] = createSignal(START_FEN);
   const [expSource, setExpSource] = createSignal<'lichess' | 'masters'>('lichess');
   const [expData, setExpData] = createSignal<ExplorerCompat | null>(null);
+  const [loadingExp, setLoadingExp] = createSignal(false);
   const [ecoSearch, setEcoSearch] = createSignal('');
   const [ecoResults, setEcoResults] = createSignal<EcoOpening[]>([]);
+  const [loadingEco, setLoadingEco] = createSignal(true);
+
+  const sourceOptions = createMemo(() => [
+    { id: 'lichess' as const, label: 'Lichess' },
+    { id: 'masters' as const, label: tr('Masters', 'Maestros') },
+  ]);
 
   onMount(() => {
     onCleanup(() => {
@@ -41,14 +55,19 @@ export function EcoExplorerView() {
     const cached = getCachedExplorer(fen, src);
     if (cached) {
       setExpData(cached as ExplorerCompat);
+      setLoadingExp(false);
       return;
     }
     const ac = new AbortController();
+    setLoadingExp(true);
     void fetchExplorerCached(fen, src, { signal: ac.signal, laneKey: 'openings-explorer' })
       .then((d) => {
         if (!ac.signal.aborted && !disposed) setExpData(d as ExplorerCompat);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!ac.signal.aborted && !disposed) setLoadingExp(false);
+      });
     onCleanup(() => {
       ac.abort();
     });
@@ -68,6 +87,8 @@ export function EcoExplorerView() {
         if (!isAbortError(err)) {
           // ignore search error
         }
+      } finally {
+        if (!ac.signal.aborted && !disposed) setLoadingEco(false);
       }
     }, 160);
     onCleanup(() => {
@@ -94,29 +115,34 @@ export function EcoExplorerView() {
           />
         </div>
         <div class="mx-auto flex w-full max-w-[500px] flex-wrap items-center justify-between gap-2">
-          <button type="button" onClick={() => setExpFen(START_FEN)} class="dc-tool-btn dc-tool-btn--tonal">
-            {tr('Starting position', 'Posición inicial')}
-          </button>
-          <fieldset aria-label={tr('Explorer source', 'Fuente del explorador')} class="dc-toggle-group">
-            <button
-              type="button"
-              class="dc-toggle-chip"
-              data-active={expSource() === 'lichess' ? 'true' : 'false'}
-              aria-pressed={expSource() === 'lichess' ? 'true' : 'false'}
-              onClick={() => setExpSource('lichess')}
-            >
-              Lichess
+          <div class="flex items-center gap-1.5">
+            <button type="button" onClick={() => setExpFen(START_FEN)} class="dc-tool-btn dc-tool-btn--tonal">
+              <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr('Starting position', 'Posición inicial')}</span>
             </button>
-            <button
-              type="button"
-              class="dc-toggle-chip"
-              data-active={expSource() === 'masters' ? 'true' : 'false'}
-              aria-pressed={expSource() === 'masters' ? 'true' : 'false'}
-              onClick={() => setExpSource('masters')}
-            >
-              {tr('Masters', 'Maestros')}
-            </button>
-          </fieldset>
+            <DuIconSwapButton
+              icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
+              iconOnly
+              title={tr('Copy FEN', 'Copiar FEN')}
+              ariaLabel={tr('Copy explorer FEN', 'Copiar FEN del explorador')}
+              class="dc-tool-btn dc-tool-btn--icon dc-tool-btn--tonal"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard?.writeText(expFen());
+                  showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
+                } catch {
+                  showToast(tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'), 'info');
+                }
+              }}
+            />
+          </div>
+          <DuPrettyChoice
+            compact
+            ariaLabel={tr('Explorer source', 'Fuente del explorador')}
+            value={expSource()}
+            onChange={setExpSource}
+            options={sourceOptions()}
+          />
         </div>
       </div>
 
@@ -129,91 +155,96 @@ export function EcoExplorerView() {
             </h3>
             <Show when={expData()?.opening}>
               {(op) => (
-                <span class="rounded-[7px] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-primary)]">
+                <DuBadge tone="primary" size="sm">
                   {op().eco} · {op().name}
-                </span>
+                </DuBadge>
               )}
             </Show>
           </div>
 
-          <Show
-            when={(expData()?.moves?.length ?? 0) > 0}
-            fallback={
-              <p class="text-[12px] text-[var(--text-muted)] m-0">
-                {tr(
-                  'No explorer games for this position. Offline ECO search remains available below.',
-                  'Sin estadísticas para esta posición; el buscador ECO offline sigue disponible abajo.'
-                )}
-              </p>
-            }
-          >
-            <div class="space-y-0.5">
-              <For each={(expData()?.moves ?? []).slice(0, 8)}>
-                {(m) => {
-                  const tot = Math.max(1, m.white + m.draws + m.black);
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const c = new Chess(expFen());
-                        if (c.move(m.san)) setExpFen(c.fen());
-                      }}
-                      class="flex w-full items-center gap-2.5 rounded-[8px] bg-transparent hover:bg-[var(--dc-row-hover)] px-2.5 py-1.5 text-left transition-colors cursor-pointer border-0"
-                    >
-                      <span
-                        class="w-12 text-[12.5px] font-semibold text-[var(--text-primary)]"
-                        style={{ 'font-family': 'var(--app-mono-font)' }}
+          <DuSkeletonReveal loading={loadingExp() && !expData()} variant="lines" rows={5}>
+            <Show
+              when={(expData()?.moves?.length ?? 0) > 0}
+              fallback={
+                <p class="text-[12px] text-[var(--text-muted)] m-0">
+                  {tr(
+                    'No explorer games for this position. Offline ECO search remains available below.',
+                    'Sin estadísticas para esta posición; el buscador ECO offline sigue disponible abajo.'
+                  )}
+                </p>
+              }
+            >
+              <div class="space-y-0.5">
+                <For each={(expData()?.moves ?? []).slice(0, 8)}>
+                  {(m) => {
+                    const tot = Math.max(1, m.white + m.draws + m.black);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const c = new Chess(expFen());
+                          if (c.move(m.san)) setExpFen(c.fen());
+                        }}
+                        class="flex w-full items-center gap-2.5 rounded-[8px] bg-transparent hover:bg-[var(--dc-row-hover)] px-2.5 py-1.5 text-left transition-colors cursor-pointer border-0"
                       >
-                        {formatSan(m.san, notation())}
-                      </span>
-                      <span class="w-20 text-right text-[11.5px] text-[var(--text-muted)] tabular-nums">
-                        {tot.toLocaleString(localeTag())}
-                      </span>
-                      <div class="flex-1">
-                        <WdlBar white={m.white} draws={m.draws} black={m.black} />
-                      </div>
-                      <span class="w-12 text-right text-[11.5px] text-[var(--text-muted)] tabular-nums">
-                        {m.averageRating ?? '—'}
-                      </span>
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
-
-            <Show when={(expData()?.topGames?.length ?? 0) > 0}>
-              <DuPrettyDetails
-                summary={`${tr('Notable games', 'Partidas notables')} (${expData()?.topGames.length})`}
-              >
-                <div class="divide-y divide-[var(--border-subtle)] pt-1">
-                  <For each={(expData()?.topGames ?? []).slice(0, 5)}>
-                    {(g) => (
-                      <div class="flex items-center justify-between gap-2 px-1 py-1.5">
-                        <span class="truncate text-[12px] text-[var(--text-primary)] min-w-0">
-                          <strong>{g.white.name}</strong> vs <strong>{g.black.name}</strong>
-                          {g.year ? ` (${g.year})` : ''}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openInAnalysis({
-                              pgn: g.pgn || undefined,
-                              fen: g.pgn ? undefined : expFen(),
-                              title: `${g.white.name} - ${g.black.name}`,
-                              newTab: true,
-                            })
-                          }
-                          class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0"
+                        <span
+                          class="w-12 text-[12.5px] font-semibold text-[var(--text-primary)]"
+                          style={{ 'font-family': 'var(--app-mono-font)' }}
                         >
-                          {tr('Analyze', 'Analizar')}
-                        </button>
-                      </div>
-                    )}
-                  </For>
+                          {formatSan(m.san, notation())}
+                        </span>
+                        <span class="w-20 text-right text-[11.5px] text-[var(--text-muted)] tabular-nums">
+                          {tot.toLocaleString(localeTag())}
+                        </span>
+                        <div class="flex-1">
+                          <WdlBar white={m.white} draws={m.draws} black={m.black} />
+                        </div>
+                        <span class="w-12 text-right text-[11.5px] text-[var(--text-muted)] tabular-nums">
+                          {m.averageRating ?? '—'}
+                        </span>
+                      </button>
+                    );
+                  }}
+                </For>
+              </div>
+
+              <Show when={(expData()?.topGames?.length ?? 0) > 0}>
+                <div class="pt-2">
+                  <DuPrettyDetails
+                    summary={tr('Notable games', 'Partidas notables')}
+                    badge={expData()?.topGames.length}
+                  >
+                    <div class="divide-y divide-[var(--border-subtle)] pt-1">
+                      <For each={(expData()?.topGames ?? []).slice(0, 5)}>
+                        {(g) => (
+                          <div class="flex items-center justify-between gap-2 px-1 py-1.5">
+                            <span class="truncate text-[12px] text-[var(--text-primary)] min-w-0">
+                              <strong>{g.white.name}</strong> vs <strong>{g.black.name}</strong>
+                              {g.year ? ` (${g.year})` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openInAnalysis({
+                                  pgn: g.pgn || undefined,
+                                  fen: g.pgn ? undefined : expFen(),
+                                  title: `${g.white.name} - ${g.black.name}`,
+                                  newTab: true,
+                                })
+                              }
+                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0"
+                            >
+                              {tr('Analyze', 'Analizar')}
+                            </button>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </DuPrettyDetails>
                 </div>
-              </DuPrettyDetails>
+              </Show>
             </Show>
-          </Show>
+          </DuSkeletonReveal>
         </section>
 
         <section class="content-box surface-container-low" style={{ padding: '16px', gap: '10px' }}>
@@ -236,35 +267,37 @@ export function EcoExplorerView() {
               style={{ 'padding-inline-start': '34px' }}
             />
           </div>
-          <div class="max-h-56 overflow-y-auto space-y-0.5">
-            <For each={ecoResults()}>
-              {(op) => (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const c = new Chess();
-                    try {
-                      c.loadPgn(op.pgn);
-                      setExpFen(c.fen());
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                  class="flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--dc-row-hover)] cursor-pointer border-0"
-                >
-                  <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent)] shrink-0 tabular-nums">
-                    {op.eco}
-                  </span>
-                  <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--text-primary)]">
-                    {lang() === 'es' ? op.nameEs || op.name : op.name}
-                  </span>
-                  <span class="max-w-[160px] shrink-0 truncate text-[11.5px] text-[var(--text-muted)]">
-                    {op.pgn}
-                  </span>
-                </button>
-              )}
-            </For>
-          </div>
+          <DuSkeletonReveal loading={loadingEco()} variant="lines" rows={5}>
+            <div class="max-h-56 overflow-y-auto space-y-0.5">
+              <For each={ecoResults()}>
+                {(op) => (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const c = new Chess();
+                      try {
+                        c.loadPgn(op.pgn);
+                        setExpFen(c.fen());
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    class="flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--dc-row-hover)] cursor-pointer border-0"
+                  >
+                    <DuTag tone="primary" size="xs" mono class="shrink-0">
+                      {op.eco}
+                    </DuTag>
+                    <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--text-primary)]">
+                      {lang() === 'es' ? op.nameEs || op.name : op.name}
+                    </span>
+                    <span class="max-w-[160px] shrink-0 truncate text-[11.5px] text-[var(--text-muted)]">
+                      {op.pgn}
+                    </span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </DuSkeletonReveal>
         </section>
       </div>
     </div>

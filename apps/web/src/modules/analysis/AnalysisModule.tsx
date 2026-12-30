@@ -47,9 +47,13 @@ import {
 import { EvalBar } from '../../components/board/EvalBar';
 import {
   DuAsyncButton,
+  DuBadge,
   DuContextMenu,
   type DuContextMenuController,
   DuPrettyTabs,
+  DuSkeletonReveal,
+  DuSlotText,
+  DuTooltip,
 } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, getCachedEco, isAbortError, lookupEcoCached } from '../../lib/api';
 import { engineWs } from '../../lib/engineWs';
@@ -151,6 +155,7 @@ export function AnalysisModule() {
 
   const [contextTabId, setContextTabId] = createSignal<string | null>(null);
   const [renameTargetId, setRenameTargetId] = createSignal<string | null>(null);
+  const [renameOriginEl, setRenameOriginEl] = createSignal<HTMLElement | null>(null);
   const [renameValue, setRenameValue] = createSignal('');
 
   const [engineEnabled, setEngineEnabled] = createSignal(true);
@@ -798,6 +803,7 @@ export function AnalysisModule() {
           ...drill,
           status: 'wrong',
           lastTriedSan: move.san,
+          attemptSeq: (drill.attemptSeq ?? 0) + 1,
         });
       }
       return;
@@ -905,6 +911,16 @@ export function AnalysisModule() {
       else delete nextComments[ply];
       return { ...tab, comments: nextComments };
     });
+  };
+
+  const copyTextSafely = (text: string) => {
+    try {
+      void navigator.clipboard?.writeText(text)?.catch(() => {
+        // Ignore denied clipboard permissions in restricted contexts
+      });
+    } catch {
+      // Ignore synchronous clipboard errors
+    }
   };
 
   const downloadPgn = () => {
@@ -1072,14 +1088,12 @@ export function AnalysisModule() {
           setSideline(null);
           patchActiveTab((tab) => ({ ...tab, currentPly: move.ply }));
         }}
-        class={`flex w-full items-center justify-between gap-1 rounded-[6px] px-2 py-1 text-left text-[12.5px] transition-colors ${
+        class={`flex w-full cursor-pointer items-center justify-between gap-1 rounded-[6px] border-0 px-2 py-1 text-left text-[12.5px] transition-[background-color,color,transform] duration-100 active:scale-[0.97] ${
           isActive()
             ? 'font-semibold text-[var(--text-primary)]'
-            : 'font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            : 'bg-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
         }`}
         style={{
-          border: 'none',
-          cursor: 'pointer',
           background: isActive() ? 'var(--dc-active-bg)' : undefined,
         }}
       >
@@ -1154,6 +1168,7 @@ export function AnalysisModule() {
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setContextTabId(tab.id);
+                    setRenameOriginEl(e.currentTarget);
                     tabContextCtrl?.openAt(e.clientX, e.clientY);
                   }}
                 >
@@ -1176,23 +1191,27 @@ export function AnalysisModule() {
             }}
           </For>
 
-          <button
-            type="button"
-            onClick={() =>
-              openNewTab({ title: tr(`Analysis ${tabs().length + 1}`, `Análisis ${tabs().length + 1}`) })
-            }
-            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
-            style={{ border: 'none', 'block-size': '26px', 'inline-size': '26px' }}
-            title={tr('New analysis tab', 'Nueva pestaña de análisis')}
-            aria-label={tr('New analysis tab', 'Nueva pestaña de análisis')}
-          >
-            <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          <DuTooltip text={tr('New analysis tab', 'Nueva pestaña de análisis')}>
+            {(hintId) => (
+              <button
+                type="button"
+                {...({ interestfor: hintId } as Record<string, string>)}
+                onClick={() =>
+                  openNewTab({ title: tr(`Analysis ${tabs().length + 1}`, `Análisis ${tabs().length + 1}`) })
+                }
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
+                style={{ border: 'none', 'block-size': '26px', 'inline-size': '26px' }}
+                aria-label={tr('New analysis tab', 'Nueva pestaña de análisis')}
+              >
+                <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </DuTooltip>
 
           <Show when={eco()}>
             {(op) => (
               <span
-                class="hidden lg:inline-flex items-center gap-1.5 ml-1.5 px-2 py-0.5 rounded-[6px] text-[11px] truncate max-w-[190px]"
+                class="hidden lg:inline-flex items-center gap-1.5 ml-1.5 px-2 py-0.5 rounded-[6px] text-[11px] truncate max-w-[200px]"
                 style={{ background: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
                 title={`${op().eco} · ${openingName()}`}
               >
@@ -1200,7 +1219,7 @@ export function AnalysisModule() {
                   class="font-semibold shrink-0 tabular-nums"
                   style={{ color: 'var(--md-sys-color-primary)', 'font-family': 'var(--app-mono-font)' }}
                 >
-                  {op().eco}
+                  <DuSlotText text={op().eco} class="!flex-nowrap whitespace-nowrap" />
                 </strong>
                 <span class="truncate">{openingName()}</span>
               </span>
@@ -1208,7 +1227,9 @@ export function AnalysisModule() {
           </Show>
         </div>
 
-        <Suspense fallback={<div class="dc-action-strip h-[28px] min-w-[240px]" aria-hidden="true" />}>
+        <Suspense
+          fallback={<DuSkeletonReveal variant="bar" height="28px" class="dc-action-strip min-w-[240px]" />}
+        >
           <LazyAnalysisToolbarActions
             onOpenImport={(el) => openImportModal(el)}
             onPickPgnFile={() => pgnFileInputEl?.click()}
@@ -1217,11 +1238,11 @@ export function AnalysisModule() {
             }
             onOpenSetup={(el, empty) => openSetupModal(el, empty)}
             onCopyPgn={() => {
-              void navigator.clipboard?.writeText(buildAnnotatedPgn(activeTab(), eco()));
+              copyTextSafely(buildAnnotatedPgn(activeTab(), eco()));
               showToast(tr('PGN copied to clipboard.', 'PGN copiado al portapapeles.'), 'ok');
             }}
             onCopyFen={() => {
-              void navigator.clipboard?.writeText(currentFen());
+              copyTextSafely(currentFen());
               showToast(tr('FEN copied to clipboard.', 'FEN copiada al portapapeles.'), 'info');
             }}
             onDownloadPgn={downloadPgn}
@@ -1267,7 +1288,7 @@ export function AnalysisModule() {
               const id = contextTabId();
               const found = tabs().find((tab) => tab.id === id);
               if (found) {
-                void navigator.clipboard?.writeText(buildAnnotatedPgn(found, null));
+                copyTextSafely(buildAnnotatedPgn(found, null));
                 showToast(tr(`Copied PGN for "${found.title}".`, `PGN de "${found.title}" copiado.`), 'ok');
               }
             },
@@ -1313,7 +1334,7 @@ export function AnalysisModule() {
 
           <Show when={showHeatmap()}>
             <div
-              class="flex w-full flex-wrap items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[11px]"
+              class="dc-view-enter flex w-full flex-wrap items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[11px]"
               style={{
                 'max-width': 'min(100%, 686px, calc(100dvh - 136px))',
                 background: 'var(--bg-surface)',
@@ -1321,40 +1342,28 @@ export function AnalysisModule() {
               }}
             >
               <Show when={positionInsights().hangingSquares.length > 0}>
-                <span
-                  class="rounded-[5px] px-1.5 py-0.5 font-semibold"
-                  style={{
-                    background: 'color-mix(in oklab, var(--state-danger) 14%, var(--bg-elevated))',
-                    color: 'var(--state-danger)',
-                  }}
-                >
+                <DuBadge tone="danger" size="xs" dot mono>
                   {tr('Hanging:', 'Colgando:')}{' '}
                   {positionInsights()
                     .hangingSquares.map((h) => h.square)
                     .join(', ')}
-                </span>
+                </DuBadge>
               </Show>
               <Show when={positionInsights().contestedSquares.length > 0}>
-                <span
-                  class="rounded-[5px] px-1.5 py-0.5 font-medium"
-                  style={{
-                    background: 'color-mix(in oklab, var(--state-warn) 14%, var(--bg-elevated))',
-                    color: 'var(--text-primary)',
-                  }}
-                >
+                <DuBadge tone="warning" size="xs" mono>
                   {tr('Tension:', 'Tensión:')} {positionInsights().contestedSquares.slice(0, 4).join(', ')}
-                </span>
+                </DuBadge>
               </Show>
               <Show when={positionInsights().passedPawns.length > 0}>
-                <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                <DuBadge tone="neutral" size="xs" mono>
                   {tr('Passed:', 'Pasados:')}{' '}
                   {positionInsights()
                     .passedPawns.map((p) => p.square)
                     .join(', ')}
-                </span>
+                </DuBadge>
               </Show>
               <Show when={positionInsights().bishopPair.white || positionInsights().bishopPair.black}>
-                <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                <DuBadge tone="neutral" size="xs">
                   {tr('Bishop pair:', 'Pareja alfiles:')}{' '}
                   {[
                     positionInsights().bishopPair.white ? tr('W', 'B') : '',
@@ -1362,12 +1371,12 @@ export function AnalysisModule() {
                   ]
                     .filter(Boolean)
                     .join('/')}
-                </span>
+                </DuBadge>
               </Show>
               <Show when={positionInsights().openFiles.length > 0}>
-                <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[var(--text-secondary)]">
+                <DuBadge tone="neutral" size="xs" mono>
                   {tr('Open files:', 'Columnas abiertas:')} {positionInsights().openFiles.join(', ')}
-                </span>
+                </DuBadge>
               </Show>
               <Show
                 when={
@@ -1396,108 +1405,142 @@ export function AnalysisModule() {
             }}
           >
             <div class="flex items-center gap-0.5">
-              <button
-                type="button"
-                disabled={activeTab().currentPly <= 0 && !activeSideline()}
-                onClick={() => {
-                  setSideline(null);
-                  patchActiveTab((tab) => ({ ...tab, currentPly: 0 }));
-                }}
-                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
-                title={tr('Start (Home)', 'Inicio (Home)')}
-                aria-label={tr('Go to start', 'Ir al inicio')}
-              >
-                <ChevronFirst class="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                disabled={activeTab().currentPly <= 0 && !activeSideline()}
-                onClick={stepBackward}
-                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
-                title={tr('Previous (←)', 'Anterior (←)')}
-                aria-label={tr('Previous move', 'Jugada anterior')}
-              >
-                <ChevronLeft class="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                disabled={
-                  activeSideline()
-                    ? activeSideline()!.currentIdx >= activeSideline()!.moves.length
-                    : activeTab().currentPly >= activeTab().moves.length
-                }
-                onClick={stepForward}
-                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
-                title={tr('Next (→)', 'Siguiente (→)')}
-                aria-label={tr('Next move', 'Jugada siguiente')}
-              >
-                <ChevronRight class="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                disabled={!activeSideline() && activeTab().currentPly >= activeTab().moves.length}
-                onClick={() => {
-                  setSideline(null);
-                  patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }));
-                }}
-                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
-                title={tr('End (End)', 'Final (End)')}
-                aria-label={tr('Go to end', 'Ir al final')}
-              >
-                <ChevronLast class="h-4 w-4" aria-hidden="true" />
-              </button>
+              <DuTooltip text={tr('Start (Home)', 'Inicio (Home)')}>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    disabled={activeTab().currentPly <= 0 && !activeSideline()}
+                    onClick={() => {
+                      setSideline(null);
+                      patchActiveTab((tab) => ({ ...tab, currentPly: 0 }));
+                    }}
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                    aria-label={tr('Go to start', 'Ir al inicio')}
+                  >
+                    <ChevronFirst class="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </DuTooltip>
+              <DuTooltip text={tr('Previous (←)', 'Anterior (←)')}>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    disabled={activeTab().currentPly <= 0 && !activeSideline()}
+                    onClick={stepBackward}
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                    aria-label={tr('Previous move', 'Jugada anterior')}
+                  >
+                    <ChevronLeft class="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </DuTooltip>
+              <DuTooltip text={tr('Next (→)', 'Siguiente (→)')}>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    disabled={
+                      activeSideline()
+                        ? activeSideline()!.currentIdx >= activeSideline()!.moves.length
+                        : activeTab().currentPly >= activeTab().moves.length
+                    }
+                    onClick={stepForward}
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                    aria-label={tr('Next move', 'Jugada siguiente')}
+                  >
+                    <ChevronRight class="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </DuTooltip>
+              <DuTooltip text={tr('End (End)', 'Final (End)')}>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    disabled={!activeSideline() && activeTab().currentPly >= activeTab().moves.length}
+                    onClick={() => {
+                      setSideline(null);
+                      patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }));
+                    }}
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                    aria-label={tr('Go to end', 'Ir al final')}
+                  >
+                    <ChevronLast class="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </DuTooltip>
             </div>
 
             <span
-              class="text-[11.5px] text-[var(--text-secondary)] tabular-nums"
+              class="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-secondary)] tabular-nums"
               style={{ 'font-family': 'var(--app-mono-font)' }}
             >
+              <DuSlotText
+                text={activeSideline() ? tr('Line', 'Var.') : tr('Ply', 'Jug.')}
+                class={`!flex-nowrap whitespace-nowrap ${activeSideline() ? 'primary-text font-semibold' : ''}`}
+              />
               <Show
                 when={activeSideline()}
-                fallback={`${tr('Ply', 'Jug.')} ${activeTab().currentPly}/${activeTab().moves.length}`}
+                fallback={`${activeTab().currentPly}/${activeTab().moves.length}`}
               >
-                {(sl) => `${tr('Line', 'Var.')} +${sl().currentIdx}/${sl().moves.length}`}
+                {(sl) => `+${sl().currentIdx}/${sl().moves.length}`}
               </Show>
             </span>
 
             <div class="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={launchPlayFromHere}
-                class="dc-tool-btn dc-tool-btn--compact"
-                title={tr('Practice vs Engine from this position (P)', 'Practicar vs motor desde aquí (P)')}
-                aria-label={tr('Practice from this position', 'Practicar desde esta posición')}
+              <DuTooltip
+                text={tr('Practice vs Engine from this position (P)', 'Practicar vs motor desde aquí (P)')}
               >
-                <Swords class="h-3.5 w-3.5" aria-hidden="true" />
-                <span class="hidden sm:inline">{tr('Play', 'Jugar')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={toggleFocusMode}
-                aria-pressed={focusMode() ? 'true' : 'false'}
-                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hidden sm:inline-flex"
-                title={tr('Focus / Zen Mode (Z)', 'Modo Enfoque / Zen (Z)')}
-                aria-label={tr('Toggle focus mode', 'Activar o salir de modo enfoque')}
-              >
-                <Show when={focusMode()} fallback={<Maximize2 class="h-3.5 w-3.5" aria-hidden="true" />}>
-                  <Minimize2 class="h-3.5 w-3.5" aria-hidden="true" />
-                </Show>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  patchActiveTab((tab) => ({
-                    ...tab,
-                    orientation: tab.orientation === 'white' ? 'black' : 'white',
-                  }))
-                }
-                class="dc-tool-btn dc-tool-btn--compact"
-                title={tr('Flip board (F)', 'Voltear tablero (F)')}
-                aria-label={tr('Flip board', 'Voltear tablero')}
-              >
-                <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
-                <span class="hidden sm:inline">{tr('Flip', 'Voltear')}</span>
-              </button>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    onClick={launchPlayFromHere}
+                    class="dc-tool-btn dc-tool-btn--compact"
+                    aria-label={tr('Practice from this position', 'Practicar desde esta posición')}
+                  >
+                    <Swords class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span class="hidden sm:inline">{tr('Play', 'Jugar')}</span>
+                  </button>
+                )}
+              </DuTooltip>
+              <DuTooltip text={tr('Focus / Zen Mode (Z)', 'Modo Enfoque / Zen (Z)')}>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    onClick={toggleFocusMode}
+                    aria-pressed={focusMode() ? 'true' : 'false'}
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hidden sm:inline-flex"
+                    aria-label={tr('Toggle focus mode', 'Activar o salir de modo enfoque')}
+                  >
+                    <Show when={focusMode()} fallback={<Maximize2 class="h-3.5 w-3.5" aria-hidden="true" />}>
+                      <Minimize2 class="h-3.5 w-3.5" aria-hidden="true" />
+                    </Show>
+                  </button>
+                )}
+              </DuTooltip>
+              <DuTooltip text={tr('Flip board (F)', 'Voltear tablero (F)')}>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    onClick={() =>
+                      patchActiveTab((tab) => ({
+                        ...tab,
+                        orientation: tab.orientation === 'white' ? 'black' : 'white',
+                      }))
+                    }
+                    class="dc-tool-btn dc-tool-btn--compact"
+                    aria-label={tr('Flip board', 'Voltear tablero')}
+                  >
+                    <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span class="hidden sm:inline">{tr('Flip', 'Voltear')}</span>
+                  </button>
+                )}
+              </DuTooltip>
             </div>
           </div>
         </div>
@@ -1505,9 +1548,7 @@ export function AnalysisModule() {
         {/* RIGHT STUDIO RAIL — Code-split Engine + Moves/Review/Coach + Explorer + NAGs */}
         <div class="space-y-2.5 xl:h-full xl:min-h-0 xl:overflow-y-auto xl:pr-0.5">
           {/* 1. LAZY UNIFIED TRIPLE-ENGINE PANEL */}
-          <Suspense
-            fallback={<div class="h-56 rounded-xl surface-container-low opacity-60" aria-busy="true" />}
-          >
+          <Suspense fallback={<DuSkeletonReveal variant="card" rows={5} height="220px" />}>
             <LazyAnalysisEnginePanel
               engineMode={engineMode()}
               onEngineModeChange={setEngineMode}
@@ -1674,9 +1715,7 @@ export function AnalysisModule() {
             </Show>
 
             <Show when={rightTab() === 'report'}>
-              <Suspense
-                fallback={<div class="h-24 rounded-lg surface-container opacity-50" aria-busy="true" />}
-              >
+              <Suspense fallback={<DuSkeletonReveal variant="card" rows={3} height="104px" />}>
                 <LazyAnalysisReviewPanel
                   review={activeReview()}
                   currentPly={activeTab().currentPly}
@@ -1701,9 +1740,7 @@ export function AnalysisModule() {
             </Show>
 
             <Show when={rightTab() === 'coach'}>
-              <Suspense
-                fallback={<div class="h-24 rounded-lg surface-container opacity-50" aria-busy="true" />}
-              >
+              <Suspense fallback={<DuSkeletonReveal variant="card" rows={3} height="104px" />}>
                 <LazyAnalysisCoachPanel
                   fenBefore={activeTab().currentPly > 0 ? prevFen() : currentFen()}
                   fenAfter={currentFen()}
@@ -1725,22 +1762,19 @@ export function AnalysisModule() {
 
           {/* 3. LAZY OPENING EXPLORER (hidden while solving Mistake Drill to avoid spoilers) */}
           <Show when={!mistakeDrill() || mistakeDrill()?.status === 'complete'}>
-            <Suspense
-              fallback={<div class="h-36 rounded-xl surface-container-low opacity-60" aria-busy="true" />}
-            >
+            <Suspense fallback={<DuSkeletonReveal variant="card" rows={4} height="148px" />}>
               <LazyAnalysisExplorerPanel
                 fen={currentFen()}
                 notation={notation()}
                 onPlaySan={playSanMove}
                 onOpenNotableGame={openNotableGame}
+                onHoverUci={setHoveredEngineUci}
               />
             </Suspense>
           </Show>
 
           {/* 4. LAZY NAG ANNOTATIONS & MOVE COMMENT */}
-          <Suspense
-            fallback={<div class="h-20 rounded-xl surface-container-low opacity-60" aria-busy="true" />}
-          >
+          <Suspense fallback={<DuSkeletonReveal variant="bar" height="76px" />}>
             <LazyAnalysisAnnotationPanel
               currentNag={currentNag()}
               currentComment={currentComment()}
@@ -1782,14 +1816,14 @@ export function AnalysisModule() {
             onClose={() => setImportOpen(false)}
             onPickFile={() => pgnFileInputEl?.click()}
             onSubmit={() => {
-              if (
-                loadPositionOrPgn(importText(), tr('Imported PGN / FEN', 'PGN / FEN importado'), {
-                  newTab: true,
-                })
-              ) {
+              const ok = loadPositionOrPgn(importText(), tr('Imported PGN / FEN', 'PGN / FEN importado'), {
+                newTab: true,
+              });
+              if (ok) {
                 setImportOpen(false);
                 setImportText('');
               }
+              return ok;
             }}
           />
         </Suspense>
@@ -1833,6 +1867,7 @@ export function AnalysisModule() {
         <Suspense fallback={null}>
           <LazyAnalysisRenameModal
             open={Boolean(renameTargetId())}
+            originEl={renameOriginEl()}
             value={renameValue()}
             onInput={setRenameValue}
             onClose={() => setRenameTargetId(null)}

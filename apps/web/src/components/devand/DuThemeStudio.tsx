@@ -21,13 +21,14 @@ import {
   switchLanguage,
   updateProfile,
 } from '../../store/appStore';
-import { DuSwitch } from './DevandPrimitives';
+import { DuBadge, DuMagneticSlider, DuPrettyChoice, DuRollingNumber, DuSwitch } from './DevandPrimitives';
 
 export interface DuThemeStudioProps {
   compact?: boolean;
 }
 
 const ORDERED_THEMES = THEME_META_LIST;
+const MOTION_SNAPS = [0.6, 1, 1.5, 2, 2.5] as const;
 
 const NAV_LABELS: Record<NavStyleId, { en: string; es: string; descEn: string; descEs: string }> = {
   'style-1': {
@@ -93,12 +94,21 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
     { id: 'es', label: 'R D T A C' },
   ]);
 
-  const motionPresets = createMemo<ReadonlyArray<{ id: string; label: string; value: number }>>(() => [
-    { id: '0.6', label: tr('Snappy 0.6×', 'Ágil 0.6×'), value: 0.6 },
-    { id: '1', label: tr('Natural 1×', 'Natural 1×'), value: 1 },
-    { id: '1.75', label: tr('Smooth 1.75×', 'Suave 1.75×'), value: 1.75 },
-    { id: '2.5', label: tr('Slow 2.5×', 'Lento 2.5×'), value: 2.5 },
+  const motionPresetOptions = createMemo<ReadonlyArray<{ id: string; label: string }>>(() => [
+    { id: '0.6', label: tr('Snappy', 'Ágil') },
+    { id: '1', label: tr('Natural', 'Natural') },
+    { id: '1.5', label: tr('Smooth', 'Suave') },
+    { id: '2.5', label: tr('Slow', 'Lento') },
   ]);
+
+  const activeMotionPresetId = () => {
+    const cur = motionScale();
+    if (Math.abs(cur - 0.6) < 0.06) return '0.6';
+    if (Math.abs(cur - 1) < 0.06) return '1';
+    if (Math.abs(cur - 1.5) < 0.06) return '1.5';
+    if (Math.abs(cur - 2.5) < 0.06) return '2.5';
+    return '';
+  };
 
   const handleSelectTheme = (id: ThemeId) => {
     setDevandTheme(id, true);
@@ -132,24 +142,13 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
               <span class="label-large on-surface-text">{tr('Language', 'Idioma')}</span>
               <span class="body-small outline-text">{tr('Instant', 'Al instante')}</span>
             </div>
-            <fieldset
-              class="dc-toggle-group w-fit"
-              aria-label={tr('Interface language', 'Idioma de la interfaz')}
-            >
-              <For each={langOptions()}>
-                {(opt) => (
-                  <button
-                    type="button"
-                    class="dc-toggle-chip"
-                    data-active={lang() === opt.id ? 'true' : 'false'}
-                    aria-pressed={lang() === opt.id ? 'true' : 'false'}
-                    onClick={() => void switchLanguage(opt.id)}
-                  >
-                    {opt.label}
-                  </button>
-                )}
-              </For>
-            </fieldset>
+            <DuPrettyChoice
+              compact
+              ariaLabel={tr('Interface language', 'Idioma de la interfaz')}
+              value={lang()}
+              onChange={(val) => void switchLanguage(val)}
+              options={langOptions()}
+            />
           </div>
 
           <div
@@ -164,28 +163,14 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
               <span class="label-large on-surface-text">{tr('Piece Notation', 'Notación')}</span>
               <span class="body-small outline-text">{tr('Algebraic', 'Algebraica')}</span>
             </div>
-            <fieldset
-              class="dc-toggle-group w-fit"
-              aria-label={tr('Chess move notation', 'Notación algebraica')}
-            >
-              <For each={notationOptions()}>
-                {(opt) => {
-                  const active = () => (profile()?.notation ?? 'en') === opt.id;
-                  return (
-                    <button
-                      type="button"
-                      class="dc-toggle-chip tabular-nums"
-                      style={{ 'font-family': 'var(--app-mono-font)' }}
-                      data-active={active() ? 'true' : 'false'}
-                      aria-pressed={active() ? 'true' : 'false'}
-                      onClick={() => void setNotationPreference(opt.id)}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                }}
-              </For>
-            </fieldset>
+            <DuPrettyChoice
+              compact
+              ariaLabel={tr('Chess move notation', 'Notación algebraica')}
+              value={(profile()?.notation ?? 'en') as 'en' | 'es'}
+              onChange={(val) => void setNotationPreference(val)}
+              options={notationOptions()}
+              class="font-mono"
+            />
           </div>
 
           <div
@@ -203,21 +188,13 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
                 {resolvedScheme() === 'dark' ? tr('Dark', 'Oscuro') : tr('Light', 'Claro')}
               </span>
             </div>
-            <fieldset class="dc-toggle-group w-fit" aria-label={tr('Color appearance', 'Esquema de color')}>
-              <For each={schemeOptions()}>
-                {(opt) => (
-                  <button
-                    type="button"
-                    class="dc-toggle-chip"
-                    data-active={devandScheme() === opt.id ? 'true' : 'false'}
-                    aria-pressed={devandScheme() === opt.id ? 'true' : 'false'}
-                    onClick={() => handleSelectScheme(opt.id)}
-                  >
-                    {opt.label}
-                  </button>
-                )}
-              </For>
-            </fieldset>
+            <DuPrettyChoice
+              compact
+              ariaLabel={tr('Color appearance', 'Esquema de color')}
+              value={devandScheme()}
+              onChange={handleSelectScheme}
+              options={schemeOptions()}
+            />
           </div>
         </div>
       </div>
@@ -225,11 +202,22 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
       {/* 2. 19 Curated Palettes — matte flat swatches with active indicator */}
       <div class="content-box surface-container-low gap-10" style={{ padding: '12px 14px' }}>
         <div class="simple-container justify-between align-center gap-8">
-          <div class="flex items-center gap-2">
-            <div class="title-small on-surface-text">{tr('Color Palettes', 'Paletas de color')}</div>
-            <span class="body-small outline-text">· {activeThemeObj().label}</span>
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="title-small on-surface-text shrink-0">{tr('Color Palettes', 'Paletas de color')}</div>
+            <DuBadge tone="neutral" size="xs" class="truncate">
+              <span class="inline-flex items-center gap-1.5">
+                <span
+                  class="inline-block h-2 w-2 rounded-full shrink-0"
+                  style={{ background: activeThemeObj().swatch }}
+                  aria-hidden="true"
+                />
+                <span>{activeThemeObj().label}</span>
+              </span>
+            </DuBadge>
           </div>
-          <span class="body-small outline-text tabular-nums shrink-0">19</span>
+          <DuBadge tone="neutral" size="xs" mono>
+            <DuRollingNumber value={ORDERED_THEMES.length} />
+          </DuBadge>
         </div>
 
         <fieldset
@@ -272,7 +260,9 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
               </span>
             </Show>
           </div>
-          <span class="body-small outline-text tabular-nums shrink-0">7</span>
+          <DuBadge tone="neutral" size="xs" mono>
+            <DuRollingNumber value={NAV_STYLE_IDS.length} />
+          </DuBadge>
         </div>
 
         <fieldset
@@ -300,10 +290,17 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
         </fieldset>
       </div>
 
-      {/* 4. Motion Speed & Reduced Motion */}
-      <div class="content-box surface-container-low gap-8" style={{ padding: '12px 14px' }}>
+      {/* 4. Motion Scale & Reduced Motion */}
+      <div class="content-box surface-container-low gap-10" style={{ padding: '12px 14px' }}>
         <div class="simple-container justify-between align-center wrap gap-12">
-          <div class="title-small on-surface-text">{tr('Motion & Transitions', 'Animaciones y ritmo')}</div>
+          <div class="flex items-center gap-2">
+            <div class="title-small on-surface-text">{tr('Motion & Transitions', 'Animaciones y ritmo')}</div>
+            <DuBadge tone={reducedMotionOverride() ? 'warning' : 'primary'} size="xs" mono>
+              <Show when={!reducedMotionOverride()} fallback={<span>{tr('Reduced', 'Reducido')}</span>}>
+                <DuRollingNumber value={Math.round(motionScale() * 100)} suffix="%" />
+              </Show>
+            </DuBadge>
+          </div>
           <DuSwitch
             checked={reducedMotionOverride()}
             onChange={(checked) => setReducedMotionOverride(checked)}
@@ -311,19 +308,30 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
           />
         </div>
 
-        <div class="simple-container wrap gap-1.5">
-          <For each={motionPresets()}>
-            {(p) => (
-              <button
-                type="button"
-                class="dc-filter-pill"
-                aria-pressed={Math.abs(motionScale() - p.value) < 0.05 ? 'true' : 'false'}
-                onClick={() => setMotionScaleValue(p.value)}
-              >
-                {p.label}
-              </button>
-            )}
-          </For>
+        <div class="grid grid-cols-1 items-center gap-3 sm:grid-cols-12">
+          <div class="sm:col-span-6">
+            <DuMagneticSlider
+              label={tr('Transition speed scale', 'Escala de velocidad')}
+              min={0.5}
+              max={2.5}
+              step={0.05}
+              snapPoints={MOTION_SNAPS}
+              value={motionScale()}
+              formatValue={(v) => `${v.toFixed(2).replace(/\.?0+$/, '')}×`}
+              disabled={reducedMotionOverride()}
+              onChange={(v) => setMotionScaleValue(v)}
+            />
+          </div>
+          <div class="flex sm:col-span-6 sm:justify-end">
+            <DuPrettyChoice
+              compact
+              disabled={reducedMotionOverride()}
+              ariaLabel={tr('Motion speed presets', 'Velocidad de animaciones')}
+              value={activeMotionPresetId()}
+              onChange={(val) => setMotionScaleValue(Number(val))}
+              options={motionPresetOptions()}
+            />
+          </div>
         </div>
       </div>
     </div>

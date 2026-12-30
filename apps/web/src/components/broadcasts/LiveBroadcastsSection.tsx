@@ -4,15 +4,29 @@ import type {
   BroadcastRoundResponse,
   BroadcastSummary,
 } from '@escaque/shared';
-import { Microscope, RefreshCw, Trophy } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, For, onMount, Show } from 'solid-js';
-import { api } from '../../lib/api';
+import { Info, Microscope, RefreshCw, Trophy } from 'lucide-solid';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { apiRequest, isAbortError } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { openInAnalysis, showToast } from '../../store/appStore';
 import { ChessboardSolid } from '../board/ChessboardSolid';
-import { DuMatrixThinking } from '../devand/DevandPrimitives';
+import {
+  DuAsyncButton,
+  DuBadge,
+  DuPrettyDetails,
+  DuPrettySelect,
+  DuRollingNumber,
+  type DuSelectOption,
+  DuSkeletonReveal,
+  DuTag,
+  DuTooltip,
+} from '../devand/DevandPrimitives';
 
 export function LiveBroadcastsSection() {
+  let disposed = false;
+  let listAbort: AbortController | null = null;
+  let roundAbort: AbortController | null = null;
+
   const [listData, setListData] = createSignal<BroadcastListResponse | null>(null);
   const [loadingList, setLoadingList] = createSignal(true);
   const [selectedBroadcast, setSelectedBroadcast] = createSignal<BroadcastSummary | null>(null);
@@ -21,11 +35,15 @@ export function LiveBroadcastsSection() {
   const [loadingRound, setLoadingRound] = createSignal(false);
   const [previewGame, setPreviewGame] = createSignal<BroadcastGame | null>(null);
 
-  const loadBroadcasts = async (forceRefresh = false) => {
+  const loadBroadcasts = async (forceRefresh = false): Promise<boolean> => {
+    listAbort?.abort();
+    const ac = new AbortController();
+    listAbort = ac;
     setLoadingList(true);
     try {
       const url = forceRefresh ? '/api/broadcasts?refresh=1' : '/api/broadcasts';
-      const res = await api.get<BroadcastListResponse>(url);
+      const res = await apiRequest<BroadcastListResponse>(url, { signal: ac.signal });
+      if (disposed || ac.signal.aborted) return false;
       setListData(res);
       if (res.broadcasts.length > 0) {
         const current = selectedBroadcast();
@@ -36,26 +54,38 @@ export function LiveBroadcastsSection() {
           setSelectedRoundId(pick.defaultRoundId || pick.rounds[0]?.id || '');
         }
       }
+      return true;
     } catch (err) {
+      if (isAbortError(err) || disposed) return false;
       showToast(
         err instanceof Error
           ? err.message
           : tr('Could not load live tournaments.', 'No se pudieron cargar los torneos en vivo.'),
         'err'
       );
+      return false;
     } finally {
-      setLoadingList(false);
+      if (!disposed && !ac.signal.aborted) {
+        setLoadingList(false);
+      }
     }
   };
 
   const loadRoundGames = async (roundId: string) => {
     if (!roundId) return;
+    roundAbort?.abort();
+    const ac = new AbortController();
+    roundAbort = ac;
     setLoadingRound(true);
     try {
-      const res = await api.get<BroadcastRoundResponse>(`/api/broadcasts/${encodeURIComponent(roundId)}`);
+      const res = await apiRequest<BroadcastRoundResponse>(`/api/broadcasts/${encodeURIComponent(roundId)}`, {
+        signal: ac.signal,
+      });
+      if (disposed || ac.signal.aborted) return;
       setRoundData(res);
       setPreviewGame(res.games[0] ?? null);
     } catch (err) {
+      if (isAbortError(err) || disposed) return;
       showToast(
         err instanceof Error
           ? err.message
@@ -63,12 +93,21 @@ export function LiveBroadcastsSection() {
         'err'
       );
     } finally {
-      setLoadingRound(false);
+      if (!disposed && !ac.signal.aborted) {
+        setLoadingRound(false);
+      }
     }
   };
 
   onMount(() => {
     void loadBroadcasts();
+    onCleanup(() => {
+      disposed = true;
+      listAbort?.abort();
+      roundAbort?.abort();
+      listAbort = null;
+      roundAbort = null;
+    });
   });
 
   createEffect(() => {
@@ -101,22 +140,33 @@ export function LiveBroadcastsSection() {
 
   const games = createMemo(() => roundData()?.games ?? []);
 
+  const roundOptions = createMemo<readonly DuSelectOption<string>[]>(() => {
+    const b = selectedBroadcast();
+    if (!b) return [];
+    return b.rounds.map((r) => ({
+      value: r.id,
+      label: r.name,
+      badge: r.ongoing ? tr('Live', 'En vivo') : undefined,
+      color: r.ongoing ? 'var(--md-sys-color-success)' : undefined,
+    }));
+  });
+
+  const isLiveGameResult = (res: string) => res === '*' || res === '';
+
   return (
-    <div class="space-y-3">
+    <div class="space-y-3 dc-view-enter">
       {/* Slim single-line relay bar — keeps full board + primary Analyze CTA cleanly above the 900px fold */}
       <div class="flex flex-wrap items-center justify-between gap-2 px-1">
-        <div class="flex items-center gap-2 body-small outline-text">
-          <span
-            class="h-2 w-2 rounded-full shrink-0"
-            style={{
-              background: listData()?.live ? 'var(--md-sys-color-success)' : 'var(--md-sys-color-primary)',
-            }}
-            aria-hidden="true"
-          />
-          <span class="label-medium on-surface-text">
+        <div class="flex flex-wrap items-center gap-2 body-small outline-text">
+          <DuBadge
+            tone={listData()?.live ? 'success' : 'primary'}
+            size="sm"
+            dot
+            pulse={Boolean(listData()?.live)}
+          >
             {listData()?.live ? tr('Live feed', 'En vivo') : tr('Offline cache', 'Caché local')}
-          </span>
-          <span class="hidden sm:inline opacity-60" aria-hidden="true">
+          </DuBadge>
+          <span class="hidden sm:inline opacity-50" aria-hidden="true">
             ·
           </span>
           <span class="hidden sm:inline">
@@ -124,28 +174,35 @@ export function LiveBroadcastsSection() {
               ? tr('Lichess Broadcasts (60s cache)', 'Lichess Broadcasts (caché 60s)')
               : tr('Curated local tournament selection', 'Selección curada local')}
           </span>
+          <Show when={(listData()?.broadcasts.length ?? 0) > 0}>
+            <span class="opacity-50" aria-hidden="true">
+              ·
+            </span>
+            <span class="tabular-nums">
+              <DuRollingNumber
+                value={listData()?.broadcasts.length ?? 0}
+                suffix={` ${(listData()?.broadcasts.length ?? 0) === 1 ? tr('event', 'torneo') : tr('events', 'torneos')}`}
+              />
+            </span>
+          </Show>
         </div>
 
-        <button
-          type="button"
-          disabled={loadingList()}
-          onClick={() => void loadBroadcasts(true)}
-          class="dc-tool-btn dc-tool-btn--compact"
-        >
-          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{tr('Refresh', 'Actualizar')}</span>
-        </button>
+        <DuAsyncButton
+          compact
+          label={tr('Refresh', 'Actualizar')}
+          loadingLabel={tr('Syncing…', 'Sincronizando…')}
+          successLabel={tr('Updated', 'Actualizado')}
+          icon={() => <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />}
+          onAction={() => loadBroadcasts(true)}
+          class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+        />
       </div>
 
-      <Show
-        when={!loadingList() || (listData()?.broadcasts.length ?? 0) > 0}
-        fallback={
-          <div class="content-box surface-container-low padding-32 align-center justify-center">
-            <DuMatrixThinking
-              label={tr('Loading live international tournaments…', 'Cargando torneos internacionales…')}
-            />
-          </div>
-        }
+      <DuSkeletonReveal
+        loading={loadingList() && (listData()?.broadcasts.length ?? 0) === 0}
+        variant="card"
+        rows={6}
+        ariaLabel={tr('Loading live international tournaments…', 'Cargando torneos internacionales…')}
       >
         <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
           {/* Tournament list — standard block scroll container (never flex-shrinks items) */}
@@ -169,13 +226,9 @@ export function LiveBroadcastsSection() {
                         {b.name}
                       </span>
                       <Show when={b.ongoing}>
-                        <span
-                          class="mt-1.5 h-1.5 w-1.5 rounded-full shrink-0"
-                          style={{ background: 'var(--md-sys-color-success)' }}
-                          title={tr('Ongoing', 'En curso')}
-                          aria-hidden="true"
-                        />
-                        <span class="sr-only">{tr('Ongoing', 'En curso')}</span>
+                        <DuBadge tone="success" size="xs" dot pulse class="shrink-0">
+                          {tr('Live', 'Vivo')}
+                        </DuBadge>
                       </Show>
                     </div>
                     <span class="w-full truncate body-small outline-text leading-[1.35]">
@@ -202,40 +255,41 @@ export function LiveBroadcastsSection() {
                         <Trophy class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
                         <span class="truncate">{b().name}</span>
                       </h3>
-                      <Show when={b().description}>
+                      <Show when={b().description && (b().description?.length ?? 0) <= 100}>
                         <p class="body-small outline-text mt-0.5 truncate" style={{ margin: 0 }}>
                           {b().description}
                         </p>
                       </Show>
                     </div>
 
-                    <Show when={b().rounds.length > 0}>
-                      <select
+                    <Show when={roundOptions().length > 0}>
+                      <DuPrettySelect
+                        compact
+                        align="end"
+                        searchable={roundOptions().length > 8}
+                        ariaLabel={tr('Select tournament round', 'Seleccionar ronda del torneo')}
+                        options={roundOptions()}
                         value={selectedRoundId()}
-                        aria-label={tr('Select tournament round', 'Seleccionar ronda del torneo')}
-                        onChange={(e) => setSelectedRoundId(e.currentTarget.value)}
-                        class="du-custom-select shrink-0"
-                        style={{ 'min-inline-size': '170px' }}
-                      >
-                        <For each={b().rounds}>
-                          {(r) => (
-                            <option value={r.id}>
-                              {r.name}
-                              {r.ongoing ? tr(' (Live)', ' (En vivo)') : ''}
-                            </option>
-                          )}
-                        </For>
-                      </select>
+                        onChange={setSelectedRoundId}
+                        class="shrink-0 min-w-[168px]"
+                      />
                     </Show>
                   </div>
 
-                  <Show
-                    when={!loadingRound()}
-                    fallback={
-                      <DuMatrixThinking
-                        label={tr('Loading round boards…', 'Descargando mesas de la ronda…')}
-                      />
-                    }
+                  <Show when={b().description && (b().description?.length ?? 0) > 100}>
+                    <DuPrettyDetails
+                      summary={tr('Tournament overview', 'Detalles del torneo')}
+                      icon={() => <Info class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />}
+                    >
+                      <p class="body-small on-surface-variant-text m-0 leading-relaxed">{b().description}</p>
+                    </DuPrettyDetails>
+                  </Show>
+
+                  <DuSkeletonReveal
+                    loading={loadingRound()}
+                    variant="list"
+                    rows={5}
+                    ariaLabel={tr('Loading round boards…', 'Descargando mesas de la ronda…')}
                   >
                     <Show
                       when={games().length > 0}
@@ -260,9 +314,14 @@ export function LiveBroadcastsSection() {
                                       <span class="outline-text tabular-nums">({pg().blackElo})</span>
                                     </Show>
                                   </span>
-                                  <span class="status-chip tabular-nums" data-tone="primary">
-                                    {pg().result}
-                                  </span>
+                                  <DuBadge
+                                    tone={isLiveGameResult(pg().result) ? 'success' : 'primary'}
+                                    size="xs"
+                                    mono
+                                    dot={isLiveGameResult(pg().result)}
+                                  >
+                                    {isLiveGameResult(pg().result) ? tr('Live', 'En juego') : pg().result}
+                                  </DuBadge>
                                 </div>
 
                                 <div class="flex justify-center">
@@ -277,23 +336,30 @@ export function LiveBroadcastsSection() {
                                     </Show>
                                   </span>
                                   <span class="body-small outline-text tabular-nums">
-                                    {pg().moveCount} {tr('moves', 'jug.')}
+                                    <DuRollingNumber
+                                      value={pg().moveCount}
+                                      suffix={` ${pg().moveCount === 1 ? tr('move', 'jug.') : tr('moves', 'jug.')}`}
+                                    />
                                   </span>
                                 </div>
 
                                 <Show when={pg().opening || pg().eco}>
-                                  <div class="body-small outline-text truncate">
+                                  <div class="flex items-center gap-1.5 body-small outline-text truncate">
                                     <Show when={pg().eco}>
-                                      <strong class="primary-text mr-1">{pg().eco}</strong>
+                                      {(eco) => (
+                                        <DuTag tone="primary" size="xs" mono class="shrink-0">
+                                          {eco()}
+                                        </DuTag>
+                                      )}
                                     </Show>
-                                    {pg().opening}
+                                    <span class="truncate">{pg().opening}</span>
                                   </div>
                                 </Show>
 
                                 <button
                                   type="button"
                                   onClick={() => openGameInAnalysisTab(pg())}
-                                  class="style-7 slim rounded primary-container on-primary-container-text full-width justify-center"
+                                  class="style-7 slim rounded primary-container on-primary-container-text full-width justify-center anim-ripple"
                                   style={{ 'min-block-size': '34px' }}
                                 >
                                   <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
@@ -324,9 +390,14 @@ export function LiveBroadcastsSection() {
                                       <span class="truncate label-medium on-surface-text">
                                         {g.white} {g.whiteElo ? `(${g.whiteElo})` : ''}
                                       </span>
-                                      <span class="status-chip shrink-0 tabular-nums" data-tone="primary">
-                                        {g.result}
-                                      </span>
+                                      <DuBadge
+                                        tone={isLiveGameResult(g.result) ? 'success' : 'primary'}
+                                        size="xs"
+                                        mono
+                                        class="shrink-0"
+                                      >
+                                        {isLiveGameResult(g.result) ? '*' : g.result}
+                                      </DuBadge>
                                     </div>
                                     <div class="flex items-center justify-between gap-2">
                                       <span class="truncate label-medium on-surface-variant-text">
@@ -334,19 +405,24 @@ export function LiveBroadcastsSection() {
                                       </span>
                                       <span class="body-small outline-text tabular-nums shrink-0">
                                         {g.eco ? `${g.eco} · ` : ''}
-                                        {g.moveCount} {tr('moves', 'jug.')}
+                                        {g.moveCount}{' '}
+                                        {g.moveCount === 1 ? tr('move', 'jug.') : tr('moves', 'jug.')}
                                       </span>
                                     </div>
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openGameInAnalysisTab(g)}
-                                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
-                                    title={tr('Analyze in new tab', 'Analizar en pestaña')}
-                                    aria-label={`${tr('Analyze in new tab', 'Analizar en pestaña')}: ${g.white} vs ${g.black}`}
-                                  >
-                                    <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
+                                  <DuTooltip text={tr('Analyze in new tab', 'Analizar en pestaña')}>
+                                    {(hintId) => (
+                                      <button
+                                        type="button"
+                                        {...({ interestfor: hintId } as Record<string, string>)}
+                                        onClick={() => openGameInAnalysisTab(g)}
+                                        class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
+                                        aria-label={`${tr('Analyze in new tab', 'Analizar en pestaña')}: ${g.white} vs ${g.black}`}
+                                      >
+                                        <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                                      </button>
+                                    )}
+                                  </DuTooltip>
                                 </div>
                               );
                             }}
@@ -354,13 +430,13 @@ export function LiveBroadcastsSection() {
                         </div>
                       </div>
                     </Show>
-                  </Show>
+                  </DuSkeletonReveal>
                 </div>
               )}
             </Show>
           </div>
         </div>
-      </Show>
+      </DuSkeletonReveal>
     </div>
   );
 }

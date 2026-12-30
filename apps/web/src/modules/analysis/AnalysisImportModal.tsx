@@ -1,6 +1,6 @@
 import { FileUp, X } from 'lucide-solid';
-import { lazy, Show, Suspense } from 'solid-js';
-import { DuModal } from '../../components/devand/DevandPrimitives';
+import { createEffect, lazy, onCleanup, Show, Suspense } from 'solid-js';
+import { DuModal, DuSkeletonReveal, triggerErrorShake } from '../../components/devand/DevandPrimitives';
 import { t, tr } from '../../lib/i18n';
 
 const LazyBoardStudio = lazy(() =>
@@ -14,10 +14,38 @@ export interface AnalysisImportModalProps {
   onInput: (val: string) => void;
   onClose: () => void;
   onPickFile: () => void;
-  onSubmit: () => void;
+  onSubmit: () => boolean;
 }
 
 export function AnalysisImportModal(props: AnalysisImportModalProps) {
+  let textareaEl: HTMLTextAreaElement | undefined;
+
+  createEffect(() => {
+    if (!props.open) return;
+    let rafId = 0;
+    const timer = window.setTimeout(() => {
+      rafId = requestAnimationFrame(() => {
+        textareaEl?.focus({ preventScroll: true });
+      });
+    }, 60);
+    onCleanup(() => {
+      window.clearTimeout(timer);
+      if (rafId) cancelAnimationFrame(rafId);
+    });
+  });
+
+  const handleSubmit = () => {
+    if (!props.value.trim()) {
+      triggerErrorShake(textareaEl);
+      textareaEl?.focus();
+      return;
+    }
+    const ok = props.onSubmit();
+    if (ok === false) {
+      triggerErrorShake(textareaEl);
+    }
+  };
+
   return (
     <DuModal
       open={props.open}
@@ -46,11 +74,19 @@ export function AnalysisImportModal(props: AnalysisImportModalProps) {
           )}
         </p>
         <textarea
+          ref={textareaEl}
+          autofocus
           rows={5}
           name="pgn-fen-import"
           spellcheck={false}
           value={props.value}
           onInput={(e) => props.onInput(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+              e.preventDefault();
+              handleSubmit();
+            }
+          }}
           placeholder={tr(
             '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5… or a FEN string',
             '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5… o una posición FEN'
@@ -69,8 +105,8 @@ export function AnalysisImportModal(props: AnalysisImportModalProps) {
           </button>
           <button
             type="button"
-            onClick={props.onSubmit}
-            class="style-7 slim rounded primary-container on-primary-container-text"
+            onClick={handleSubmit}
+            class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
           >
             {tr('Load into tab', 'Cargar en pestaña')}
           </button>
@@ -114,9 +150,7 @@ export function AnalysisBoardStudioModal(props: AnalysisBoardStudioModalProps) {
           </button>
         </div>
         <Show when={props.open}>
-          <Suspense
-            fallback={<div class="h-48 rounded-xl surface-container-low opacity-60" aria-busy="true" />}
-          >
+          <Suspense fallback={<DuSkeletonReveal variant="card" rows={5} height="192px" />}>
             <LazyBoardStudio compact />
           </Suspense>
         </Show>
@@ -127,6 +161,7 @@ export function AnalysisBoardStudioModal(props: AnalysisBoardStudioModalProps) {
 
 export interface AnalysisRenameModalProps {
   open: boolean;
+  originEl?: HTMLElement | null;
   value: string;
   onInput: (val: string) => void;
   onClose: () => void;
@@ -134,19 +169,49 @@ export interface AnalysisRenameModalProps {
 }
 
 export function AnalysisRenameModal(props: AnalysisRenameModalProps) {
+  let renameInputEl: HTMLInputElement | undefined;
+
+  createEffect(() => {
+    if (!props.open) return;
+    let rafId = 0;
+    const timer = window.setTimeout(() => {
+      rafId = requestAnimationFrame(() => {
+        renameInputEl?.focus({ preventScroll: true });
+        renameInputEl?.select();
+      });
+    }, 60);
+    onCleanup(() => {
+      window.clearTimeout(timer);
+      if (rafId) cancelAnimationFrame(rafId);
+    });
+  });
+
   return (
     <DuModal
       open={props.open}
       onClose={props.onClose}
-      variant="fade-scale"
+      originEl={props.originEl ?? null}
+      variant={props.originEl ? 'radial-origin' : 'fade-scale'}
       size="mini"
       title={tr('Rename tab', 'Renombrar pestaña')}
     >
       <div class="d2-create-task">
-        <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
-          {tr('Rename tab', 'Renombrar pestaña')}
-        </h3>
+        <div class="d2-create-task-head">
+          <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+            {tr('Rename tab', 'Renombrar pestaña')}
+          </h3>
+          <button
+            type="button"
+            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+            aria-label={t('common.close')}
+            onClick={props.onClose}
+          >
+            <X class="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
         <input
+          ref={renameInputEl}
+          autofocus
           type="text"
           name="rename-tab"
           autocomplete="off"
@@ -166,7 +231,7 @@ export function AnalysisRenameModal(props: AnalysisRenameModalProps) {
           <button
             type="button"
             onClick={props.onSave}
-            class="style-7 slim rounded primary-container on-primary-container-text"
+            class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
           >
             {t('common.save')}
           </button>

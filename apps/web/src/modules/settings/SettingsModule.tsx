@@ -1,7 +1,7 @@
 import { Cpu, Grid2x2, Palette } from 'lucide-solid';
 import { lazy, Show, Suspense } from 'solid-js';
 import { BoardStudio } from '../../components/board/BoardStudio';
-import { DuPrettyTabs } from '../../components/devand/DevandPrimitives';
+import { DuPrettyTabs, DuSkeletonReveal } from '../../components/devand/DevandPrimitives';
 import { t, tr } from '../../lib/i18n';
 import { customizeTab, setCustomizeTab } from '../../store/appStore';
 
@@ -43,25 +43,27 @@ export function SettingsModule() {
 
       {/* TAB 1: BOARD & PIECES (Instant Look Presets + 20 Piece Sets / 28 Board Themes) */}
       <Show when={customizeTab() === 'board'}>
-        <BoardStudio />
+        <div class="dc-view-enter">
+          <BoardStudio />
+        </div>
       </Show>
 
       {/* TAB 2: APP THEME & LANGUAGE (Lazily split) */}
       <Show when={customizeTab() === 'appearance'}>
-        <Suspense
-          fallback={<div class="h-64 rounded-xl surface-container-low opacity-60" aria-busy="true" />}
-        >
-          <LazyDuThemeStudio />
-        </Suspense>
+        <div class="dc-view-enter">
+          <Suspense fallback={<DuSkeletonReveal variant="card" rows={5} />}>
+            <LazyDuThemeStudio />
+          </Suspense>
+        </div>
       </Show>
 
       {/* TAB 3: ENGINES & ADVANCED (Lazily split — 3-row status card + collapsible drawers) */}
       <Show when={customizeTab() === 'engines'}>
-        <Suspense
-          fallback={<div class="h-64 rounded-xl surface-container-low opacity-60" aria-busy="true" />}
-        >
-          <LazyEnginesAdvancedPanel />
-        </Suspense>
+        <div class="dc-view-enter">
+          <Suspense fallback={<DuSkeletonReveal variant="list" rows={4} />}>
+            <LazyEnginesAdvancedPanel />
+          </Suspense>
+        </div>
       </Show>
     </div>
   );

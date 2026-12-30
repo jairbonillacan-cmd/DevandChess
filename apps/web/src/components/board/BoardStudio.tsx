@@ -50,7 +50,18 @@ import {
   showToast,
   updateBoardPrefs,
 } from '../../store/appStore';
-import { DuHoldConfirmButton, DuMagneticSlider, DuSwitch } from '../devand/DevandPrimitives';
+import {
+  DuBadge,
+  DuHoldButton,
+  DuIconSwapButton,
+  DuMagneticSlider,
+  DuPrettyChoice,
+  DuPrettySelect,
+  DuPrettyTabs,
+  type DuSelectOption,
+  DuSwitch,
+  DuTooltip,
+} from '../devand/DevandPrimitives';
 import { ChessboardSolid } from './ChessboardSolid';
 
 export interface BoardStudioProps {
@@ -61,6 +72,8 @@ const PREVIEW_FEN = 'r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w
 
 const WHITE_SLOTS: readonly PieceSlot[] = ['wK', 'wQ', 'wR', 'wB', 'wN', 'wP'];
 const BLACK_SLOTS: readonly PieceSlot[] = ['bK', 'bQ', 'bR', 'bB', 'bN', 'bP'];
+const GLOBAL_SCALE_SNAPS = [80, 90, 100, 110] as const;
+const SLOT_SCALE_SNAPS = [85, 100, 115] as const;
 
 type PieceTypeCode = 'K' | 'Q' | 'R' | 'B' | 'N' | 'P';
 const PIECE_TYPES: ReadonlyArray<{ code: PieceTypeCode; labelEn: string; labelEs: string }> = [
@@ -185,11 +198,11 @@ export function BoardStudio(props: BoardStudioProps) {
     { id: 'hidden', label: tr('Hidden', 'Ocultas') },
   ]);
 
-  const animOptions = createMemo<ReadonlyArray<{ id: BoardAnimMs; label: string }>>(() => [
-    { id: 0, label: tr('Off', 'No') },
-    { id: 100, label: tr('Fast', 'Rápida') },
-    { id: 180, label: tr('Smooth', 'Suave') },
-    { id: 280, label: tr('Calm', 'Lenta') },
+  const animOptions = createMemo<ReadonlyArray<{ id: string; label: string }>>(() => [
+    { id: '0', label: tr('Off', 'No') },
+    { id: '100', label: tr('Fast', 'Rápida') },
+    { id: '180', label: tr('Smooth', 'Suave') },
+    { id: '280', label: tr('Calm', 'Lenta') },
   ]);
 
   const radiusOptions = createMemo<ReadonlyArray<{ id: BoardRadius; label: string }>>(() => [
@@ -211,6 +224,32 @@ export function BoardStudio(props: BoardStudioProps) {
     { id: 'all', label: tr('All (20)', 'Todos (20)') },
     { id: 'original', label: tr('Original (6)', 'Originales (6)') },
     { id: 'classic', label: tr('Classic (14)', 'Clásicos (14)') },
+  ]);
+
+  const pieceTargetOptions = createMemo<ReadonlyArray<{ id: 'both' | 'white' | 'black'; label: string }>>(
+    () => [
+      { id: 'both', label: tr('Both', 'Ambas') },
+      { id: 'white', label: tr('White', 'Blancas') },
+      { id: 'black', label: tr('Black', 'Negras') },
+    ]
+  );
+
+  const frameOptions = createMemo<ReadonlyArray<{ id: BoardFrame; label: string }>>(() =>
+    FRAME_CHOICES.map((fr) => ({ id: fr.id, label: lang() === 'es' ? fr.labelEs : fr.labelEn }))
+  );
+
+  const shadowOptions = createMemo<ReadonlyArray<{ id: PieceShadow; label: string }>>(() =>
+    SHADOW_CHOICES.map((sh) => ({ id: sh.id, label: lang() === 'es' ? sh.labelEs : sh.labelEn }))
+  );
+
+  const overrideScopeOptions = createMemo<ReadonlyArray<{ id: 'slot' | 'type'; label: string }>>(() => [
+    { id: 'slot', label: tr('12 Individual', '12 Individuales') },
+    { id: 'type', label: tr('6 Types (W+B)', '6 Tipos (B+N)') },
+  ]);
+
+  const presetGroupOptions = createMemo<ReadonlyArray<{ id: StyleGroup; label: string }>>(() => [
+    { id: 'original', label: tr('Original', 'Originales') },
+    { id: 'classic', label: tr('Classic', 'Clásicos') },
   ]);
 
   const visiblePresets = createMemo(() => CURATED_PRESETS.filter((p) => p.group === presetGroup()));
@@ -237,6 +276,38 @@ export function BoardStudio(props: BoardStudioProps) {
   const slotOverrideCount = createMemo(() => Object.keys(boardPrefs().pieceOverrides).length);
 
   const setLabel = (id: PieceSet) => PIECE_SET_CATALOG.find((p) => p.id === id)?.label ?? id;
+  const pieceTag = (id: PieceSet) => {
+    const entry = PIECE_SET_TAGS[id];
+    return lang() === 'es' ? entry.es : entry.en;
+  };
+
+  const pieceOverrideSelectOptions = createMemo<readonly DuSelectOption<string>[]>(() => [
+    {
+      value: '',
+      label: tr('Inherit side default set', 'Usar set por defecto del bando'),
+      meta: tr('Matches global/side piece set', 'Sigue el set global o de bando'),
+    },
+    ...PIECE_SET_CATALOG.map((set) => ({
+      value: set.id,
+      label: set.label,
+      meta: pieceTag(set.id),
+    })),
+  ]);
+
+  const workshopTabOptions = createMemo(() => [
+    { id: 'boards' as const, label: tr('Boards (28)', 'Tableros (28)') },
+    {
+      id: 'board-tune' as const,
+      label: tr('Board Studio', 'Ajustar tablero'),
+      badge: boardCustomized() ? '•' : undefined,
+    },
+    { id: 'pieces' as const, label: tr('Piece Sets (20)', 'Piezas (20)') },
+    {
+      id: 'piece-tune' as const,
+      label: tr('Piece Studio', 'Piezas a medida'),
+      badge: pieceCustomCount() > 0 ? pieceCustomCount() : undefined,
+    },
+  ]);
 
   const livePreviewSummary = createMemo(() => {
     const prefs = boardPrefs();
@@ -264,11 +335,6 @@ export function BoardStudio(props: BoardStudioProps) {
       chess.inCheck() ? 'check' : mv.captured ? 'capture' : mv.san.startsWith('O-O') ? 'castle' : 'move',
       boardPrefs().soundEnabled
     );
-  };
-
-  const pieceTag = (id: PieceSet) => {
-    const entry = PIECE_SET_TAGS[id];
-    return lang() === 'es' ? entry.es : entry.en;
   };
 
   const applyPieceSetForTarget = (id: PieceSet) => {
@@ -377,31 +443,18 @@ export function BoardStudio(props: BoardStudioProps) {
             <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
               {tr('Instant Look Presets', 'Estilos en un clic')}
             </h3>
-            <fieldset class="dc-toggle-group" aria-label={tr('Preset collection', 'Colección de presets')}>
-              <button
-                type="button"
-                class="dc-toggle-chip"
-                data-active={presetGroup() === 'original' ? 'true' : 'false'}
-                aria-pressed={presetGroup() === 'original' ? 'true' : 'false'}
-                onClick={() => setPresetGroup('original')}
-              >
-                {tr('Original', 'Originales')}
-              </button>
-              <button
-                type="button"
-                class="dc-toggle-chip"
-                data-active={presetGroup() === 'classic' ? 'true' : 'false'}
-                aria-pressed={presetGroup() === 'classic' ? 'true' : 'false'}
-                onClick={() => setPresetGroup('classic')}
-              >
-                {tr('Classic', 'Clásicos')}
-              </button>
-            </fieldset>
+            <DuPrettyChoice
+              compact
+              ariaLabel={tr('Preset collection', 'Colección de presets')}
+              value={presetGroup()}
+              onChange={setPresetGroup}
+              options={presetGroupOptions()}
+            />
           </div>
           <Show when={boardCustomized() || pieceCustomCount() > 0}>
-            <span class="rounded-[6px] bg-[var(--dc-active-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] tabular-nums">
+            <DuBadge tone="primary" size="xs" dot>
               {tr('Custom setup active', 'Diseño personalizado activo')}
-            </span>
+            </DuBadge>
           </Show>
         </div>
 
@@ -493,15 +546,19 @@ export function BoardStudio(props: BoardStudioProps) {
                 <span class="body-small outline-text truncate">{livePreviewSummary()}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setPreviewOrient((o) => (o === 'white' ? 'black' : 'white'))}
-                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
-                  aria-label={tr('Flip preview board', 'Voltear tablero de vista previa')}
-                  title={tr('Flip board', 'Voltear tablero')}
-                >
-                  <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                <DuTooltip text={tr('Flip preview board', 'Voltear tablero de vista previa')}>
+                  {(hintId) => (
+                    <button
+                      type="button"
+                      {...({ interestfor: hintId } as Record<string, string>)}
+                      onClick={() => setPreviewOrient((o) => (o === 'white' ? 'black' : 'white'))}
+                      class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+                      aria-label={tr('Flip preview board', 'Voltear tablero de vista previa')}
+                    >
+                      <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </DuTooltip>
                 <button
                   type="button"
                   onClick={() => {
@@ -548,68 +605,35 @@ export function BoardStudio(props: BoardStudioProps) {
             <div class="space-y-1.5">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="body-small on-surface-variant-text">{tr('Coordinates', 'Coordenadas')}</span>
-                <fieldset
-                  class="dc-toggle-group"
-                  aria-label={tr('Coordinate placement', 'Ubicación de coordenadas')}
-                >
-                  <For each={coordsOptions()}>
-                    {(opt) => (
-                      <button
-                        type="button"
-                        class="dc-toggle-chip"
-                        data-active={boardPrefs().boardCoords === opt.id ? 'true' : 'false'}
-                        aria-pressed={boardPrefs().boardCoords === opt.id ? 'true' : 'false'}
-                        onClick={() => void updateBoardPrefs({ boardCoords: opt.id })}
-                      >
-                        {opt.label}
-                      </button>
-                    )}
-                  </For>
-                </fieldset>
+                <DuPrettyChoice
+                  compact
+                  ariaLabel={tr('Coordinate placement', 'Ubicación de coordenadas')}
+                  value={boardPrefs().boardCoords}
+                  onChange={(val) => void updateBoardPrefs({ boardCoords: val })}
+                  options={coordsOptions()}
+                />
               </div>
 
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="body-small on-surface-variant-text">{tr('Move speed', 'Velocidad')}</span>
-                <fieldset
-                  class="dc-toggle-group"
-                  aria-label={tr('Piece animation speed', 'Velocidad de animación de piezas')}
-                >
-                  <For each={animOptions()}>
-                    {(opt) => (
-                      <button
-                        type="button"
-                        class="dc-toggle-chip"
-                        data-active={boardPrefs().boardAnimMs === opt.id ? 'true' : 'false'}
-                        aria-pressed={boardPrefs().boardAnimMs === opt.id ? 'true' : 'false'}
-                        onClick={() => void updateBoardPrefs({ boardAnimMs: opt.id })}
-                      >
-                        {opt.label}
-                      </button>
-                    )}
-                  </For>
-                </fieldset>
+                <DuPrettyChoice
+                  compact
+                  ariaLabel={tr('Piece animation speed', 'Velocidad de animación de piezas')}
+                  value={String(boardPrefs().boardAnimMs)}
+                  onChange={(val) => void updateBoardPrefs({ boardAnimMs: Number(val) as BoardAnimMs })}
+                  options={animOptions()}
+                />
               </div>
 
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="body-small on-surface-variant-text">{tr('Corners', 'Esquinas')}</span>
-                <fieldset
-                  class="dc-toggle-group"
-                  aria-label={tr('Board frame corners', 'Radio del marco del tablero')}
-                >
-                  <For each={radiusOptions()}>
-                    {(opt) => (
-                      <button
-                        type="button"
-                        class="dc-toggle-chip"
-                        data-active={boardPrefs().boardRadius === opt.id ? 'true' : 'false'}
-                        aria-pressed={boardPrefs().boardRadius === opt.id ? 'true' : 'false'}
-                        onClick={() => void updateBoardPrefs({ boardRadius: opt.id })}
-                      >
-                        {opt.label}
-                      </button>
-                    )}
-                  </For>
-                </fieldset>
+                <DuPrettyChoice
+                  compact
+                  ariaLabel={tr('Board frame corners', 'Radio del marco del tablero')}
+                  value={boardPrefs().boardRadius}
+                  onChange={(val) => void updateBoardPrefs({ boardRadius: val })}
+                  options={radiusOptions()}
+                />
               </div>
             </div>
 
@@ -636,12 +660,13 @@ export function BoardStudio(props: BoardStudioProps) {
                 class="whitespace-nowrap"
               />
               <div class="flex items-center justify-end">
-                <DuHoldConfirmButton
+                <DuHoldButton
+                  compact
                   label={tr('Hold to reset', 'Restablecer')}
                   confirmedLabel={tr('Reset', 'Listo')}
                   icon={() => <RotateCcw class="h-3 w-3" />}
                   onConfirm={() => void resetBoardPrefs()}
-                  class="py-1 px-2.5 text-[11.5px] whitespace-nowrap"
+                  class="whitespace-nowrap"
                 />
               </div>
             </div>
@@ -654,129 +679,86 @@ export function BoardStudio(props: BoardStudioProps) {
           style={{ padding: '14px' }}
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div
-              role="tablist"
-              aria-label={tr('Board and piece customization tabs', 'Pestañas de personalización')}
-              class="dc-subtabs"
-            >
-              <button
-                type="button"
-                role="tab"
-                class="dc-subtab"
-                aria-selected={studioTab() === 'boards' ? 'true' : 'false'}
-                onClick={() => setStudioTab('boards')}
-              >
-                {tr('Boards (28)', 'Tableros (28)')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="dc-subtab"
-                aria-selected={studioTab() === 'board-tune' ? 'true' : 'false'}
-                onClick={() => setStudioTab('board-tune')}
-              >
-                <span>{tr('Board Studio', 'Ajustar tablero')}</span>
-                <Show when={boardCustomized()}>
-                  <span
-                    class="inline-block h-1.5 w-1.5 rounded-full"
-                    style={{ background: 'var(--md-sys-color-primary)' }}
-                    aria-hidden="true"
-                  />
-                </Show>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="dc-subtab"
-                aria-selected={studioTab() === 'pieces' ? 'true' : 'false'}
-                onClick={() => setStudioTab('pieces')}
-              >
-                {tr('Piece Sets (20)', 'Piezas (20)')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="dc-subtab"
-                aria-selected={studioTab() === 'piece-tune' ? 'true' : 'false'}
-                onClick={() => setStudioTab('piece-tune')}
-              >
-                <span>{tr('Piece Studio', 'Piezas a medida')}</span>
-                <Show when={pieceCustomCount() > 0}>
-                  <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-primary)] tabular-nums">
-                    {pieceCustomCount()}
-                  </span>
-                </Show>
-              </button>
-            </div>
+            <DuPrettyTabs
+              size="sm"
+              ariaLabel={tr('Board and piece customization tabs', 'Pestañas de personalización')}
+              value={studioTab()}
+              onChange={setStudioTab}
+              options={workshopTabOptions()}
+            />
           </div>
 
           {/* ==================== TAB 1: 28 CURATED BOARD THEMES ==================== */}
           <Show when={studioTab() === 'boards'}>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <fieldset
-                class="flex flex-wrap items-center gap-1.5"
-                aria-label={tr('Filter board themes by style', 'Filtrar tableros por estilo')}
-                style={{ border: 'none', padding: 0, margin: 0 }}
-              >
-                <For each={categoryFilters()}>
-                  {(f) => (
-                    <button
-                      type="button"
-                      aria-pressed={boardCategory() === f.id ? 'true' : 'false'}
-                      onClick={() => setBoardCategory(f.id)}
-                      class="dc-filter-pill"
-                    >
-                      {f.label}
-                    </button>
-                  )}
-                </For>
-              </fieldset>
-              <span class="body-small outline-text tabular-nums">{visibleBoards().length}/28</span>
-            </div>
+            <div class="dc-view-enter space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <fieldset
+                  class="flex flex-wrap items-center gap-1.5"
+                  aria-label={tr('Filter board themes by style', 'Filtrar tableros por estilo')}
+                  style={{ border: 'none', padding: 0, margin: 0 }}
+                >
+                  <For each={categoryFilters()}>
+                    {(f) => (
+                      <button
+                        type="button"
+                        aria-pressed={boardCategory() === f.id ? 'true' : 'false'}
+                        onClick={() => setBoardCategory(f.id)}
+                        class="dc-filter-pill"
+                      >
+                        {f.label}
+                      </button>
+                    )}
+                  </For>
+                </fieldset>
+                <DuBadge tone="neutral" size="xs" mono>
+                  {visibleBoards().length}/28
+                </DuBadge>
+              </div>
 
-            <div
-              class={
-                props.compact
-                  ? 'dc-scroll-fade grid max-h-[244px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 md:grid-cols-4'
-                  : 'dc-scroll-fade grid max-h-[372px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 md:grid-cols-4'
-              }
-            >
-              <For each={visibleBoards()}>
-                {(theme) => {
-                  const selected = () =>
-                    boardPrefs().boardTheme === theme.id &&
-                    !boardPrefs().customLightSquare &&
-                    !boardPrefs().customDarkSquare;
-                  const label = () => getBoardThemeLabel(theme);
-                  return (
-                    <button
-                      type="button"
-                      data-active={selected() ? 'true' : 'false'}
-                      aria-pressed={selected() ? 'true' : 'false'}
-                      onClick={() => {
-                        void updateBoardPrefs({
-                          boardTheme: theme.id,
-                          customLightSquare: null,
-                          customDarkSquare: null,
-                          boardTexture: 'theme',
-                        });
-                      }}
-                      class="dc-swatch-card dc-cv-item"
-                    >
-                      <div
-                        class={`dc-board-swatch dc-board-swatch--wide board-theme-${theme.id} h-12 w-full overflow-hidden rounded-lg`}
-                      />
-                      <div class="label-small on-surface-text leading-tight">{label()}</div>
-                    </button>
-                  );
-                }}
-              </For>
+              <div
+                class={
+                  props.compact
+                    ? 'dc-scroll-fade grid max-h-[244px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 md:grid-cols-4'
+                    : 'dc-scroll-fade grid max-h-[372px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 md:grid-cols-4'
+                }
+              >
+                <For each={visibleBoards()}>
+                  {(theme) => {
+                    const selected = () =>
+                      boardPrefs().boardTheme === theme.id &&
+                      !boardPrefs().customLightSquare &&
+                      !boardPrefs().customDarkSquare;
+                    const label = () => getBoardThemeLabel(theme);
+                    return (
+                      <button
+                        type="button"
+                        data-active={selected() ? 'true' : 'false'}
+                        aria-pressed={selected() ? 'true' : 'false'}
+                        onClick={() => {
+                          void updateBoardPrefs({
+                            boardTheme: theme.id,
+                            customLightSquare: null,
+                            customDarkSquare: null,
+                            boardTexture: 'theme',
+                          });
+                        }}
+                        class="dc-swatch-card dc-cv-item"
+                      >
+                        <div
+                          class={`dc-board-swatch dc-board-swatch--wide board-theme-${theme.id} h-12 w-full overflow-hidden rounded-lg`}
+                        />
+                        <div class="label-small on-surface-text leading-tight">{label()}</div>
+                      </button>
+                    );
+                  }}
+                </For>
+              </div>
             </div>
           </Show>
 
           {/* ==================== TAB 2: CUSTOM BOARD STUDIO (COLORS, TEXTURE, FRAME, HIGHLIGHTS) ==================== */}
           <Show when={studioTab() === 'board-tune'}>
-            <div class="space-y-3.5">
+            <div class="dc-view-enter space-y-3.5">
               {/* Square Colors */}
               <div class="space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2">
@@ -959,21 +941,13 @@ export function BoardStudio(props: BoardStudioProps) {
                   <span class="label-medium on-surface-variant-text block">
                     {tr('Board Frame', 'Marco del tablero')}
                   </span>
-                  <fieldset class="dc-toggle-group" aria-label={tr('Board frame style', 'Estilo de marco')}>
-                    <For each={FRAME_CHOICES}>
-                      {(fr) => (
-                        <button
-                          type="button"
-                          class="dc-toggle-chip"
-                          data-active={boardPrefs().boardFrame === fr.id ? 'true' : 'false'}
-                          aria-pressed={boardPrefs().boardFrame === fr.id ? 'true' : 'false'}
-                          onClick={() => void updateBoardPrefs({ boardFrame: fr.id })}
-                        >
-                          {lang() === 'es' ? fr.labelEs : fr.labelEn}
-                        </button>
-                      )}
-                    </For>
-                  </fieldset>
+                  <DuPrettyChoice
+                    compact
+                    ariaLabel={tr('Board frame style', 'Estilo de marco')}
+                    value={boardPrefs().boardFrame}
+                    onChange={(val) => void updateBoardPrefs({ boardFrame: val })}
+                    options={frameOptions()}
+                  />
                 </div>
 
                 <div class="space-y-1.5">
@@ -1007,149 +981,134 @@ export function BoardStudio(props: BoardStudioProps) {
 
           {/* ==================== TAB 3: 20 PIECE SETS (WITH BOTH / WHITE / BLACK SPLIT TARGET) ==================== */}
           <Show when={studioTab() === 'pieces'}>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <fieldset
-                class="flex flex-wrap items-center gap-1.5"
-                aria-label={tr('Filter piece sets by style', 'Filtrar piezas por estilo')}
-                style={{ border: 'none', padding: 0, margin: 0 }}
-              >
-                <For each={pieceFilters()}>
-                  {(f) => (
-                    <button
-                      type="button"
-                      aria-pressed={pieceFilter() === f.id ? 'true' : 'false'}
-                      onClick={() => setPieceFilter(f.id)}
-                      class="dc-filter-pill"
-                    >
-                      {f.label}
-                    </button>
-                  )}
-                </For>
-              </fieldset>
-
-              <div class="flex items-center gap-1.5">
-                <span class="text-[11px] font-medium text-[var(--text-muted)]">
-                  {tr('Apply to:', 'Aplicar a:')}
-                </span>
+            <div class="dc-view-enter space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <fieldset
-                  class="dc-toggle-group"
-                  aria-label={tr('Piece set side target', 'Lado objetivo del set de piezas')}
+                  class="flex flex-wrap items-center gap-1.5"
+                  aria-label={tr('Filter piece sets by style', 'Filtrar piezas por estilo')}
+                  style={{ border: 'none', padding: 0, margin: 0 }}
                 >
-                  <For
-                    each={[
-                      { id: 'both' as const, labelEn: 'Both', labelEs: 'Ambas' },
-                      { id: 'white' as const, labelEn: 'White', labelEs: 'Blancas' },
-                      { id: 'black' as const, labelEn: 'Black', labelEs: 'Negras' },
-                    ]}
-                  >
-                    {(opt) => (
+                  <For each={pieceFilters()}>
+                    {(f) => (
                       <button
                         type="button"
-                        class="dc-toggle-chip"
-                        data-active={pieceTarget() === opt.id ? 'true' : 'false'}
-                        aria-pressed={pieceTarget() === opt.id ? 'true' : 'false'}
-                        onClick={() => setPieceTarget(opt.id)}
+                        aria-pressed={pieceFilter() === f.id ? 'true' : 'false'}
+                        onClick={() => setPieceFilter(f.id)}
+                        class="dc-filter-pill"
                       >
-                        {lang() === 'es' ? opt.labelEs : opt.labelEn}
+                        {f.label}
                       </button>
                     )}
                   </For>
                 </fieldset>
-              </div>
-            </div>
 
-            <Show when={boardPrefs().whitePieceSet || boardPrefs().blackPieceSet}>
-              <div class="flex flex-wrap items-center justify-between gap-2 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11.5px]">
-                <span class="text-[var(--text-secondary)]">
-                  {tr('Mixed sides:', 'Sets separados:')}{' '}
-                  <strong class="text-[var(--text-primary)]">
-                    {tr('White', 'Blancas')} {setLabel(boardPrefs().whitePieceSet ?? boardPrefs().pieceSet)}
-                  </strong>{' '}
-                  ·{' '}
-                  <strong class="text-[var(--text-primary)]">
-                    {tr('Black', 'Negras')} {setLabel(boardPrefs().blackPieceSet ?? boardPrefs().pieceSet)}
-                  </strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void updateBoardPrefs({ whitePieceSet: null, blackPieceSet: null })}
-                  class="dc-tool-btn dc-tool-btn--compact"
-                >
-                  {tr('Unify', 'Unificar')}
-                </button>
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[11px] font-medium text-[var(--text-muted)]">
+                    {tr('Apply to:', 'Aplicar a:')}
+                  </span>
+                  <DuPrettyChoice
+                    compact
+                    ariaLabel={tr('Piece set side target', 'Lado objetivo del set de piezas')}
+                    value={pieceTarget()}
+                    onChange={setPieceTarget}
+                    options={pieceTargetOptions()}
+                  />
+                </div>
               </div>
-            </Show>
 
-            <div
-              class={
-                props.compact
-                  ? 'dc-scroll-fade grid max-h-[240px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3'
-                  : 'dc-scroll-fade grid max-h-[348px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 xl:grid-cols-4'
-              }
-            >
-              <For each={visiblePieces()}>
-                {(set) => {
-                  const selected = () => isPieceSetSelectedForTarget(set.id);
-                  return (
-                    <button
-                      type="button"
-                      data-active={selected() ? 'true' : 'false'}
-                      aria-pressed={selected() ? 'true' : 'false'}
-                      onClick={() => applyPieceSetForTarget(set.id)}
-                      class="dc-swatch-card dc-cv-item"
-                    >
-                      <div class="dc-piece-strip">
-                        <img
-                          src={pieceSvgUrl(set.id, 'wK')}
-                          alt={`${set.label} ${tr('White King', 'Rey blanco')}`}
-                          width="26"
-                          height="26"
-                          loading="lazy"
-                          decoding="async"
-                          class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
-                        />
-                        <img
-                          src={pieceSvgUrl(set.id, 'wQ')}
-                          alt={`${set.label} ${tr('White Queen', 'Dama blanca')}`}
-                          width="26"
-                          height="26"
-                          loading="lazy"
-                          decoding="async"
-                          class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
-                        />
-                        <img
-                          src={pieceSvgUrl(set.id, 'wN')}
-                          alt={`${set.label} ${tr('White Knight', 'Caballo blanco')}`}
-                          width="26"
-                          height="26"
-                          loading="lazy"
-                          decoding="async"
-                          class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
-                        />
-                        <img
-                          src={pieceSvgUrl(set.id, 'bN')}
-                          alt={`${set.label} ${tr('Black Knight', 'Caballo negro')}`}
-                          width="26"
-                          height="26"
-                          loading="lazy"
-                          decoding="async"
-                          class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
-                        />
-                      </div>
-                      <div class="min-w-0">
-                        <div class="label-medium on-surface-text leading-tight">{set.label}</div>
-                        <div class="body-small outline-text leading-tight mt-0.5">{pieceTag(set.id)}</div>
-                      </div>
-                    </button>
-                  );
-                }}
-              </For>
+              <Show when={boardPrefs().whitePieceSet || boardPrefs().blackPieceSet}>
+                <div class="flex flex-wrap items-center justify-between gap-2 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11.5px]">
+                  <span class="text-[var(--text-secondary)]">
+                    {tr('Mixed sides:', 'Sets separados:')}{' '}
+                    <strong class="text-[var(--text-primary)]">
+                      {tr('White', 'Blancas')} {setLabel(boardPrefs().whitePieceSet ?? boardPrefs().pieceSet)}
+                    </strong>{' '}
+                    ·{' '}
+                    <strong class="text-[var(--text-primary)]">
+                      {tr('Black', 'Negras')} {setLabel(boardPrefs().blackPieceSet ?? boardPrefs().pieceSet)}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void updateBoardPrefs({ whitePieceSet: null, blackPieceSet: null })}
+                    class="dc-tool-btn dc-tool-btn--compact"
+                  >
+                    {tr('Unify', 'Unificar')}
+                  </button>
+                </div>
+              </Show>
+
+              <div
+                class={
+                  props.compact
+                    ? 'dc-scroll-fade grid max-h-[240px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3'
+                    : 'dc-scroll-fade grid max-h-[348px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 xl:grid-cols-4'
+                }
+              >
+                <For each={visiblePieces()}>
+                  {(set) => {
+                    const selected = () => isPieceSetSelectedForTarget(set.id);
+                    return (
+                      <button
+                        type="button"
+                        data-active={selected() ? 'true' : 'false'}
+                        aria-pressed={selected() ? 'true' : 'false'}
+                        onClick={() => applyPieceSetForTarget(set.id)}
+                        class="dc-swatch-card dc-cv-item"
+                      >
+                        <div class="dc-piece-strip">
+                          <img
+                            src={pieceSvgUrl(set.id, 'wK')}
+                            alt={`${set.label} ${tr('White King', 'Rey blanco')}`}
+                            width="26"
+                            height="26"
+                            loading="lazy"
+                            decoding="async"
+                            class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
+                          />
+                          <img
+                            src={pieceSvgUrl(set.id, 'wQ')}
+                            alt={`${set.label} ${tr('White Queen', 'Dama blanca')}`}
+                            width="26"
+                            height="26"
+                            loading="lazy"
+                            decoding="async"
+                            class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
+                          />
+                          <img
+                            src={pieceSvgUrl(set.id, 'wN')}
+                            alt={`${set.label} ${tr('White Knight', 'Caballo blanco')}`}
+                            width="26"
+                            height="26"
+                            loading="lazy"
+                            decoding="async"
+                            class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
+                          />
+                          <img
+                            src={pieceSvgUrl(set.id, 'bN')}
+                            alt={`${set.label} ${tr('Black Knight', 'Caballo negro')}`}
+                            width="26"
+                            height="26"
+                            loading="lazy"
+                            decoding="async"
+                            class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
+                          />
+                        </div>
+                        <div class="min-w-0">
+                          <div class="label-medium on-surface-text leading-tight">{set.label}</div>
+                          <div class="body-small outline-text leading-tight mt-0.5">{pieceTag(set.id)}</div>
+                        </div>
+                      </button>
+                    );
+                  }}
+                </For>
+              </div>
             </div>
           </Show>
 
           {/* ==================== TAB 4: PIECE STUDIO (GENERAL + INDIVIDUAL PER-PIECE CUSTOMIZER) ==================== */}
           <Show when={studioTab() === 'piece-tune'}>
-            <div class="space-y-3.5">
+            <div class="dc-view-enter space-y-3.5">
               {/* SECTION A: GENERAL PIECE STYLING */}
               <div class="space-y-2.5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1184,6 +1143,7 @@ export function BoardStudio(props: BoardStudioProps) {
                     min={PIECE_SCALE_MIN}
                     max={PIECE_SCALE_MAX}
                     step={2}
+                    snapPoints={GLOBAL_SCALE_SNAPS}
                     value={boardPrefs().pieceScale}
                     unit="%"
                     onChange={(v) => void updateBoardPrefs({ pieceScale: v })}
@@ -1193,21 +1153,13 @@ export function BoardStudio(props: BoardStudioProps) {
                     <span class="text-[11.5px] font-medium text-[var(--text-secondary)] block">
                       {tr('Piece shadow', 'Sombra de piezas')}
                     </span>
-                    <fieldset class="dc-toggle-group" aria-label={tr('Piece shadow', 'Sombra de piezas')}>
-                      <For each={SHADOW_CHOICES}>
-                        {(sh) => (
-                          <button
-                            type="button"
-                            class="dc-toggle-chip"
-                            data-active={boardPrefs().pieceShadow === sh.id ? 'true' : 'false'}
-                            aria-pressed={boardPrefs().pieceShadow === sh.id ? 'true' : 'false'}
-                            onClick={() => void updateBoardPrefs({ pieceShadow: sh.id })}
-                          >
-                            {lang() === 'es' ? sh.labelEs : sh.labelEn}
-                          </button>
-                        )}
-                      </For>
-                    </fieldset>
+                    <DuPrettyChoice
+                      compact
+                      ariaLabel={tr('Piece shadow', 'Sombra de piezas')}
+                      value={boardPrefs().pieceShadow}
+                      onChange={(val) => void updateBoardPrefs({ pieceShadow: val })}
+                      options={shadowOptions()}
+                    />
                   </div>
                 </div>
 
@@ -1268,35 +1220,19 @@ export function BoardStudio(props: BoardStudioProps) {
                       {tr('Individual Pieces', 'Piezas individuales')}
                     </span>
                     <Show when={slotOverrideCount() > 0}>
-                      <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                      <DuBadge tone="primary" size="xs" mono>
                         {slotOverrideCount()} {tr('custom', 'activas')}
-                      </span>
+                      </DuBadge>
                     </Show>
                   </div>
 
-                  <fieldset
-                    class="dc-toggle-group"
-                    aria-label={tr('Piece selection scope', 'Modo de selección de pieza')}
-                  >
-                    <button
-                      type="button"
-                      class="dc-toggle-chip"
-                      data-active={overrideScope() === 'slot' ? 'true' : 'false'}
-                      aria-pressed={overrideScope() === 'slot' ? 'true' : 'false'}
-                      onClick={() => setOverrideScope('slot')}
-                    >
-                      {tr('12 Individual', '12 Individuales')}
-                    </button>
-                    <button
-                      type="button"
-                      class="dc-toggle-chip"
-                      data-active={overrideScope() === 'type' ? 'true' : 'false'}
-                      aria-pressed={overrideScope() === 'type' ? 'true' : 'false'}
-                      onClick={() => setOverrideScope('type')}
-                    >
-                      {tr('6 Types (W+B)', '6 Tipos (B+N)')}
-                    </button>
-                  </fieldset>
+                  <DuPrettyChoice
+                    compact
+                    ariaLabel={tr('Piece selection scope', 'Modo de selección de pieza')}
+                    value={overrideScope()}
+                    onChange={setOverrideScope}
+                    options={overrideScopeOptions()}
+                  />
                 </div>
 
                 {/* Piece Selector Rack */}
@@ -1461,18 +1397,17 @@ export function BoardStudio(props: BoardStudioProps) {
                           overrideScope() === 'slot' && (primaryOverride().set || primaryOverride().scale)
                         }
                       >
-                        <button
-                          type="button"
+                        <DuIconSwapButton
+                          label={tr('Mirror', 'Espejar')}
+                          swappedLabel={tr('Mirrored', 'Copiado')}
+                          icon={() => <Copy class="h-3 w-3" aria-hidden="true" />}
                           onClick={mirrorSlotToOpponent}
-                          class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
                           title={tr(
                             'Copy set & size to opponent piece',
                             'Copiar set y tamaño a la pieza rival'
                           )}
-                        >
-                          <Copy class="h-3 w-3" aria-hidden="true" />
-                          <span>{tr('Mirror', 'Espejar')}</span>
-                        </button>
+                          class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                        />
                       </Show>
                       <Show when={primaryOverride().set || primaryOverride().tint || primaryOverride().scale}>
                         <button
@@ -1487,24 +1422,20 @@ export function BoardStudio(props: BoardStudioProps) {
                     </div>
                   </div>
 
-                  {/* Per-piece Set + Quick chips */}
+                  {/* Per-piece Set (DuPrettySelect — zero native <select>) + Quick chips */}
                   <div class="flex flex-wrap items-center gap-2">
-                    <select
-                      aria-label={tr('Piece style override', 'Estilo de esta pieza')}
-                      class="du-custom-select flex-1 min-w-[160px]"
+                    <DuPrettySelect
+                      compact
+                      searchable
+                      ariaLabel={tr('Piece style override', 'Estilo de esta pieza')}
+                      searchPlaceholder={tr('Filter piece sets…', 'Filtrar sets…')}
+                      class="flex-1 min-w-[172px]"
                       value={primaryOverride().set ?? ''}
-                      onChange={(e) => {
-                        const val = e.currentTarget.value;
+                      options={pieceOverrideSelectOptions()}
+                      onChange={(val) => {
                         patchTargetOverrides({ set: val ? (val as PieceSet) : null });
                       }}
-                    >
-                      <option value="">
-                        {tr('Inherit side default set', 'Usar set por defecto del bando')}
-                      </option>
-                      <For each={PIECE_SET_CATALOG}>
-                        {(set) => <option value={set.id}>{set.label}</option>}
-                      </For>
-                    </select>
+                    />
 
                     <div class="flex flex-wrap items-center gap-1">
                       <For each={QUICK_OVERRIDE_SETS}>
@@ -1553,6 +1484,7 @@ export function BoardStudio(props: BoardStudioProps) {
                       min={PIECE_SLOT_SCALE_MIN}
                       max={PIECE_SLOT_SCALE_MAX}
                       step={2}
+                      snapPoints={SLOT_SCALE_SNAPS}
                       value={primaryOverride().scale ?? 100}
                       unit="%"
                       onChange={(v) => patchTargetOverrides({ scale: v })}

@@ -35,6 +35,7 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
       <DuSplitButton
         compact
         label={tr('Import PGN', 'Importar PGN')}
+        ariaMenuLabel={tr('Import PGN or board options', 'Opciones de importación de PGN o tablero')}
         icon={() => <Upload class="h-3.5 w-3.5" />}
         onPrimaryClick={(el) => props.onOpenImport(el)}
         options={[
@@ -69,11 +70,11 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
         {(hintId) => (
           <DuIconSwapButton
             label="PGN"
-            swappedLabel={t('common.copied')}
+            swappedLabel="PGN"
             icon={() => <Copy class="h-3.5 w-3.5" />}
             ariaLabel={tr('Copy annotated PGN', 'Copiar PGN anotado')}
             interestFor={hintId}
-            class="dc-tool-btn dc-tool-btn--compact"
+            class="dc-tool-btn dc-tool-btn--compact shrink-0"
             onClick={props.onCopyPgn}
           />
         )}
@@ -83,11 +84,11 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
         {(hintId) => (
           <DuIconSwapButton
             label="FEN"
-            swappedLabel={t('common.copied')}
+            swappedLabel="FEN"
             icon={() => <ClipboardCopy class="h-3.5 w-3.5" />}
             ariaLabel={tr('Copy current FEN', 'Copiar FEN actual')}
             interestFor={hintId}
-            class="dc-tool-btn dc-tool-btn--compact"
+            class="dc-tool-btn dc-tool-btn--compact shrink-0"
             onClick={props.onCopyFen}
           />
         )}
@@ -99,7 +100,7 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
             type="button"
             {...({ interestfor: hintId } as Record<string, string>)}
             onClick={props.onDownloadPgn}
-            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
             aria-label={tr('Download PGN file', 'Descargar archivo PGN')}
           >
             <Download class="h-3.5 w-3.5" aria-hidden="true" />
@@ -121,7 +122,7 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
         )}
       </DuTooltip>
 
-      <DuTooltip text={tr('Board & pieces look', 'Aspecto del tablero y piezas')}>
+      <DuTooltip text={tr('Customize board & pieces', 'Personalizar tablero y piezas')}>
         {(hintId) => (
           <button
             type="button"

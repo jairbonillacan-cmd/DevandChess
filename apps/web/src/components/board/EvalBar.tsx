@@ -21,6 +21,8 @@ function formatCompactBarLabel(scoreCp?: number, scoreMate?: number): string {
 }
 
 export function EvalBar(props: EvalBarProps) {
+  const isMate = () => props.scoreMate !== undefined && props.scoreMate !== null;
+
   const whitePct = createMemo(() => {
     if (props.scoreMate !== undefined && props.scoreMate !== null) {
       return props.scoreMate > 0 ? 98 : 2;
@@ -46,6 +48,7 @@ export function EvalBar(props: EvalBarProps) {
     return Math.max(0.02, Math.min(0.98, pct / 100));
   });
   const ariaText = () => `${tr('Engine evaluation', 'Evaluación del motor')}: ${fullLabel()}`;
+  const labelAtBottom = () => whiteAdvantage() === whiteAtBottom();
 
   return (
     <div
@@ -53,20 +56,20 @@ export function EvalBar(props: EvalBarProps) {
       aria-label={ariaText()}
       class="relative flex w-[22px] shrink-0 overflow-hidden rounded-[6px] select-none"
       style={{
-        'box-shadow': '0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 9%, transparent)',
+        'box-shadow': isMate()
+          ? '0 0 0 1px color-mix(in oklab, var(--md-sys-color-primary) 50%, transparent)'
+          : '0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 10%, transparent)',
         background: whiteAtBottom() ? '#e5e3dc' : '#25282f',
       }}
       title={ariaText()}
     >
       {/* Compositor-only transform: scaleY() for zero layout thrash at 60fps */}
       <div
-        class="absolute inset-0 w-full"
+        class="dc-eval-bar__fill absolute inset-0 w-full"
         style={{
           'background-color': whiteAtBottom() ? '#25282f' : '#e5e3dc',
           'transform-origin': 'top center',
           transform: `scaleY(${topScale().toFixed(4)})`,
-          transition: 'transform calc(220ms * var(--motion-scale, 1)) var(--ease-crisp)',
-          'will-change': 'transform',
         }}
       />
       {/* Precision 0.0 center hairline tick */}
@@ -76,8 +79,14 @@ export function EvalBar(props: EvalBarProps) {
         style={{ background: 'rgba(130, 134, 144, 0.48)' }}
       />
       <div
-        class={`pointer-events-none absolute inset-x-0 z-10 text-center text-[10px] font-semibold tabular-nums leading-none tracking-tight ${
-          whiteAdvantage() === whiteAtBottom() ? 'bottom-1.5 text-[#1c1f26]' : 'top-1.5 text-[#e5e3dc]'
+        class={`pointer-events-none absolute inset-x-0 z-10 text-center text-[9.5px] font-semibold tabular-nums leading-none tracking-tight ${
+          labelAtBottom()
+            ? whiteAtBottom()
+              ? 'bottom-1.5 text-[#1c1f26]'
+              : 'bottom-1.5 text-[#e5e3dc]'
+            : whiteAtBottom()
+              ? 'top-1.5 text-[#e5e3dc]'
+              : 'top-1.5 text-[#1c1f26]'
         }`}
         style={{ 'font-family': 'var(--app-mono-font)' }}
       >

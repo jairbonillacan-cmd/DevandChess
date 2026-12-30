@@ -61,7 +61,7 @@ import {
   toggleUiTheme,
   updateBoardPrefs,
 } from '../../store/appStore';
-import { DuPrettyTabs, DuTooltip } from '../devand/DuShellPrimitives';
+import { DuPrettyTabs, DuSkeletonReveal, DuTag, DuTooltip } from '../devand/DuShellPrimitives';
 
 const LazyBoardStudio = lazy(() => import('../board/BoardStudio').then((m) => ({ default: m.BoardStudio })));
 const LazyDuThemeStudio = lazy(() =>
@@ -97,6 +97,18 @@ interface CommandEntry {
   run: () => void;
 }
 
+const SHORTCUT_ROWS: ReadonlyArray<{ en: string; es: string; keysEn: string; keysEs?: string }> = [
+  { en: 'Quick jump palette', es: 'Paleta de acceso rápido', keysEn: 'Ctrl + K' },
+  { en: 'Step through moves in Analyze', es: 'Navegar jugadas en Analizar', keysEn: '← / → / Home / End' },
+  { en: 'Flip board', es: 'Voltear tablero', keysEn: 'F' },
+  { en: 'Pause / resume engine', es: 'Pausar / reanudar motor', keysEn: 'Space', keysEs: 'Espacio' },
+  { en: 'Show opponent threat arrow', es: 'Mostrar flecha de amenaza rival', keysEn: 'X' },
+  { en: 'Toggle tactical heatmap', es: 'Activar mapa táctico', keysEn: 'H' },
+  { en: 'Practice vs engine from position', es: 'Practicar vs motor desde aquí', keysEn: 'P' },
+  { en: 'Focus / Zen mode (hide sidebar)', es: 'Modo Enfoque / Zen', keysEn: 'Z' },
+  { en: 'Paste board screenshot in PDF Scanner', es: 'Pegar diagrama en Escáner PDF', keysEn: 'Ctrl + V' },
+];
+
 export interface AppShellProps {
   children: JSX.Element;
 }
@@ -104,12 +116,12 @@ export interface AppShellProps {
 export function AppShell(props: AppShellProps) {
   const [query, setQuery] = createSignal('');
   const [cmdActiveIdx, setCmdActiveIdx] = createSignal(0);
-  const [cmdTriggerSource, setCmdTriggerSource] = createSignal<'pointer' | 'keyboard'>('pointer');
   const [studioOpen, setStudioOpen] = createSignal(false);
   const [studioTab, setStudioTab] = createSignal<'board' | 'appearance' | 'shortcuts'>('board');
 
   let shellRootEl: HTMLDivElement | undefined;
   let commandDialogEl: HTMLDialogElement | undefined;
+  let cmdListEl: HTMLDivElement | undefined;
   let searchInputEl: HTMLInputElement | undefined;
   let studioDialogEl: HTMLDialogElement | undefined;
 
@@ -354,24 +366,26 @@ export function AppShell(props: AppShellProps) {
     }
   });
 
-  // Sync Command Palette <dialog> (lazily pulls devand-ui modal runtime on first open)
+  // Command Palette: instant-kbd (0ms open & 0ms close per Emil Kowalski high-frequency rule)
   createEffect(() => {
     const open = commandOpen();
     const dlg = commandDialogEl;
     if (!dlg) return;
     if (open && !dlg.open) {
       setCmdActiveIdx(0);
-      const src = cmdTriggerSource();
-      void openModalLazy(dlg, {
-        variant: src === 'keyboard' ? 'instant-kbd' : 'fade-scale',
-        triggerSource: src,
-      }).then(() => {
-        if (dlg.open) requestAnimationFrame(() => searchInputEl?.focus());
-      });
+      dlg.dataset.trigger = 'keyboard';
+      dlg.showModal();
+      searchInputEl?.focus();
     } else if (!open && dlg.open) {
-      void closeModalLazy(dlg);
+      dlg.close();
     }
   });
+
+  const scrollCmdItem = (idx: number) => {
+    cmdListEl?.querySelectorAll<HTMLButtonElement>('.cmdk-item')[idx]?.scrollIntoView({
+      block: 'nearest',
+    });
+  };
 
   onMount(() => {
     ensureLiquidGooFilterDom();
@@ -385,7 +399,6 @@ export function AppShell(props: AppShellProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setCmdTriggerSource('keyboard');
         setCommandOpen(!commandOpen());
       }
     };
@@ -414,7 +427,7 @@ export function AppShell(props: AppShellProps) {
         <div class="app-view">
           <div class="du-scroll-progress" aria-hidden="true" />
 
-          {/* Sleek 44px studio top bar — understated context label + compact search & ghost utilities */}
+          {/* Crisp 44px studio top bar — context title + instant Command Palette & ghost utilities */}
           <header class="app-header">
             <div class="simple-container align-center gap-2 min-w-0 flex-1">
               <img
@@ -428,15 +441,21 @@ export function AppShell(props: AppShellProps) {
             </div>
 
             <div class="simple-container align-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCommandOpen(true)}
+                class="sm:hidden dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+                aria-label={tr('Open command palette', 'Abrir paleta de comandos')}
+              >
+                <Search class="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+
               <DuTooltip text={tr('Search or jump (Ctrl+K)', 'Buscar o ir a… (Ctrl+K)')}>
                 {(hintId) => (
                   <button
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
-                    onClick={() => {
-                      setCmdTriggerSource('pointer');
-                      setCommandOpen(true);
-                    }}
+                    onClick={() => setCommandOpen(true)}
                     class="hidden sm:inline-flex dc-tool-btn dc-tool-btn--compact dc-tool-btn--search"
                     aria-label={tr('Open command palette', 'Abrir paleta de comandos')}
                   >
@@ -560,7 +579,7 @@ export function AppShell(props: AppShellProps) {
                 )}
               </DuTooltip>
 
-              {/* Sleek subtle Theme color-dot trigger */}
+              {/* Quick Customize theme color-dot trigger */}
               <DuTooltip
                 text={tr(
                   'Quick Customize: presets, piece sets, boards & themes',
@@ -661,10 +680,11 @@ export function AppShell(props: AppShellProps) {
         </nav>
       </div>
 
-      {/* 1. Command Palette (.du-dialog.du-cmdk) */}
+      {/* 1. Command Palette (.du-dialog.du-cmdk — instant-kbd 0ms) */}
       <dialog
         ref={commandDialogEl}
         class="du-dialog du-cmdk"
+        data-trigger="keyboard"
         aria-labelledby="devandchess-cmdk-title"
         {...({ closedby: 'any' } as Record<string, string>)}
         onClose={() => {
@@ -694,10 +714,23 @@ export function AppShell(props: AppShellProps) {
                 if (!list.length) return;
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
-                  setCmdActiveIdx((i) => (i + 1) % list.length);
+                  const next = (cmdActiveIdx() + 1) % list.length;
+                  setCmdActiveIdx(next);
+                  scrollCmdItem(next);
                 } else if (e.key === 'ArrowUp') {
                   e.preventDefault();
-                  setCmdActiveIdx((i) => (i - 1 + list.length) % list.length);
+                  const prev = (cmdActiveIdx() - 1 + list.length) % list.length;
+                  setCmdActiveIdx(prev);
+                  scrollCmdItem(prev);
+                } else if (e.key === 'Home') {
+                  e.preventDefault();
+                  setCmdActiveIdx(0);
+                  scrollCmdItem(0);
+                } else if (e.key === 'End') {
+                  e.preventDefault();
+                  const last = list.length - 1;
+                  setCmdActiveIdx(last);
+                  scrollCmdItem(last);
                 } else if (e.key === 'Enter') {
                   if (e.isComposing || e.keyCode === 229) return;
                   e.preventDefault();
@@ -711,7 +744,7 @@ export function AppShell(props: AppShellProps) {
             <span class="cmdk-kbd">ESC</span>
           </div>
 
-          <div class="cmdk-list" role="listbox" aria-label={tr('Destinations', 'Destinos')}>
+          <div ref={cmdListEl} class="cmdk-list" role="listbox" aria-label={tr('Destinations', 'Destinos')}>
             <Show
               when={filteredCommands().length > 0}
               fallback={<div class="body-small outline-text padding-16">{t('shell.cmdkEmpty')}</div>}
@@ -833,81 +866,56 @@ export function AppShell(props: AppShellProps) {
 
               <div class="settings-content" style={{ 'overscroll-behavior': 'contain' }}>
                 <Show when={studioOpen() && studioTab() === 'board'}>
-                  <div class="settings-tab-pane">
-                    <Suspense
-                      fallback={
-                        <div class="h-48 rounded-xl surface-container-low opacity-60" aria-busy="true" />
-                      }
-                    >
+                  <div class="settings-tab-pane dc-view-enter">
+                    <Suspense fallback={<DuSkeletonReveal variant="card" rows={5} />}>
                       <LazyBoardStudio compact />
                     </Suspense>
                   </div>
                 </Show>
 
                 <Show when={studioOpen() && studioTab() === 'appearance'}>
-                  <div class="settings-tab-pane">
-                    <Suspense
-                      fallback={
-                        <div class="h-48 rounded-xl surface-container-low opacity-60" aria-busy="true" />
-                      }
-                    >
+                  <div class="settings-tab-pane dc-view-enter">
+                    <Suspense fallback={<DuSkeletonReveal variant="card" rows={5} />}>
                       <LazyDuThemeStudio compact />
                     </Suspense>
                   </div>
                 </Show>
 
                 <Show when={studioTab() === 'shortcuts'}>
-                  <div class="settings-tab-pane">
-                    <div class="settings-agent-card">
-                      <div class="title-small on-surface-text">
-                        {tr('Keyboard Shortcuts', 'Atajos de teclado')}
+                  <div class="settings-tab-pane dc-view-enter space-y-3">
+                    <div class="content-box surface-container-low" style={{ padding: 0, gap: 0 }}>
+                      <div
+                        class="flex items-center justify-between px-3.5 py-2.5"
+                        style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
+                      >
+                        <span class="title-small on-surface-text">
+                          {tr('Keyboard Shortcuts', 'Atajos de teclado')}
+                        </span>
+                        <DuTag size="xs" mono>
+                          {SHORTCUT_ROWS.length}
+                        </DuTag>
                       </div>
-                      <div class="simple-container direction-column gap-8 body-small on-surface-variant-text">
-                        <div class="simple-container justify-between align-center">
-                          <span>{tr('Quick jump palette', 'Paleta de acceso rápido')}</span>
-                          <kbd class="cmdk-kbd">Ctrl + K</kbd>
-                        </div>
-                        <div class="simple-container justify-between align-center">
-                          <span>{tr('Step through moves in Analyze', 'Navegar jugadas en Analizar')}</span>
-                          <kbd class="cmdk-kbd">← / → / Home / End</kbd>
-                        </div>
-                        <div class="simple-container justify-between align-center">
-                          <span>{tr('Flip board', 'Voltear tablero')}</span>
-                          <kbd class="cmdk-kbd">F</kbd>
-                        </div>
-                        <div class="simple-container justify-between align-center">
-                          <span>{tr('Pause / resume engine', 'Pausar / reanudar motor')}</span>
-                          <kbd class="cmdk-kbd">{tr('Space', 'Espacio')}</kbd>
-                        </div>
-                        <div class="simple-container justify-between align-center">
-                          <span>{tr('Show opponent threat arrow', 'Mostrar flecha de amenaza rival')}</span>
-                          <kbd class="cmdk-kbd">X</kbd>
-                        </div>
-                        <div class="simple-container justify-between align-center">
-                          <span>{tr('Toggle tactical heatmap', 'Activar mapa táctico')}</span>
-                          <kbd class="cmdk-kbd">H</kbd>
-                        </div>
-                        <div class="simple-container justify-between align-center">
-                          <span>
-                            {tr('Practice vs engine from position', 'Practicar vs motor desde aquí')}
-                          </span>
-                          <kbd class="cmdk-kbd">P</kbd>
-                        </div>
-                        <div class="simple-container justify-between align-center">
-                          <span>{tr('Focus / Zen mode (hide sidebar)', 'Modo Enfoque / Zen')}</span>
-                          <kbd class="cmdk-kbd">Z</kbd>
-                        </div>
-                        <div class="simple-container justify-between align-center">
-                          <span>
-                            {tr('Paste board screenshot in PDF Scanner', 'Pegar diagrama en Escáner PDF')}
-                          </span>
-                          <kbd class="cmdk-kbd">Ctrl + V</kbd>
-                        </div>
-                      </div>
+                      <For each={SHORTCUT_ROWS}>
+                        {(row) => (
+                          <div class="dc-list-row py-2">
+                            <span class="body-small on-surface-variant-text">
+                              {lang() === 'es' ? row.es : row.en}
+                            </span>
+                            <kbd class="cmdk-kbd shrink-0">
+                              {lang() === 'es' ? (row.keysEs ?? row.keysEn) : row.keysEn}
+                            </kbd>
+                          </div>
+                        )}
+                      </For>
                     </div>
 
-                    <div class="settings-agent-card settings-agent-card--outlined">
-                      <div class="title-small on-surface-text">DevandChess · Alpha (0.1.0-alpha)</div>
+                    <div class="content-box surface-container-low gap-1.5" style={{ padding: '12px 14px' }}>
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="title-small on-surface-text">DevandChess</span>
+                        <DuTag tone="primary" size="xs" mono>
+                          0.1.0-alpha
+                        </DuTag>
+                      </div>
                       <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
                         {tr(
                           '20 offline SVG piece sets, 28 boards, 12 one-click presets, 19 palettes, and local engines running privately on your machine.',

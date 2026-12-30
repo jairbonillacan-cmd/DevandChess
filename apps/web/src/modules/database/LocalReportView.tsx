@@ -1,5 +1,13 @@
+import { RefreshCw } from 'lucide-solid';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { WdlBar } from '../../components/board/WdlBar';
+import {
+  DuAsyncButton,
+  DuBadge,
+  DuRollingNumber,
+  DuSkeletonReveal,
+  DuTag,
+} from '../../components/devand/DevandPrimitives';
 import { apiRequest, isAbortError } from '../../lib/api';
 import { formatPlayerDisplayName, lang, tr } from '../../lib/i18n';
 import { profile } from '../../store/appStore';
@@ -37,14 +45,21 @@ interface LocalReportCompat {
   }>;
 }
 
+function calcWinRate(s: { wins: number; draws: number; losses: number }): number {
+  const total = s.wins + s.draws + s.losses;
+  if (total === 0) return 0;
+  return Math.round(((s.wins + s.draws * 0.5) / total) * 100);
+}
+
 export function LocalReportView() {
   let disposed = false;
   let reportAbort: AbortController | null = null;
 
+  const [loading, setLoading] = createSignal(true);
   const [reportPlayer, setReportPlayer] = createSignal('');
   const [report, setReport] = createSignal<LocalReportCompat | null>(null);
 
-  const loadReport = async (player?: string) => {
+  const loadReport = async (player?: string): Promise<boolean> => {
     reportAbort?.abort();
     const ac = new AbortController();
     reportAbort = ac;
@@ -55,10 +70,14 @@ export function LocalReportView() {
         : '';
       const res = await apiRequest<LocalReportCompat>(`/api/games/report${q}`, { signal: ac.signal });
       if (!disposed && !ac.signal.aborted) setReport(res);
+      return true;
     } catch (err) {
       if (!isAbortError(err)) {
-        // ignore transient error
+        return false;
       }
+      return false;
+    } finally {
+      if (!disposed && !ac.signal.aborted) setLoading(false);
     }
   };
 
@@ -91,128 +110,152 @@ export function LocalReportView() {
               'Filter local report by player name (blank = all)…',
               'Filtrar reporte local por nombre (vacío = todas)…'
             )}
-            class="style-2 min-w-[240px] flex-1"
+            class="style-2 min-w-[220px] flex-1"
           />
-          <button
-            type="button"
-            onClick={() => void loadReport(reportPlayer())}
-            class="dc-tool-btn dc-tool-btn--tonal"
-            style={{ 'block-size': '34px', padding: '0 14px' }}
-          >
-            {tr('Refresh Report', 'Actualizar reporte')}
-          </button>
+          <DuAsyncButton
+            compact
+            label={tr('Refresh Report', 'Actualizar reporte')}
+            loadingLabel={tr('Refreshing…', 'Actualizando…')}
+            successLabel={tr('Updated', 'Actualizado')}
+            icon={() => <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />}
+            onAction={() => loadReport(reportPlayer())}
+            class="style-7 slim rounded surface-container anim-ripple"
+          />
         </div>
       </section>
 
-      <Show when={report()}>
-        {(rep) => (
-          <div class="space-y-3">
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <section class="content-box surface-container-low" style={{ padding: '16px', gap: '4px' }}>
-                <div class="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  {tr('Analyzed profile', 'Perfil analizado')}
+      <DuSkeletonReveal loading={loading() && !report()} variant="card" rows={5}>
+        <Show when={report()}>
+          {(rep) => (
+            <div class="space-y-3">
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <section class="content-box surface-container-low" style={{ padding: '16px', gap: '4px' }}>
+                  <div class="text-[11.5px] font-medium text-[var(--text-muted)]">
+                    {tr('Analyzed profile', 'Perfil analizado')}
+                  </div>
+                  <div class="text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                    {formatPlayerDisplayName(rep().playerLabel || profile()?.displayName, lang())}
+                  </div>
+                  <div class="text-[12px] text-[var(--text-secondary)] tabular-nums">
+                    <DuRollingNumber value={rep().totalGames} /> {tr('games', 'partidas')} ·{' '}
+                    {tr('Accuracy:', 'Precisión:')}{' '}
+                    <Show when={reportAvgAcc() !== null} fallback="—">
+                      <DuRollingNumber value={Math.round(reportAvgAcc()!)} suffix="%" />
+                    </Show>
+                  </div>
+                </section>
+                <section
+                  class="content-box surface-container-low tabular-nums"
+                  style={{ padding: '16px', gap: '4px' }}
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11.5px] font-medium text-[var(--text-muted)]">
+                      {tr('As White (W / D / L)', 'Con Blancas (V / E / D)')}
+                    </span>
+                    <DuBadge tone="neutral" size="xs" mono>
+                      <DuRollingNumber value={calcWinRate(whiteStats())} suffix="%" />
+                    </DuBadge>
+                  </div>
+                  <div class="text-[20px] font-semibold text-[var(--text-primary)]">
+                    <DuRollingNumber value={whiteStats().wins} /> /{' '}
+                    <DuRollingNumber value={whiteStats().draws} /> /{' '}
+                    <DuRollingNumber value={whiteStats().losses} />
+                  </div>
+                </section>
+                <section
+                  class="content-box surface-container-low tabular-nums"
+                  style={{ padding: '16px', gap: '4px' }}
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11.5px] font-medium text-[var(--text-muted)]">
+                      {tr('As Black (W / D / L)', 'Con Negras (V / E / D)')}
+                    </span>
+                    <DuBadge tone="neutral" size="xs" mono>
+                      <DuRollingNumber value={calcWinRate(blackStats())} suffix="%" />
+                    </DuBadge>
+                  </div>
+                  <div class="text-[20px] font-semibold text-[var(--text-primary)]">
+                    <DuRollingNumber value={blackStats().wins} /> /{' '}
+                    <DuRollingNumber value={blackStats().draws} /> /{' '}
+                    <DuRollingNumber value={blackStats().losses} />
+                  </div>
+                </section>
+              </div>
+
+              <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
+                <div class="flex items-center justify-between gap-2">
+                  <h3 class="text-[13px] font-semibold text-[var(--text-primary)] m-0">
+                    {tr('Opening performance', 'Rendimiento por apertura')}
+                  </h3>
+                  <Show when={reportOpenings().length > 0}>
+                    <DuBadge tone="neutral" size="xs" mono>
+                      <DuRollingNumber value={reportOpenings().length} />
+                    </DuBadge>
+                  </Show>
                 </div>
-                <div class="text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                  {formatPlayerDisplayName(rep().playerLabel || profile()?.displayName, lang())}
-                </div>
-                <div class="text-[12px] text-[var(--text-secondary)] tabular-nums">
-                  {rep().totalGames} {tr('games', 'partidas')} · {tr('Accuracy:', 'Precisión:')}{' '}
-                  {reportAvgAcc() !== null ? `${reportAvgAcc()}%` : '—'}
-                </div>
-              </section>
-              <section
-                class="content-box surface-container-low tabular-nums"
-                style={{ padding: '16px', gap: '4px' }}
-              >
-                <div class="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  {tr('As White (W / D / L)', 'Con Blancas (V / E / D)')}
-                </div>
-                <div class="text-[20px] font-semibold text-[var(--text-primary)]">
-                  {whiteStats().wins} / {whiteStats().draws} / {whiteStats().losses}
-                </div>
-              </section>
-              <section
-                class="content-box surface-container-low tabular-nums"
-                style={{ padding: '16px', gap: '4px' }}
-              >
-                <div class="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  {tr('As Black (W / D / L)', 'Con Negras (V / E / D)')}
-                </div>
-                <div class="text-[20px] font-semibold text-[var(--text-primary)]">
-                  {blackStats().wins} / {blackStats().draws} / {blackStats().losses}
-                </div>
+                <Show
+                  when={reportOpenings().length > 0}
+                  fallback={
+                    <p class="text-[12px] text-[var(--text-muted)] m-0">
+                      {tr('Not enough games yet for opening statistics.', 'Aún no hay suficientes partidas.')}
+                    </p>
+                  }
+                >
+                  <div class="du-table-wrap rounded-[10px]" style={{ 'max-block-size': '360px' }}>
+                    <table class="du-table tabular-nums">
+                      <thead>
+                        <tr>
+                          <th>{tr('Color', 'Color')}</th>
+                          <th>{tr('Opening', 'Apertura')}</th>
+                          <th style={{ 'text-align': 'end' }}>{tr('Games', 'Partidas')}</th>
+                          <th style={{ 'min-inline-size': '150px' }}>{tr('W · D · L', 'V · E · D')}</th>
+                          <th style={{ 'text-align': 'end' }}>{tr('Score', 'Efectividad')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <For each={reportOpenings()}>
+                          {(o) => (
+                            <tr>
+                              <td>
+                                <DuTag tone="neutral" size="xs">
+                                  {o.color === 'black'
+                                    ? tr('Black', 'Negras')
+                                    : o.color === 'white'
+                                      ? tr('White', 'Blancas')
+                                      : tr('Both', 'Mixto')}
+                                </DuTag>
+                              </td>
+                              <th>
+                                <DuTag tone="primary" size="xs" mono class="mr-1.5">
+                                  {o.eco}
+                                </DuTag>
+                                {o.name}
+                              </th>
+                              <td style={{ 'text-align': 'end' }}>{o.games}</td>
+                              <td>
+                                <WdlBar white={o.wins} draws={o.draws} black={o.losses} />
+                              </td>
+                              <td style={{ 'text-align': 'end' }}>
+                                <DuBadge
+                                  tone={o.scorePct >= 55 ? 'success' : o.scorePct < 45 ? 'danger' : 'neutral'}
+                                  size="xs"
+                                  mono
+                                >
+                                  {o.scorePct}%
+                                </DuBadge>
+                              </td>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
+                  </div>
+                </Show>
               </section>
             </div>
-
-            <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
-              <h3 class="text-[13px] font-semibold text-[var(--text-primary)] m-0">
-                {tr('Opening performance', 'Rendimiento por apertura')}
-              </h3>
-              <Show
-                when={reportOpenings().length > 0}
-                fallback={
-                  <p class="text-[12px] text-[var(--text-muted)] m-0">
-                    {tr('Not enough games yet for opening statistics.', 'Aún no hay suficientes partidas.')}
-                  </p>
-                }
-              >
-                <div class="du-table-wrap rounded-[10px]" style={{ 'max-block-size': '360px' }}>
-                  <table class="du-table tabular-nums">
-                    <thead>
-                      <tr>
-                        <th>{tr('Color', 'Color')}</th>
-                        <th>{tr('Opening', 'Apertura')}</th>
-                        <th style={{ 'text-align': 'end' }}>{tr('Games', 'Partidas')}</th>
-                        <th style={{ 'min-inline-size': '150px' }}>{tr('W · D · L', 'V · E · D')}</th>
-                        <th style={{ 'text-align': 'end' }}>{tr('Score', 'Efectividad')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <For each={reportOpenings()}>
-                        {(o) => (
-                          <tr>
-                            <td>
-                              {o.color === 'black'
-                                ? tr('Black', 'Negras')
-                                : o.color === 'white'
-                                  ? tr('White', 'Blancas')
-                                  : tr('Both', 'Mixto')}
-                            </td>
-                            <th>
-                              <span class="mr-1.5 rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
-                                {o.eco}
-                              </span>
-                              {o.name}
-                            </th>
-                            <td style={{ 'text-align': 'end' }}>{o.games}</td>
-                            <td>
-                              <WdlBar white={o.wins} draws={o.draws} black={o.losses} />
-                            </td>
-                            <td
-                              style={{
-                                'text-align': 'end',
-                                'font-weight': '600',
-                                color:
-                                  o.scorePct >= 55
-                                    ? 'var(--state-good)'
-                                    : o.scorePct < 45
-                                      ? 'var(--state-danger)'
-                                      : undefined,
-                              }}
-                            >
-                              {o.scorePct}%
-                            </td>
-                          </tr>
-                        )}
-                      </For>
-                    </tbody>
-                  </table>
-                </div>
-              </Show>
-            </section>
-          </div>
-        )}
-      </Show>
+          )}
+        </Show>
+      </DuSkeletonReveal>
     </div>
   );
 }

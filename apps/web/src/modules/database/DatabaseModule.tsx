@@ -1,7 +1,26 @@
 import type { GameRecord } from '@escaque/shared';
 import { Microscope, Play, Search, Trash2, Upload } from 'lucide-solid';
-import { createEffect, createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from 'solid-js';
-import { DuModal } from '../../components/devand/DevandPrimitives';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from 'solid-js';
+import {
+  DuBadge,
+  type DuBadgeTone,
+  DuHoldButton,
+  DuModal,
+  DuPrettySelect,
+  DuRollingNumber,
+  DuSkeletonReveal,
+  DuTag,
+} from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { lang, tr } from '../../lib/i18n';
 import { openInAnalysis, setModule, showToast } from '../../store/appStore';
@@ -22,13 +41,25 @@ const DATABASE_MODES: ReadonlyArray<{ id: DatabaseTab; labelEn: string; labelEs:
 ];
 
 const SOURCE_FILTERS = [
-  { id: 'all', labelEn: 'All', labelEs: 'Todas' },
+  { id: 'all', labelEn: 'All sources', labelEs: 'Todos los orígenes' },
   { id: 'sparring', labelEn: 'Local Play', labelEs: 'Locales' },
   { id: 'tournament', labelEn: 'Tournaments', labelEs: 'Torneos' },
   { id: 'lichess', labelEn: 'Lichess', labelEs: 'Lichess' },
   { id: 'chesscom', labelEn: 'Chess.com', labelEs: 'Chess.com' },
   { id: 'pgn', labelEn: 'PGN', labelEs: 'PGN' },
 ] as const;
+
+function sourceLabel(src: string | undefined): string {
+  const match = SOURCE_FILTERS.find((s) => s.id === src);
+  if (!match || match.id === 'all') return src ?? 'PGN';
+  return lang() === 'es' ? match.labelEs : match.labelEn;
+}
+
+function resultTone(result: string): DuBadgeTone {
+  if (result === '1-0') return 'success';
+  if (result === '0-1') return 'info';
+  return 'neutral';
+}
 
 function preloadDatabaseMode(mode: DatabaseTab): void {
   if (mode === 'report') void LocalReportView.preload();
@@ -38,14 +69,9 @@ function preloadDatabaseMode(mode: DatabaseTab): void {
 
 function SubViewFallback() {
   return (
-    <div
-      role="status"
-      aria-busy="true"
-      class="space-y-3"
-      aria-label={tr('Loading section…', 'Cargando sección…')}
-    >
-      <div class="content-box surface-container-low h-28 opacity-70" />
-      <div class="content-box surface-container-low h-56 opacity-55" />
+    <div class="space-y-3">
+      <DuSkeletonReveal variant="card" rows={2} ariaLabel={tr('Loading section…', 'Cargando sección…')} />
+      <DuSkeletonReveal variant="list" rows={4} />
     </div>
   );
 }
@@ -55,6 +81,7 @@ export function DatabaseModule() {
   let gamesAbort: AbortController | null = null;
 
   const [tab, setTab] = createSignal<DatabaseTab>('games');
+  const [loadingGames, setLoadingGames] = createSignal(true);
   const [games, setGames] = createSignal<GameRecord[]>([]);
   const [search, setSearch] = createSignal('');
   const [sourceFilter, setSourceFilter] = createSignal('all');
@@ -63,6 +90,13 @@ export function DatabaseModule() {
     game: GameRecord;
     origin: HTMLElement | null;
   } | null>(null);
+
+  const sourceSelectOptions = createMemo(() =>
+    SOURCE_FILTERS.map((src) => ({
+      value: src.id,
+      label: lang() === 'es' ? src.labelEs : src.labelEn,
+    }))
+  );
 
   onMount(() => {
     onCleanup(() => {
@@ -91,6 +125,8 @@ export function DatabaseModule() {
       if (!isAbortError(err)) {
         // ignore transient error
       }
+    } finally {
+      if (!disposed && !ac.signal.aborted) setLoadingGames(false);
     }
   };
 
@@ -129,9 +165,9 @@ export function DatabaseModule() {
                 >
                   <span>{lang() === 'es' ? mode.labelEs : mode.labelEn}</span>
                   <Show when={mode.id === 'games' && games().length > 0}>
-                    <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] tabular-nums">
-                      {games().length}
-                    </span>
+                    <DuBadge tone="neutral" size="xs" mono>
+                      <DuRollingNumber value={games().length} />
+                    </DuBadge>
                   </Show>
                 </button>
               );
@@ -142,7 +178,7 @@ export function DatabaseModule() {
 
       <Show when={tab() === 'games'}>
         <div class="space-y-3">
-          {/* Single clean row: Search input + inline Source selector (zero 3rd pill bar) */}
+          {/* Single clean row: Search input + DuPrettySelect source filter */}
           <div class="flex flex-wrap items-center gap-2">
             <div class="relative min-w-[220px] flex-1 max-w-md">
               <Search
@@ -165,148 +201,149 @@ export function DatabaseModule() {
               />
             </div>
 
-            <select
-              aria-label={tr('Filter by source', 'Filtrar por origen')}
+            <DuPrettySelect
+              compact
+              ariaLabel={tr('Filter by source', 'Filtrar por origen')}
               value={sourceFilter()}
-              onChange={(e) => setSourceFilter(e.currentTarget.value)}
-              class="du-custom-select"
-              style={{ 'min-inline-size': '148px', 'min-block-size': '34px' }}
-            >
-              <For each={SOURCE_FILTERS}>
-                {(src) => (
-                  <option value={src.id}>
-                    {src.id === 'all'
-                      ? tr('All sources', 'Todos los orígenes')
-                      : lang() === 'es'
-                        ? src.labelEs
-                        : src.labelEn}
-                  </option>
-                )}
-              </For>
-            </select>
+              onChange={setSourceFilter}
+              options={sourceSelectOptions()}
+            />
           </div>
 
-          <Show
-            when={games().length > 0}
-            fallback={
-              <section
-                class="content-box surface-container-low items-center justify-center text-center"
-                style={{ padding: '32px 24px', gap: '8px' }}
-              >
-                <p class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
-                  {tr('No games saved locally yet.', 'Todavía no hay partidas en tu biblioteca local.')}
-                </p>
-                <p class="text-[12.5px] text-[var(--text-muted)] m-0 max-w-md">
-                  {tr(
-                    'Import your public Lichess or Chess.com games, paste a PGN, or play against Maia-3 and Stockfish.',
-                    'Importa tu historial público de Lichess o Chess.com, pega un PGN o juega contra Maia-3 y Stockfish.'
-                  )}
-                </p>
-                <div class="flex flex-wrap items-center justify-center gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setTab('import')}
-                    class="style-7 slim rounded primary-container on-primary-container-text"
-                  >
-                    <Upload class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{tr('Import from Lichess / Chess.com', 'Importar de Lichess / Chess.com')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setModule('play')}
-                    class="dc-tool-btn dc-tool-btn--tonal"
-                  >
-                    <Play class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{tr('Play a Game', 'Jugar una partida')}</span>
-                  </button>
-                </div>
-              </section>
-            }
-          >
-            <div
-              class="du-table-wrap rounded-[13px] bg-[var(--bg-surface)]"
-              style={{
-                'max-block-size': '560px',
-                'box-shadow': '0 0 0 1px var(--border-subtle) inset',
-              }}
-            >
-              <table class="du-table">
-                <thead>
-                  <tr>
-                    <th>{tr('Date', 'Fecha')}</th>
-                    <th>{tr('Players', 'Jugadores')}</th>
-                    <th>{tr('Result', 'Resultado')}</th>
-                    <th>{tr('Opening', 'Apertura')}</th>
-                    <th>{tr('Accuracy', 'Precisión')}</th>
-                    <th style={{ 'text-align': 'end' }}>{tr('Actions', 'Acciones')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For each={games()}>
-                    {(g) => (
-                      <tr>
-                        <td class="whitespace-nowrap tabular-nums text-[var(--text-secondary)]">{g.date}</td>
-                        <th>
-                          <div class="text-[13px] font-medium text-[var(--text-primary)]">
-                            {g.white} {g.whiteElo ? `(${g.whiteElo})` : ''} vs {g.black}{' '}
-                            {g.blackElo ? `(${g.blackElo})` : ''}
-                          </div>
-                          <div class="text-[11.5px] font-normal text-[var(--text-muted)]">
-                            {g.event} {g.timeControl ? `· ${g.timeControl}` : ''}
-                          </div>
-                        </th>
-                        <td class="text-[var(--accent)] tabular-nums font-semibold">{g.result}</td>
-                        <td class="text-[var(--text-secondary)]">
-                          <Show when={g.eco}>
-                            <span class="mr-1.5 rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
-                              {g.eco}
-                            </span>
-                          </Show>
-                          {g.openingName || tr('Unclassified', 'Sin clasificar')}
-                        </td>
-                        <td class="tabular-nums text-[var(--text-secondary)]">
-                          {g.accuracyWhite !== null &&
-                          g.accuracyWhite !== undefined &&
-                          g.accuracyBlack !== null &&
-                          g.accuracyBlack !== undefined
-                            ? `${g.accuracyWhite}% / ${g.accuracyBlack}%`
-                            : '—'}
-                        </td>
-                        <td class="whitespace-nowrap" style={{ 'text-align': 'end' }}>
-                          <div class="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openInAnalysis({
-                                  pgn: g.pgn,
-                                  gameId: g.id,
-                                  title: `${g.white} vs ${g.black}`,
-                                  autoReview: g.accuracyWhite === null || g.accuracyWhite === undefined,
-                                  newTab: true,
-                                })
-                              }
-                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-                            >
-                              <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{tr('Analyze', 'Analizar')}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => setPendingDelete({ game: g, origin: e.currentTarget })}
-                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
-                              aria-label={tr('Delete game', 'Eliminar partida')}
-                            >
-                              <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+          <DuSkeletonReveal loading={loadingGames() && games().length === 0} variant="list" rows={6}>
+            <Show
+              when={games().length > 0}
+              fallback={
+                <section
+                  class="content-box surface-container-low items-center justify-center text-center"
+                  style={{ padding: '32px 24px', gap: '8px' }}
+                >
+                  <p class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
+                    {tr('No games saved locally yet.', 'Todavía no hay partidas en tu biblioteca local.')}
+                  </p>
+                  <p class="text-[12.5px] text-[var(--text-muted)] m-0 max-w-md">
+                    {tr(
+                      'Import your public Lichess or Chess.com games, paste a PGN, or play against Maia-3 and Stockfish.',
+                      'Importa tu historial público de Lichess o Chess.com, pega un PGN o juega contra Maia-3 y Stockfish.'
                     )}
-                  </For>
-                </tbody>
-              </table>
-            </div>
-          </Show>
+                  </p>
+                  <div class="flex flex-wrap items-center justify-center gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setTab('import')}
+                      class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
+                    >
+                      <Upload class="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Import from Lichess / Chess.com', 'Importar de Lichess / Chess.com')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModule('play')}
+                      class="dc-tool-btn dc-tool-btn--tonal"
+                    >
+                      <Play class="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Play a Game', 'Jugar una partida')}</span>
+                    </button>
+                  </div>
+                </section>
+              }
+            >
+              <div
+                class="du-table-wrap rounded-[13px] bg-[var(--bg-surface)]"
+                style={{
+                  'max-block-size': '560px',
+                  'box-shadow': '0 0 0 1px var(--border-subtle) inset',
+                }}
+              >
+                <table class="du-table">
+                  <thead>
+                    <tr>
+                      <th>{tr('Date', 'Fecha')}</th>
+                      <th>{tr('Players', 'Jugadores')}</th>
+                      <th>{tr('Result', 'Resultado')}</th>
+                      <th>{tr('Opening', 'Apertura')}</th>
+                      <th>{tr('Accuracy', 'Precisión')}</th>
+                      <th style={{ 'text-align': 'end' }}>{tr('Actions', 'Acciones')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={games()}>
+                      {(g) => (
+                        <tr>
+                          <td class="whitespace-nowrap tabular-nums text-[var(--text-secondary)]">
+                            {g.date}
+                          </td>
+                          <th>
+                            <div class="text-[13px] font-medium text-[var(--text-primary)]">
+                              {g.white} {g.whiteElo ? `(${g.whiteElo})` : ''} vs {g.black}{' '}
+                              {g.blackElo ? `(${g.blackElo})` : ''}
+                            </div>
+                            <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px] font-normal text-[var(--text-muted)]">
+                              <DuTag tone="neutral" size="xs">
+                                {sourceLabel(g.source)}
+                              </DuTag>
+                              <span>
+                                {g.event} {g.timeControl ? `· ${g.timeControl}` : ''}
+                              </span>
+                            </div>
+                          </th>
+                          <td>
+                            <DuBadge tone={resultTone(g.result)} size="xs" mono>
+                              {g.result}
+                            </DuBadge>
+                          </td>
+                          <td class="text-[var(--text-secondary)]">
+                            <Show when={g.eco}>
+                              <DuTag tone="primary" size="xs" mono class="mr-1.5">
+                                {g.eco}
+                              </DuTag>
+                            </Show>
+                            {g.openingName || tr('Unclassified', 'Sin clasificar')}
+                          </td>
+                          <td class="tabular-nums text-[var(--text-secondary)]">
+                            {g.accuracyWhite !== null &&
+                            g.accuracyWhite !== undefined &&
+                            g.accuracyBlack !== null &&
+                            g.accuracyBlack !== undefined
+                              ? `${g.accuracyWhite}% / ${g.accuracyBlack}%`
+                              : '—'}
+                          </td>
+                          <td class="whitespace-nowrap" style={{ 'text-align': 'end' }}>
+                            <div class="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openInAnalysis({
+                                    pgn: g.pgn,
+                                    gameId: g.id,
+                                    title: `${g.white} vs ${g.black}`,
+                                    autoReview: g.accuracyWhite === null || g.accuracyWhite === undefined,
+                                    newTab: true,
+                                  })
+                                }
+                                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                              >
+                                <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>{tr('Analyze', 'Analizar')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => setPendingDelete({ game: g, origin: e.currentTarget })}
+                                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
+                                aria-label={tr('Delete game', 'Eliminar partida')}
+                              >
+                                <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </Show>
+          </DuSkeletonReveal>
         </div>
       </Show>
 
@@ -359,19 +396,19 @@ export function DatabaseModule() {
                 >
                   {tr('Cancel', 'Cancelar')}
                 </button>
-                <button
-                  type="button"
-                  onClick={async () => {
+                <DuHoldButton
+                  label={tr('Hold to delete', 'Mantén para eliminar')}
+                  confirmedLabel={tr('Deleted', 'Eliminada')}
+                  icon={() => <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />}
+                  onConfirm={() => {
                     const id = target().game.id;
                     setPendingDelete(null);
-                    await api.delete(`/api/games/${id}`);
-                    await loadGames();
-                    showToast(tr('Game deleted.', 'Partida eliminada.'), 'info');
+                    void api.delete(`/api/games/${id}`).then(async () => {
+                      await loadGames();
+                      showToast(tr('Game deleted.', 'Partida eliminada.'), 'info');
+                    });
                   }}
-                  class="style-7 slim rounded error-container on-error-container-text d2-danger-btn"
-                >
-                  {tr('Delete', 'Eliminar')}
-                </button>
+                />
               </div>
             </div>
           )}

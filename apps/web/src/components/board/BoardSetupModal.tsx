@@ -1,11 +1,18 @@
 import type { PieceSlot } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { Check, CheckCircle2, Copy, Eraser, FlipVertical2, RotateCcw, Trash2, X } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
+import { CheckCircle2, Copy, Eraser, FlipVertical2, RotateCcw, Trash2, X } from 'lucide-solid';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { resolveBoardColors, resolvePieceVisual } from '../../lib/boardAppearanceCss';
 import { lang, tr } from '../../lib/i18n';
 import { boardPrefs, showToast } from '../../store/appStore';
-import { DuModal } from '../devand/DevandPrimitives';
+import {
+  DuBadge,
+  DuIconSwapButton,
+  DuModal,
+  DuPrettyChoice,
+  DuTooltip,
+  triggerErrorShake,
+} from '../devand/DevandPrimitives';
 
 export interface BoardSetupModalProps {
   open: boolean;
@@ -147,29 +154,34 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
   const [flipped, setFlipped] = createSignal(false);
   const [fenInput, setFenInput] = createSignal(START_FEN);
   const [painting, setPainting] = createSignal(false);
-  const [fenCopied, setFenCopied] = createSignal(false);
-  let copyTimer: number | undefined;
+  let fenInputEl: HTMLInputElement | undefined;
 
-  onCleanup(() => {
-    window.clearTimeout(copyTimer);
-  });
+  const turnOptions = createMemo<ReadonlyArray<{ id: 'w' | 'b'; label: string }>>(() => [
+    { id: 'w', label: tr('White', 'Blancas') },
+    { id: 'b', label: tr('Black', 'Negras') },
+  ]);
 
   const copyFen = () => {
     const val = fenInput().trim();
     if (!val) return;
-    void navigator.clipboard
-      ?.writeText(val)
-      .then(() => {
-        setFenCopied(true);
-        window.clearTimeout(copyTimer);
-        copyTimer = window.setTimeout(() => setFenCopied(false), 1400);
-        showToast(tr('FEN copied to clipboard.', 'FEN copiada al portapapeles.'), 'info', {
-          duration: 1600,
-        });
-      })
-      .catch(() => {
+    try {
+      const writePromise = navigator.clipboard?.writeText(val);
+      if (!writePromise) {
         showToast(tr('Could not copy FEN.', 'No se pudo copiar la FEN.'), 'warn');
-      });
+        return;
+      }
+      void writePromise
+        .then(() => {
+          showToast(tr('FEN copied to clipboard.', 'FEN copiada al portapapeles.'), 'info', {
+            duration: 1600,
+          });
+        })
+        .catch(() => {
+          showToast(tr('Could not copy FEN.', 'No se pudo copiar la FEN.'), 'warn');
+        });
+    } catch {
+      showToast(tr('Could not copy FEN.', 'No se pudo copiar la FEN.'), 'warn');
+    }
   };
 
   const loadFromFen = (fen: string) => {
@@ -254,6 +266,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
 
   const handleApply = () => {
     if (!validation().ok) {
+      triggerErrorShake(fenInputEl);
       showToast(validation().message, 'warn');
       return;
     }
@@ -483,32 +496,16 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                 >
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <span class="label-large on-surface-text">{tr('Side to move', 'Turno al mover')}</span>
-                    <fieldset class="dc-toggle-group" aria-label={tr('Side to move', 'Turno al mover')}>
-                      <button
-                        type="button"
-                        class="dc-toggle-chip"
-                        data-active={turn() === 'w' ? 'true' : 'false'}
-                        aria-pressed={turn() === 'w' ? 'true' : 'false'}
-                        onClick={() => {
-                          setTurn('w');
-                          syncFenFromState(squares(), 'w', castling());
-                        }}
-                      >
-                        {tr('White', 'Blancas')}
-                      </button>
-                      <button
-                        type="button"
-                        class="dc-toggle-chip"
-                        data-active={turn() === 'b' ? 'true' : 'false'}
-                        aria-pressed={turn() === 'b' ? 'true' : 'false'}
-                        onClick={() => {
-                          setTurn('b');
-                          syncFenFromState(squares(), 'b', castling());
-                        }}
-                      >
-                        {tr('Black', 'Negras')}
-                      </button>
-                    </fieldset>
+                    <DuPrettyChoice
+                      compact
+                      ariaLabel={tr('Side to move', 'Turno al mover')}
+                      value={turn()}
+                      onChange={(nextTurn) => {
+                        setTurn(nextTurn);
+                        syncFenFromState(squares(), nextTurn, castling());
+                      }}
+                      options={turnOptions()}
+                    />
                   </div>
 
                   <div class="space-y-1.5">
@@ -549,6 +546,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                   </label>
                   <div class="flex items-center gap-1.5">
                     <input
+                      ref={fenInputEl}
                       id="board-setup-fen"
                       type="text"
                       value={fenInput()}
@@ -563,36 +561,42 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                           setCastling(parsed.castling);
                         }
                       }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleApply();
+                        }
+                      }}
                       class="style-2 flex-1 min-w-0 tabular-nums"
                       style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '12px' }}
                     />
-                    <button
-                      type="button"
-                      onClick={copyFen}
-                      class="dc-tool-btn dc-tool-btn--tonal dc-tool-btn--icon shrink-0"
-                      style={{ 'block-size': '34px', 'inline-size': '34px' }}
-                      aria-label={tr('Copy FEN', 'Copiar FEN')}
-                      title={tr('Copy FEN', 'Copiar FEN')}
-                    >
-                      <Show when={fenCopied()} fallback={<Copy class="h-3.5 w-3.5" aria-hidden="true" />}>
-                        <Check
-                          class="h-3.5 w-3.5"
-                          style={{ color: 'var(--md-sys-color-success)' }}
-                          aria-hidden="true"
+                    <DuTooltip text={tr('Copy FEN', 'Copiar FEN')}>
+                      {(hintId) => (
+                        <DuIconSwapButton
+                          iconOnly
+                          interestFor={hintId}
+                          ariaLabel={tr('Copy FEN', 'Copiar FEN')}
+                          icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
+                          onClick={copyFen}
+                          class="dc-tool-btn dc-tool-btn--tonal dc-tool-btn--icon shrink-0 h-[34px] w-[34px]"
                         />
-                      </Show>
-                    </button>
+                      )}
+                    </DuTooltip>
                   </div>
-                  <div
-                    class="body-small flex items-center gap-1.5"
-                    style={{
-                      color: validation().ok ? 'var(--md-sys-color-success)' : 'var(--md-sys-color-alert)',
-                    }}
-                  >
-                    <Show when={validation().ok}>
-                      <CheckCircle2 class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    </Show>
-                    <span>{validation().message}</span>
+                  <div class="flex items-center gap-2 pt-0.5">
+                    <DuBadge
+                      tone={validation().ok ? 'success' : 'warning'}
+                      size="xs"
+                      icon={
+                        validation().ok
+                          ? () => <CheckCircle2 class="h-3 w-3 shrink-0" aria-hidden="true" />
+                          : undefined
+                      }
+                      dot={!validation().ok}
+                    >
+                      {validation().ok ? tr('Valid', 'Válida') : tr('Check position', 'Revisar')}
+                    </DuBadge>
+                    <span class="body-small on-surface-variant-text truncate">{validation().message}</span>
                   </div>
                 </div>
               </div>

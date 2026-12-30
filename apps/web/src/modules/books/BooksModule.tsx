@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
+  Copy,
   Crop,
   FlipVertical2,
   Microscope,
@@ -20,7 +21,21 @@ import {
 import type * as PdfJsTypes from 'pdfjs-dist';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { type BoardHighlight, ChessboardSolid } from '../../components/board/ChessboardSolid';
-import { DuMatrixThinking } from '../../components/devand/DevandPrimitives';
+import {
+  DuAsyncButton,
+  DuBadge,
+  DuHoldButton,
+  DuIconSwapButton,
+  DuMatrixThinking,
+  DuModal,
+  DuPrettyChoice,
+  DuPrettyDetails,
+  DuPrettySelect,
+  DuRollingNumber,
+  DuSkeletonReveal,
+  triggerErrorShake,
+  triggerSpringPop,
+} from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { type CropRect, extractTilesFromSource, loadImageFileToElement } from '../../lib/pdfCrop';
@@ -77,9 +92,16 @@ export function BooksModule() {
   let pdfFileInputEl: HTMLInputElement | undefined;
   let booksAbort: AbortController | null = null;
   let visionAbort: AbortController | null = null;
+  let visionCardEl: HTMLElement | undefined;
+  let snippetInputEl: HTMLInputElement | undefined;
 
+  const [loadingBooks, setLoadingBooks] = createSignal(true);
   const [books, setBooks] = createSignal<BookWithUrl[]>([]);
   const [selectedBook, setSelectedBook] = createSignal<BookWithUrl | null>(null);
+  const [pendingDeleteBook, setPendingDeleteBook] = createSignal<{
+    book: BookWithUrl;
+    origin: HTMLElement | null;
+  } | null>(null);
   const [bookmarks, setBookmarks] = createSignal<BookBookmark[]>([]);
   const [uploading, setUploading] = createSignal(false);
 
@@ -125,6 +147,8 @@ export function BooksModule() {
       if (!isAbortError(err)) {
         // ignore initial error
       }
+    } finally {
+      if (!disposed && !ac.signal.aborted) setLoadingBooks(false);
     }
   };
 
@@ -406,7 +430,7 @@ export function BooksModule() {
     tilesBase64: string,
     perspective: 'white' | 'black',
     sideToMove: 'w' | 'b'
-  ) => {
+  ): Promise<boolean> => {
     visionAbort?.abort();
     const ac = new AbortController();
     visionAbort = ac;
@@ -425,11 +449,12 @@ export function BooksModule() {
           bookId: selectedBook()?.id,
         }),
       });
-      if (disposed || ac.signal.aborted) return;
+      if (disposed || ac.signal.aborted) return false;
       setVisionResult(res);
       setFen(res.fen);
       setOrientation(perspective);
       playChessSound('correct', soundOn());
+      queueMicrotask(() => triggerSpringPop(visionCardEl));
       const pct = (res.avgConfidence * 100).toFixed(1);
       showToast(
         tr(
@@ -438,6 +463,7 @@ export function BooksModule() {
         ),
         'ok'
       );
+      return true;
     } catch (err) {
       if (!isAbortError(err)) {
         showToast(
@@ -447,12 +473,13 @@ export function BooksModule() {
           'err'
         );
       }
+      return false;
     } finally {
       if (!disposed && !ac.signal.aborted) setScanning(false);
     }
   };
 
-  const runDiagramScan = async () => {
+  const runDiagramScan = async (): Promise<boolean> => {
     const canvas = activeCanvas();
     const rect = cropRect();
     if (!canvas || !rect || rect.width < 24 || rect.height < 24) {
@@ -460,17 +487,18 @@ export function BooksModule() {
         tr('Drag a box over the chess diagram first.', 'Arrastra un rectángulo sobre el diagrama primero.'),
         'info'
       );
-      return;
+      return false;
     }
     try {
       const { tilesGrayscaleBase64 } = extractTilesFromSource(canvas, rect);
       setLastTilesB64(tilesGrayscaleBase64);
-      await sendTilesToVision(tilesGrayscaleBase64, scanPerspective(), scanSideToMove());
+      return await sendTilesToVision(tilesGrayscaleBase64, scanPerspective(), scanSideToMove());
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : tr('Could not process crop.', 'Error procesando recorte.'),
         'err'
       );
+      return false;
     }
   };
 
@@ -521,7 +549,11 @@ export function BooksModule() {
 
   const loadSnippetToBoard = () => {
     const raw = snippetInput().trim();
-    if (!raw) return;
+    if (!raw) {
+      triggerErrorShake(snippetInputEl);
+      snippetInputEl?.focus();
+      return;
+    }
     try {
       const c = new Chess(raw);
       setFen(c.fen());
@@ -549,16 +581,18 @@ export function BooksModule() {
         setVisionResult(null);
         showToast(tr(`Loaded ${applied} moves.`, `${applied} jugadas cargadas.`), 'ok');
       } else {
+        triggerErrorShake(snippetInputEl);
         showToast(tr('No valid chess moves found.', 'No se reconocieron jugadas válidas.'), 'err');
       }
     } catch {
+      triggerErrorShake(snippetInputEl);
       showToast(tr('Could not parse FEN/PGN snippet.', 'No se pudo interpretar el fragmento.'), 'err');
     }
   };
 
-  const saveBookmark = async () => {
+  const saveBookmark = async (): Promise<boolean> => {
     const book = selectedBook();
-    if (!book) return;
+    if (!book) return false;
     await api.post(`/api/books/${book.id}/bookmarks`, {
       page: pageNum(),
       label: bmLabel().trim() || `${tr('Page', 'Página')} ${pageNum()}`,
@@ -570,7 +604,26 @@ export function BooksModule() {
     const res = await api.get<{ bookmarks: BookBookmark[] }>(`/api/books/${book.id}/bookmarks`);
     if (!disposed) setBookmarks(res.bookmarks);
     showToast(tr('Bookmark saved.', 'Marcador guardado.'), 'ok');
+    return true;
   };
+
+  const bookSelectOptions = createMemo(() =>
+    books().map((b) => ({
+      value: b.id,
+      label: b.title,
+      badge: `${b.totalPages || '?'} ${tr('p.', 'pág.')}`,
+    }))
+  );
+
+  const perspectiveOptions = createMemo(() => [
+    { id: 'white' as const, label: tr('White bottom', 'Blancas abajo') },
+    { id: 'black' as const, label: tr('Black bottom', 'Negras abajo') },
+  ]);
+
+  const sideToMoveOptions = createMemo(() => [
+    { id: 'w' as const, label: tr('White to move', 'Juegan Blancas') },
+    { id: 'b' as const, label: tr('Black to move', 'Juegan Negras') },
+  ]);
 
   const lowConfHighlights = createMemo<BoardHighlight[]>(() =>
     (visionResult()?.lowConfidenceSquares ?? []).map((sq) => ({
@@ -614,31 +667,26 @@ export function BooksModule() {
           <div class="flex flex-wrap items-center justify-between gap-2.5">
             <div class="flex flex-wrap items-center gap-2">
               <Show when={books().length > 0}>
-                <select
+                <DuPrettySelect
+                  compact
+                  searchable={books().length > 4}
+                  ariaLabel={tr('Select PDF book', 'Seleccionar libro PDF')}
+                  placeholder={tr('Choose PDF book…', 'Elegir libro PDF…')}
                   value={selectedBook()?.id ?? ''}
-                  aria-label={tr('Select PDF book', 'Seleccionar libro PDF')}
-                  onChange={(e) => {
-                    const found = books().find((b) => b.id === e.currentTarget.value) ?? null;
+                  onChange={(id) => {
+                    const found = books().find((b) => b.id === id) ?? null;
                     setStageMode('pdf');
                     setSelectedBook(found);
                   }}
-                  class="du-custom-select"
-                  style={{ 'min-inline-size': '200px' }}
-                >
-                  <For each={books()}>
-                    {(b) => (
-                      <option value={b.id}>
-                        {b.title} ({b.totalPages || '?'} {tr('p.', 'pág.')})
-                      </option>
-                    )}
-                  </For>
-                </select>
+                  options={bookSelectOptions()}
+                />
               </Show>
 
               <button
                 type="button"
+                disabled={uploading()}
                 onClick={() => pdfFileInputEl?.click()}
-                class="dc-tool-btn dc-tool-btn--tonal"
+                class={`dc-tool-btn dc-tool-btn--tonal ${uploading() ? 'anim-shimmer-sweep' : ''}`}
               >
                 <Upload class="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{uploading() ? tr('Uploading…', 'Subiendo…') : tr('Upload PDF', 'Cargar PDF')}</span>
@@ -671,11 +719,7 @@ export function BooksModule() {
                 {(book) => (
                   <button
                     type="button"
-                    onClick={async () => {
-                      await api.delete(`/api/books/${book().id}`);
-                      setSelectedBook(null);
-                      await loadBooks();
-                    }}
+                    onClick={(e) => setPendingDeleteBook({ book: book(), origin: e.currentTarget })}
                     class="dc-tool-btn dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
                     title={tr('Delete book', 'Eliminar libro')}
                     aria-label={tr('Delete book', 'Eliminar libro')}
@@ -696,9 +740,9 @@ export function BooksModule() {
                 >
                   <ChevronLeft class="h-4 w-4" aria-hidden="true" />
                 </button>
-                <span class="px-1.5 text-[12px] font-medium text-[var(--text-primary)]">
-                  {pageNum()} / {numPages()}
-                </span>
+                <DuBadge tone="neutral" size="xs" mono>
+                  <DuRollingNumber value={pageNum()} /> / {numPages()}
+                </DuBadge>
                 <button
                   type="button"
                   onClick={() => setPageNum((p) => Math.min(numPages(), p + 1))}
@@ -757,66 +801,32 @@ export function BooksModule() {
             )}
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <fieldset
-              aria-label={tr('Diagram perspective', 'Perspectiva del diagrama')}
-              class="dc-toggle-group"
-            >
-              <For each={['white', 'black'] as const}>
-                {(side) => {
-                  const selected = () => scanPerspective() === side;
-                  return (
-                    <button
-                      type="button"
-                      class="dc-toggle-chip"
-                      data-active={selected() ? 'true' : 'false'}
-                      aria-pressed={selected() ? 'true' : 'false'}
-                      onClick={() => setScanPerspective(side)}
-                    >
-                      {side === 'white'
-                        ? tr('White bottom', 'Blancas abajo')
-                        : tr('Black bottom', 'Negras abajo')}
-                    </button>
-                  );
-                }}
-              </For>
-            </fieldset>
+            <DuPrettyChoice
+              compact
+              ariaLabel={tr('Diagram perspective', 'Perspectiva del diagrama')}
+              value={scanPerspective()}
+              onChange={setScanPerspective}
+              options={perspectiveOptions()}
+            />
 
-            <fieldset aria-label={tr('Side to move', 'Turno inicial')} class="dc-toggle-group">
-              <For each={['w', 'b'] as const}>
-                {(turn) => {
-                  const selected = () => scanSideToMove() === turn;
-                  return (
-                    <button
-                      type="button"
-                      class="dc-toggle-chip"
-                      data-active={selected() ? 'true' : 'false'}
-                      aria-pressed={selected() ? 'true' : 'false'}
-                      onClick={() => setScanSideToMove(turn)}
-                    >
-                      {turn === 'w'
-                        ? tr('White to move', 'Juegan Blancas')
-                        : tr('Black to move', 'Juegan Negras')}
-                    </button>
-                  );
-                }}
-              </For>
-            </fieldset>
+            <DuPrettyChoice
+              compact
+              ariaLabel={tr('Side to move', 'Turno inicial')}
+              value={scanSideToMove()}
+              onChange={setScanSideToMove}
+              options={sideToMoveOptions()}
+            />
 
-            <button
-              type="button"
-              disabled={!cropRect() || scanning()}
-              onClick={() => void runDiagramScan()}
-              class={`style-7 slim rounded primary-container on-primary-container-text disabled:opacity-45 disabled:pointer-events-none ${
-                scanning() ? 'anim-shimmer-sweep' : ''
-              }`}
-            >
-              <ScanSearch class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {scanning()
-                  ? tr('Scanning 64 squares…', 'Reconociendo 64 casillas…')
-                  : tr('Scan to FEN', 'Escanear a FEN')}
-              </span>
-            </button>
+            <DuAsyncButton
+              compact
+              disabled={!cropRect()}
+              label={tr('Scan to FEN', 'Escanear a FEN')}
+              loadingLabel={tr('Scanning 64 squares…', 'Reconociendo 64 casillas…')}
+              successLabel={tr('Recognized', 'Reconocido')}
+              icon={() => <ScanSearch class="h-3.5 w-3.5" aria-hidden="true" />}
+              onAction={runDiagramScan}
+              class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
+            />
           </div>
         </div>
       </Show>
@@ -827,155 +837,166 @@ export function BooksModule() {
           class="content-box surface-container-low items-center justify-center min-h-[520px] max-h-[700px] overflow-auto xl:col-span-7"
           style={{ padding: '16px' }}
         >
-          <Show
-            when={stageMode() === 'clipboard' && clipboardReady()}
-            fallback={
-              <Show
-                when={selectedBook()}
-                fallback={
-                  <div class="my-auto flex w-full max-w-md flex-col items-center justify-center gap-3 p-6 text-center">
-                    <div class="flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
-                      <BookOpen class="h-5 w-5" aria-hidden="true" />
-                    </div>
-                    <div class="text-[14px] font-semibold text-[var(--text-primary)]">
-                      {tr('No PDF loaded', 'Sin libro PDF cargado')}
-                    </div>
-                    <p class="text-[12.5px] text-[var(--text-secondary)] m-0 leading-relaxed">
-                      {tr(
-                        'Upload a PDF chess book or press Ctrl+V with a board screenshot to recognize diagrams offline.',
-                        'Carga un libro PDF o pulsa Ctrl+V con la captura de un tablero para reconocer diagramas offline.'
-                      )}
-                    </p>
-                    <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => pdfFileInputEl?.click()}
-                        class="style-7 slim rounded primary-container on-primary-container-text"
-                        style={{ 'min-block-size': '34px' }}
-                      >
-                        <Upload class="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>
-                          {uploading() ? tr('Uploading…', 'Subiendo…') : tr('Upload PDF', 'Cargar PDF')}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void pasteFromClipboardButton()}
-                        class="dc-tool-btn dc-tool-btn--tonal"
-                        style={{ 'block-size': '34px', padding: '0 12px' }}
-                      >
-                        <ClipboardPaste class="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{tr('Paste screenshot', 'Pegar captura')}</span>
-                      </button>
-                    </div>
-                  </div>
-                }
-              >
+          <DuSkeletonReveal
+            loading={loadingBooks() && !selectedBook() && !clipboardReady()}
+            variant="card"
+            rows={5}
+            class="w-full my-auto"
+          >
+            <Show
+              when={stageMode() === 'clipboard' && clipboardReady()}
+              fallback={
                 <Show
-                  when={!pdfError()}
+                  when={selectedBook()}
                   fallback={
-                    <div class="my-auto text-[13px] font-medium" style={{ color: 'var(--state-danger)' }}>
-                      {pdfError()}
+                    <div class="my-auto mx-auto flex w-full max-w-md flex-col items-center justify-center gap-3 p-6 text-center">
+                      <div class="flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                        <BookOpen class="h-5 w-5" aria-hidden="true" />
+                      </div>
+                      <div class="text-[14px] font-semibold text-[var(--text-primary)]">
+                        {tr('No PDF loaded', 'Sin libro PDF cargado')}
+                      </div>
+                      <p class="text-[12.5px] text-[var(--text-secondary)] m-0 leading-relaxed">
+                        {tr(
+                          'Upload a PDF chess book or press Ctrl+V with a board screenshot to recognize diagrams offline.',
+                          'Carga un libro PDF o pulsa Ctrl+V con la captura de un tablero para reconocer diagramas offline.'
+                        )}
+                      </p>
+                      <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={uploading()}
+                          onClick={() => pdfFileInputEl?.click()}
+                          class={`style-7 slim rounded primary-container on-primary-container-text anim-ripple ${
+                            uploading() ? 'anim-shimmer-sweep' : ''
+                          }`}
+                          style={{ 'min-block-size': '34px' }}
+                        >
+                          <Upload class="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>
+                            {uploading() ? tr('Uploading…', 'Subiendo…') : tr('Upload PDF', 'Cargar PDF')}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void pasteFromClipboardButton()}
+                          class="dc-tool-btn dc-tool-btn--tonal"
+                          style={{ 'block-size': '34px', padding: '0 12px' }}
+                        >
+                          <ClipboardPaste class="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tr('Paste screenshot', 'Pegar captura')}</span>
+                        </button>
+                      </div>
                     </div>
                   }
                 >
-                  <Show when={pdfLoading()}>
-                    <div class="my-auto">
-                      <DuMatrixThinking label={tr('Opening PDF…', 'Abriendo PDF…')} />
+                  <Show
+                    when={!pdfError()}
+                    fallback={
+                      <div class="my-auto text-[13px] font-medium" style={{ color: 'var(--state-danger)' }}>
+                        {pdfError()}
+                      </div>
+                    }
+                  >
+                    <Show when={pdfLoading()}>
+                      <div class="my-auto space-y-3 py-8">
+                        <DuMatrixThinking label={tr('Opening PDF…', 'Abriendo PDF…')} />
+                        <DuSkeletonReveal variant="lines" rows={4} />
+                      </div>
+                    </Show>
+                    <div
+                      class={`relative inline-block select-none ${cropMode() ? 'cursor-crosshair' : ''}`}
+                      onPointerDown={onCropPointerDown}
+                      onPointerMove={onCropPointerMove}
+                      onPointerUp={onCropPointerUp}
+                    >
+                      <canvas ref={pdfCanvasEl} class="block max-w-full rounded-[10px] shadow-sm" />
+
+                      <Show when={cropMode() && cropBoxStyle()}>
+                        {(st) => (
+                          <div
+                            class="pointer-events-none absolute border-2"
+                            style={{
+                              ...st(),
+                              'border-color': 'var(--accent)',
+                              background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
+                            }}
+                          >
+                            <For each={GRID_LINES}>
+                              {(idx) => (
+                                <>
+                                  <div
+                                    class="absolute inset-y-0"
+                                    style={{
+                                      left: `${(idx / 8) * 100}%`,
+                                      'border-left': '1px solid var(--accent)',
+                                      opacity: 0.7,
+                                    }}
+                                  />
+                                  <div
+                                    class="absolute inset-x-0"
+                                    style={{
+                                      top: `${(idx / 8) * 100}%`,
+                                      'border-top': '1px solid var(--accent)',
+                                      opacity: 0.7,
+                                    }}
+                                  />
+                                </>
+                              )}
+                            </For>
+                          </div>
+                        )}
+                      </Show>
                     </div>
                   </Show>
-                  <div
-                    class={`relative inline-block select-none ${cropMode() ? 'cursor-crosshair' : ''}`}
-                    onPointerDown={onCropPointerDown}
-                    onPointerMove={onCropPointerMove}
-                    onPointerUp={onCropPointerUp}
-                  >
-                    <canvas ref={pdfCanvasEl} class="block max-w-full rounded-[10px] shadow-sm" />
-
-                    <Show when={cropMode() && cropBoxStyle()}>
-                      {(st) => (
-                        <div
-                          class="pointer-events-none absolute border-2"
-                          style={{
-                            ...st(),
-                            'border-color': 'var(--accent)',
-                            background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
-                          }}
-                        >
-                          <For each={GRID_LINES}>
-                            {(idx) => (
-                              <>
-                                <div
-                                  class="absolute inset-y-0"
-                                  style={{
-                                    left: `${(idx / 8) * 100}%`,
-                                    'border-left': '1px solid var(--accent)',
-                                    opacity: 0.7,
-                                  }}
-                                />
-                                <div
-                                  class="absolute inset-x-0"
-                                  style={{
-                                    top: `${(idx / 8) * 100}%`,
-                                    'border-top': '1px solid var(--accent)',
-                                    opacity: 0.7,
-                                  }}
-                                />
-                              </>
-                            )}
-                          </For>
-                        </div>
-                      )}
-                    </Show>
-                  </div>
                 </Show>
-              </Show>
-            }
-          >
-            <div
-              class={`relative inline-block select-none ${cropMode() ? 'cursor-crosshair' : ''}`}
-              onPointerDown={onCropPointerDown}
-              onPointerMove={onCropPointerMove}
-              onPointerUp={onCropPointerUp}
+              }
             >
-              <canvas ref={pasteCanvasEl} class="block max-w-full rounded-[10px] shadow-sm" />
-              <Show when={cropBoxStyle()}>
-                {(st) => (
-                  <div
-                    class="pointer-events-none absolute border-2"
-                    style={{
-                      ...st(),
-                      'border-color': 'var(--accent)',
-                      background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
-                    }}
-                  >
-                    <For each={GRID_LINES}>
-                      {(idx) => (
-                        <>
-                          <div
-                            class="absolute inset-y-0"
-                            style={{
-                              left: `${(idx / 8) * 100}%`,
-                              'border-left': '1px solid var(--accent)',
-                              opacity: 0.75,
-                            }}
-                          />
-                          <div
-                            class="absolute inset-x-0"
-                            style={{
-                              top: `${(idx / 8) * 100}%`,
-                              'border-top': '1px solid var(--accent)',
-                              opacity: 0.75,
-                            }}
-                          />
-                        </>
-                      )}
-                    </For>
-                  </div>
-                )}
-              </Show>
-            </div>
-          </Show>
+              <div
+                class={`relative inline-block select-none ${cropMode() ? 'cursor-crosshair' : ''}`}
+                onPointerDown={onCropPointerDown}
+                onPointerMove={onCropPointerMove}
+                onPointerUp={onCropPointerUp}
+              >
+                <canvas ref={pasteCanvasEl} class="block max-w-full rounded-[10px] shadow-sm" />
+                <Show when={cropBoxStyle()}>
+                  {(st) => (
+                    <div
+                      class="pointer-events-none absolute border-2"
+                      style={{
+                        ...st(),
+                        'border-color': 'var(--accent)',
+                        background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
+                      }}
+                    >
+                      <For each={GRID_LINES}>
+                        {(idx) => (
+                          <>
+                            <div
+                              class="absolute inset-y-0"
+                              style={{
+                                left: `${(idx / 8) * 100}%`,
+                                'border-left': '1px solid var(--accent)',
+                                opacity: 0.75,
+                              }}
+                            />
+                            <div
+                              class="absolute inset-x-0"
+                              style={{
+                                top: `${(idx / 8) * 100}%`,
+                                'border-top': '1px solid var(--accent)',
+                                opacity: 0.75,
+                              }}
+                            />
+                          </>
+                        )}
+                      </For>
+                    </div>
+                  )}
+                </Show>
+              </div>
+            </Show>
+          </DuSkeletonReveal>
         </section>
 
         {/* Right Board & Companion Rail */}
@@ -1006,6 +1027,7 @@ export function BooksModule() {
           <Show when={visionResult()}>
             {(vr) => (
               <section
+                ref={visionCardEl}
                 class="content-box surface-container-low"
                 style={{ padding: '14px', gap: '10px' }}
                 aria-live="polite"
@@ -1014,16 +1036,10 @@ export function BooksModule() {
                   <span class="text-[13px] font-semibold text-[var(--text-primary)]">
                     {tr('Diagram Scan Result', 'Resultado del escaneo')}
                   </span>
-                  <span
-                    class="rounded-[6px] px-2 py-0.5 text-[11.5px] font-semibold tabular-nums"
-                    style={{
-                      background: 'color-mix(in oklab, var(--state-good) 14%, var(--bg-elevated))',
-                      color: 'var(--state-good)',
-                    }}
-                  >
+                  <DuBadge tone="success" size="sm" mono>
                     {(vr().avgConfidence * 100).toFixed(1)}% {tr('confidence', 'confianza')}
                     {vr().inferenceMs ? ` · ${vr().inferenceMs} ms` : ''}
-                  </span>
+                  </DuBadge>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-1.5">
@@ -1045,27 +1061,24 @@ export function BooksModule() {
                 </div>
 
                 <Show when={(vr().lowConfidenceSquares?.length ?? 0) > 0}>
-                  <div
-                    class="flex items-start gap-2 rounded-[10px] px-3 py-2 text-[12px]"
-                    style={{
-                      background: 'color-mix(in oklab, var(--state-warn) 12%, var(--bg-elevated))',
-                      color: 'var(--text-primary)',
-                    }}
+                  <DuPrettyDetails
+                    open
+                    icon={() => (
+                      <AlertTriangle
+                        class="h-3.5 w-3.5 shrink-0"
+                        style={{ color: 'var(--state-warn)' }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    summary={tr('Low-confidence squares (<85%)', 'Casillas <85% (amarillo)')}
+                    badge={vr().lowConfidenceSquares?.length}
                   >
-                    <AlertTriangle
-                      class="mt-0.5 h-3.5 w-3.5 shrink-0"
-                      style={{ color: 'var(--state-warn)' }}
-                      aria-hidden="true"
-                    />
-                    <div>
-                      <strong>{tr('Squares <85% (highlighted):', 'Casillas <85% (amarillo):')}</strong>{' '}
-                      <span class="tabular-nums text-[var(--text-secondary)]">
-                        {(vr().lowConfidenceSquares ?? [])
-                          .map((s) => `${s.square} (${Math.round(s.confidence * 100)}%)`)
-                          .join(' · ')}
-                      </span>
+                    <div class="pt-1 text-[12px] tabular-nums text-[var(--text-secondary)]">
+                      {(vr().lowConfidenceSquares ?? [])
+                        .map((s) => `${s.square} (${Math.round(s.confidence * 100)}%)`)
+                        .join(' · ')}
                     </div>
-                  </div>
+                  </DuPrettyDetails>
                 </Show>
 
                 <Show when={(vr().warnings?.length ?? 0) > 0}>
@@ -1096,6 +1109,20 @@ export function BooksModule() {
             >
               {tr('Flip', 'Voltear')}
             </button>
+            <DuIconSwapButton
+              label="FEN"
+              swappedLabel={tr('Copied', 'Copiado')}
+              icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
+              class="dc-tool-btn dc-tool-btn--tonal"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard?.writeText(fen());
+                  showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
+                } catch {
+                  showToast(tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'), 'info');
+                }
+              }}
+            />
             <button
               type="button"
               onClick={() =>
@@ -1106,7 +1133,7 @@ export function BooksModule() {
                     : tr('Scanned diagram', 'Diagrama escaneado'),
                 })
               }
-              class="ml-auto style-7 slim rounded primary-container on-primary-container-text"
+              class="ml-auto style-7 slim rounded primary-container on-primary-container-text anim-ripple"
             >
               <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
@@ -1122,6 +1149,7 @@ export function BooksModule() {
             </label>
             <div class="flex items-center gap-2">
               <input
+                ref={snippetInputEl}
                 id="books-snippet-input"
                 type="text"
                 autocomplete="off"
@@ -1145,9 +1173,16 @@ export function BooksModule() {
 
           <Show when={selectedBook()}>
             <section class="content-box surface-container-low" style={{ padding: '14px', gap: '10px' }}>
-              <div class="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-primary)]">
-                <Bookmark class="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-                <span>{tr('Bookmarks', 'Marcadores')}</span>
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-primary)]">
+                  <Bookmark class="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+                  <span>{tr('Bookmarks', 'Marcadores')}</span>
+                </div>
+                <Show when={bookmarks().length > 0}>
+                  <DuBadge tone="neutral" size="xs" mono>
+                    <DuRollingNumber value={bookmarks().length} />
+                  </DuBadge>
+                </Show>
               </div>
               <div class="flex items-center gap-2">
                 <input
@@ -1157,16 +1192,17 @@ export function BooksModule() {
                   value={bmLabel()}
                   onInput={(e) => setBmLabel(e.currentTarget.value)}
                   placeholder={`${tr('Label (e.g. Ch. 3 · p.', 'Etiqueta (ej. Cap. 3 · Pág.')} ${pageNum()})…`}
-                  class="style-2 flex-1"
+                  class="style-2 min-w-0 flex-1"
                   style={{ 'min-block-size': '30px', padding: '4px 10px' }}
                 />
-                <button
-                  type="button"
-                  onClick={() => void saveBookmark()}
-                  class="style-7 slim rounded primary-container on-primary-container-text"
-                >
-                  {tr('Save', 'Guardar')}
-                </button>
+                <DuAsyncButton
+                  compact
+                  label={tr('Save', 'Guardar')}
+                  loadingLabel={tr('Saving…', 'Guardando…')}
+                  successLabel={tr('Saved', 'Guardado')}
+                  onAction={saveBookmark}
+                  class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
+                />
               </div>
               <input
                 type="text"
@@ -1228,6 +1264,57 @@ export function BooksModule() {
           </Show>
         </div>
       </div>
+
+      <DuModal
+        open={Boolean(pendingDeleteBook())}
+        onClose={() => setPendingDeleteBook(null)}
+        originEl={pendingDeleteBook()?.origin ?? null}
+        variant="danger-pop"
+        size="mini"
+        title={tr('Delete book', 'Eliminar libro')}
+      >
+        <Show when={pendingDeleteBook()}>
+          {(target) => (
+            <div class="d2-confirm-dialog">
+              <div class="d2-confirm-copy">
+                <h2 class="title-large on-surface-text">
+                  {tr('Delete this PDF book?', '¿Eliminar libro PDF?')}
+                </h2>
+                <p class="body-medium on-surface-variant-text">
+                  <strong>{target().book.title}</strong>{' '}
+                  {tr(
+                    'and its saved bookmarks will be removed from your local library.',
+                    'y sus marcadores se eliminarán de tu biblioteca local.'
+                  )}
+                </p>
+              </div>
+              <div class="d2-confirm-actions">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteBook(null)}
+                  class="style-7 slim rounded surface-container"
+                >
+                  {tr('Cancel', 'Cancelar')}
+                </button>
+                <DuHoldButton
+                  label={tr('Hold to delete', 'Mantén para eliminar')}
+                  confirmedLabel={tr('Deleted', 'Eliminado')}
+                  icon={() => <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />}
+                  onConfirm={() => {
+                    const id = target().book.id;
+                    setPendingDeleteBook(null);
+                    void api.delete(`/api/books/${id}`).then(async () => {
+                      setSelectedBook(null);
+                      await loadBooks();
+                      showToast(tr('Book deleted.', 'Libro eliminado.'), 'info');
+                    });
+                  }}
+                />
+              </div>
+            </div>
+          )}
+        </Show>
+      </DuModal>
     </div>
   );
 }

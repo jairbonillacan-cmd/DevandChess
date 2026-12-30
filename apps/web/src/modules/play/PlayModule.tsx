@@ -7,14 +7,15 @@ import {
   ChevronUp,
   Copy,
   Flag,
-  Infinity as InfinityIcon,
   Lightbulb,
   Microscope,
   Play,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Trophy,
   Undo2,
+  X,
 } from 'lucide-solid';
 import {
   createEffect,
@@ -29,11 +30,28 @@ import {
 } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import {
+  DuAsyncButton,
+  DuBadge,
+  type DuBadgeTone,
+  DuHoldButton,
   DuIconSwapButton,
   DuMagneticSlider,
   DuMatrixThinking,
   DuModal,
+  DuPrettyChoice,
+  DuPrettySelect,
+  DuPrettyTabs,
+  DuRollingNumber,
+  type DuSelectOption,
+  DuSkeletonReveal,
+  DuSlotText,
   DuSwitch,
+  DuTag,
+  DuTooltip,
+  type PrettyChoiceOption,
+  type PrettyTabOption,
+  triggerErrorShake,
+  triggerSpringPop,
 } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { formatPlayerDisplayName, lang, tr } from '../../lib/i18n';
@@ -243,6 +261,9 @@ export function PlayModule() {
   let gameSessionId = 0;
   let moveAbort: AbortController | null = null;
   let movesScrollEl: HTMLDivElement | undefined;
+  let boardWrapEl: HTMLDivElement | undefined;
+  let coachAlertEl: HTMLDivElement | undefined;
+  let resultCardEl: HTMLDivElement | undefined;
 
   const cancelMoveRequest = () => {
     moveAbort?.abort();
@@ -279,8 +300,10 @@ export function PlayModule() {
   const [resultReason, setResultReason] = createSignal('');
   const [savedGameId, setSavedGameId] = createSignal<string | null>(null);
 
-  const [resignModalOpen, setResignModalOpen] = createSignal(false);
-  const [resignOriginEl, setResignOriginEl] = createSignal<HTMLElement | null>(null);
+  // Post-game summary modal (liquid-goo / radial-origin)
+  const [summaryModalOpen, setSummaryModalOpen] = createSignal(false);
+  const [summaryOriginEl, setSummaryOriginEl] = createSignal<HTMLElement | null>(null);
+  const [summaryVariant, setSummaryVariant] = createSignal<'liquid-goo' | 'radial-origin'>('liquid-goo');
 
   const [whiteSec, setWhiteSec] = createSignal(900);
   const [blackSec, setBlackSec] = createSignal(900);
@@ -322,6 +345,7 @@ export function PlayModule() {
       setResult(null);
       setResultReason('');
       setSavedGameId(null);
+      setSummaryModalOpen(false);
       setCoachAlert(null);
       setHintArrows([]);
       setActive(true);
@@ -359,6 +383,27 @@ export function PlayModule() {
     onCleanup(() => cancelAnimationFrame(raf));
   });
 
+  // Shake Coach alert + board frame whenever Coach catches a tactical blunder
+  createEffect(() => {
+    const alert = coachAlert();
+    if (!alert) return;
+    const raf = requestAnimationFrame(() => {
+      triggerErrorShake(coachAlertEl);
+      triggerErrorShake(boardWrapEl);
+    });
+    onCleanup(() => cancelAnimationFrame(raf));
+  });
+
+  // Pop result card subtly when match ends
+  createEffect(() => {
+    const finalRes = result();
+    if (!finalRes) return;
+    const raf = requestAnimationFrame(() => {
+      triggerSpringPop(resultCardEl);
+    });
+    onCleanup(() => cancelAnimationFrame(raf));
+  });
+
   const selectSkillPreset = (id: SkillPresetId) => {
     setSkillPreset(id);
     if (id !== 'custom') {
@@ -371,11 +416,23 @@ export function PlayModule() {
     }
   };
 
+  const handleSelectOpeningPreset = (id: string) => {
+    setPresetId(id);
+    const chosen = QUICK_OPENINGS.find((o) => o.id === id);
+    if (chosen && !hasLiveSession()) {
+      setBaseFen(chosen.fen);
+      setFen(chosen.fen);
+      setLastMove(null);
+      setCustomPositionTitle(null);
+    }
+  };
+
   const finishGame = async (
     finalRes: '1-0' | '0-1' | '1/2-1/2',
     reason: string,
     sanHistory: string[],
-    startFen: string
+    startFen: string,
+    originEl?: HTMLElement | null
   ) => {
     if (disposed) return;
     cancelMoveRequest();
@@ -383,6 +440,9 @@ export function PlayModule() {
     setResultReason(reason);
     setActive(false);
     setThinking(false);
+    setSummaryOriginEl(originEl ?? boardWrapEl ?? null);
+    setSummaryVariant('liquid-goo');
+    setSummaryModalOpen(true);
     playChessSound('finish', soundOn());
 
     const chess = new Chess(startFen);
@@ -571,6 +631,7 @@ export function PlayModule() {
     setResult(null);
     setResultReason('');
     setSavedGameId(null);
+    setSummaryModalOpen(false);
     setCoachAlert(null);
     setHintArrows([]);
     setThinking(false);
@@ -648,6 +709,7 @@ export function PlayModule() {
       setResult(null);
       setResultReason('');
       setSavedGameId(null);
+      setSummaryModalOpen(false);
       setCoachAlert(null);
       setHintArrows([]);
       setWhiteSec(tc.baseSec);
@@ -766,10 +828,10 @@ export function PlayModule() {
     showToast(tr('Move taken back.', 'Jugada deshecha.'), 'info', { duration: 1400 });
   };
 
-  const handleRequestHint = async () => {
-    if (!active() || thinking() || hintLoading() || result() || coachAlert()) return;
+  const handleRequestHint = async (): Promise<boolean> => {
+    if (!active() || thinking() || hintLoading() || result() || coachAlert()) return false;
     const currentTurnColor = fen().split(' ')[1] === 'w' ? 'white' : 'black';
-    if (currentTurnColor !== playerColor()) return;
+    if (currentTurnColor !== playerColor()) return false;
 
     setHintLoading(true);
     try {
@@ -779,7 +841,7 @@ export function PlayModule() {
         engine: 'stockfish',
         elo: 2600,
       });
-      if (disposed) return;
+      if (disposed) return false;
       if (res.moveUci && res.moveUci.length >= 4) {
         setHintArrows([{ from: res.moveUci.slice(0, 2), to: res.moveUci.slice(2, 4), brush: 'green' }]);
         if (res.moveSan) {
@@ -789,12 +851,26 @@ export function PlayModule() {
             { duration: 2400 }
           );
         }
+        return true;
       }
+      return false;
     } catch {
       showToast(tr('Could not fetch hint.', 'No se pudo obtener una pista.'), 'warn');
+      return false;
     } finally {
       if (!disposed) setHintLoading(false);
     }
+  };
+
+  const handleResignConfirm = (originEl?: HTMLElement | null) => {
+    if (!active() || result()) return;
+    void finishGame(
+      playerColor() === 'white' ? '0-1' : '1-0',
+      tr('Resignation', 'Abandono'),
+      movesSan(),
+      baseFen(),
+      originEl
+    );
   };
 
   const launchTournamentMatch = (tourn: TournamentRecord, m: TournamentMatch) => {
@@ -821,6 +897,8 @@ export function PlayModule() {
 
   const material = createMemo(() => computeMaterialSummary(pendingFen() ?? fen()));
   const movePairs = createMemo(() => buildMovePairs(movesSan(), baseFen()));
+  const fullMoveCount = () => Math.ceil(movesSan().length / 2);
+  const moveCountSuffix = () => ` ${fullMoveCount() === 1 ? tr('move', 'jugada') : tr('moves', 'jugadas')}`;
   const latestPlyIdx = () => movesSan().length - 1;
   const displayFen = () => pendingFen() ?? fen();
   const displayLastMove = () => pendingLastMove() ?? lastMove();
@@ -828,8 +906,7 @@ export function PlayModule() {
   const hasLiveSession = () => active() || movesSan().length > 0 || Boolean(result());
   const isPlayerTurnOnBoard = () =>
     (playerColor() === 'white' && turnChar() === 'w') || (playerColor() === 'black' && turnChar() === 'b');
-  const boardInteractive = () =>
-    !thinking() && !result() && !coachAlert() && (active() ? isPlayerTurnOnBoard() : isPlayerTurnOnBoard());
+  const boardInteractive = () => !thinking() && !result() && !coachAlert() && isPlayerTurnOnBoard();
 
   const topIsWhite = () => playerColor() === 'black';
   const topClock = () => (topIsWhite() ? whiteSec() : blackSec());
@@ -850,48 +927,112 @@ export function PlayModule() {
     () => QUICK_OPENINGS.find((o) => o.id === presetId()) ?? QUICK_OPENINGS[0]
   );
 
-  const sideOptions = createMemo<ReadonlyArray<{ id: 'white' | 'black'; label: string }>>(() => [
-    { id: 'white', label: tr('White', 'Blancas') },
-    { id: 'black', label: tr('Black', 'Negras') },
+  const engineBadgeTone = createMemo<DuBadgeTone>(() =>
+    engineKind() === 'stockfish' ? 'sf' : engineKind() === 'lc0' ? 'lc0' : 'maia'
+  );
+
+  const statusSlotText = createMemo(() => {
+    if (result()) return `${result()} · ${resultReason()}`;
+    if (coachAlert()) return tr('Coach alert', 'Aviso del Coach');
+    if (!active()) {
+      return isPlayerTurnOnBoard()
+        ? tr('Move any piece to start', 'Mueve una pieza para empezar')
+        : tr('Press Start for White’s move', 'Pulsa Iniciar para Blancas');
+    }
+    if (thinking()) return tr('Opponent thinking…', 'Rival pensando…');
+    return bottomTurn() ? tr('Your turn', 'Tu turno') : tr('Waiting…', 'Esperando…');
+  });
+
+  const playTabs = createMemo<readonly PrettyTabOption<'sparring' | 'tournaments'>[]>(() => [
+    { id: 'sparring', label: tr('Quick Game', 'Partida rápida') },
+    {
+      id: 'tournaments',
+      label: tr('Local Tournaments', 'Torneos locales'),
+      badge: tournamentsCount() > 0 ? tournamentsCount() : undefined,
+    },
   ]);
 
+  const engineChoiceOptions = createMemo<readonly PrettyChoiceOption<SparringEngine>[]>(() => [
+    { id: 'maia3', label: 'Maia-3' },
+    { id: 'stockfish', label: 'Stockfish 19' },
+    { id: 'lc0', label: 'Lc0 GPU' },
+  ]);
+
+  const timeControlChoices = createMemo<readonly PrettyChoiceOption<string>[]>(() =>
+    TIME_CONTROLS.map((tc) => ({
+      id: tc.id,
+      label: tc.code,
+    }))
+  );
+
+  const openingSelectOptions = createMemo<readonly DuSelectOption<string>[]>(() =>
+    QUICK_OPENINGS.map((o) => ({
+      value: o.id,
+      label: lang() === 'es' ? o.nameEs : o.nameEn,
+      meta: lang() === 'es' ? o.movesEs : o.movesEn,
+      badge: o.eco || undefined,
+    }))
+  );
+
+  const sideChoices = createMemo<readonly PrettyChoiceOption<'white' | 'black'>[]>(() => [
+    {
+      id: 'white',
+      label: tr('White', 'Blancas'),
+      icon: () => (
+        <span
+          class="inline-block h-2 w-2 rounded-full shrink-0"
+          style={{ background: '#f4f2ec', border: SIDE_DOT_BORDER }}
+          aria-hidden="true"
+        />
+      ),
+    },
+    {
+      id: 'black',
+      label: tr('Black', 'Negras'),
+      icon: () => (
+        <span
+          class="inline-block h-2 w-2 rounded-full shrink-0"
+          style={{ background: '#1e2127', border: SIDE_DOT_BORDER }}
+          aria-hidden="true"
+        />
+      ),
+    },
+  ]);
+
+  const playerWon = createMemo(() => {
+    const r = result();
+    if (!r || r === '1/2-1/2') return null;
+    return (r === '1-0' && playerColor() === 'white') || (r === '0-1' && playerColor() === 'black');
+  });
+
   return (
-    <div class="space-y-3">
-      {/* Sleek borderless underline sub-tabs */}
+    <div class="space-y-3 dc-view-enter">
+      {/* Crisp devand-ui PrettyTabs header */}
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" aria-label={tr('Play modes', 'Modos de juego')} class="dc-subtabs">
-          <button
-            type="button"
-            role="tab"
-            class="dc-subtab"
-            aria-selected={tab() === 'sparring' ? 'true' : 'false'}
-            onClick={() => setTab('sparring')}
-          >
-            {tr('Quick Game', 'Partida rápida')}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="dc-subtab"
-            aria-selected={tab() === 'tournaments' ? 'true' : 'false'}
-            onPointerOver={() => void LocalTournamentsView.preload()}
-            onFocus={() => void LocalTournamentsView.preload()}
-            onClick={() => setTab('tournaments')}
-          >
-            <span>{tr('Local Tournaments', 'Torneos locales')}</span>
-            <Show when={tournamentsCount() > 0}>
-              <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-elevated)] text-[var(--text-secondary)] tabular-nums">
-                {tournamentsCount()}
-              </span>
-            </Show>
-          </button>
+        <div
+          onPointerOver={() => void LocalTournamentsView.preload()}
+          onFocusIn={() => void LocalTournamentsView.preload()}
+        >
+          <DuPrettyTabs
+            size="sm"
+            ariaLabel={tr('Play modes', 'Modos de juego')}
+            options={playTabs()}
+            value={tab()}
+            onChange={setTab}
+          />
         </div>
 
         <Show when={tab() === 'sparring' && hasLiveSession()}>
-          <span class="text-[12px] text-[var(--text-muted)] tabular-nums truncate max-w-[260px]">
-            {customPositionTitle() ??
-              `${lang() === 'es' ? activeOpening().nameEs : activeOpening().nameEn}${activeOpening().eco ? ` · ${activeOpening().eco}` : ''}`}
-          </span>
+          <div class="flex items-center gap-1.5 text-[12px] text-[var(--text-muted)] tabular-nums truncate max-w-[280px]">
+            <Show when={activeOpening().eco && !customPositionTitle()}>
+              <DuTag tone="neutral" size="xs" mono>
+                {activeOpening().eco}
+              </DuTag>
+            </Show>
+            <span class="truncate">
+              {customPositionTitle() ?? (lang() === 'es' ? activeOpening().nameEs : activeOpening().nameEn)}
+            </span>
+          </div>
         </Show>
       </div>
 
@@ -900,14 +1041,19 @@ export function PlayModule() {
         fallback={
           <Suspense
             fallback={
-              <div
-                role="status"
-                aria-busy="true"
-                class="grid grid-cols-1 gap-4 lg:grid-cols-12"
-                aria-label={tr('Loading tournaments…', 'Cargando torneos…')}
-              >
-                <div class="content-box surface-container-low h-64 opacity-70 lg:col-span-4" />
-                <div class="content-box surface-container-low h-64 opacity-55 lg:col-span-8" />
+              <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <DuSkeletonReveal
+                  variant="card"
+                  rows={4}
+                  class="lg:col-span-4"
+                  ariaLabel={tr('Loading tournament builder…', 'Cargando configurador…')}
+                />
+                <DuSkeletonReveal
+                  variant="list"
+                  rows={4}
+                  class="lg:col-span-8"
+                  ariaLabel={tr('Loading tournaments…', 'Cargando torneos…')}
+                />
               </div>
             }
           >
@@ -919,9 +1065,9 @@ export function PlayModule() {
           </Suspense>
         }
       >
-        {/* QUICK GAME — LUSH 600px BOARD + UNIFIED TONAL STUDIO RAIL */}
+        {/* QUICK GAME — LUSH 600px INTERACTIVE BOARD + UNIFIED TONAL STUDIO RAIL */}
         <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-          {/* Left column: Opponent strip + Lush Chessboard + Player strip */}
+          {/* Left column: Opponent strip + Interactive Chessboard + Player strip */}
           <div class="flex flex-col items-center xl:col-span-7">
             <div
               class="flex w-full flex-col gap-2"
@@ -950,9 +1096,9 @@ export function PlayModule() {
                   <span class="truncate text-[13px] font-semibold text-[var(--text-primary)]">
                     {botLabel()}
                   </span>
-                  <span class="rounded-[6px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] tabular-nums shrink-0">
+                  <DuTag tone={engineBadgeTone()} size="xs" mono class="shrink-0">
                     {engineKind() === 'lc0' ? `${lc0Nodes()} ${tr('nodes', 'nodos')}` : `${botElo()} Elo`}
-                  </span>
+                  </DuTag>
                   <Show when={topCaptured()}>
                     <span
                       class="hidden sm:inline-flex items-center gap-1 text-[13px] leading-none tracking-[-0.08em] text-[var(--text-secondary)]"
@@ -960,9 +1106,11 @@ export function PlayModule() {
                     >
                       <span>{topCaptured()}</span>
                       <Show when={topAdv() > 0}>
-                        <span class="ml-0.5 text-[11px] font-semibold tracking-normal text-[var(--text-muted)] tabular-nums">
-                          +{topAdv()}
-                        </span>
+                        <DuRollingNumber
+                          value={topAdv()}
+                          prefix="+"
+                          class="ml-0.5 text-[11px] font-semibold tracking-normal text-[var(--text-muted)]"
+                        />
                       </Show>
                     </span>
                   </Show>
@@ -987,16 +1135,18 @@ export function PlayModule() {
                 </Show>
               </div>
 
-              <ChessboardSolid
-                fen={displayFen()}
-                orientation={playerColor()}
-                interactive={boardInteractive()}
-                movableColor={playerColor()}
-                lastMove={displayLastMove()}
-                arrows={hintArrows()}
-                onMove={(f, t, p) => void handleBoardMove(f, t, p)}
-                maxWidth={600}
-              />
+              <div ref={boardWrapEl} class="w-full">
+                <ChessboardSolid
+                  fen={displayFen()}
+                  orientation={playerColor()}
+                  interactive={boardInteractive()}
+                  movableColor={playerColor()}
+                  lastMove={displayLastMove()}
+                  arrows={hintArrows()}
+                  onMove={(f, t, p) => void handleBoardMove(f, t, p)}
+                  maxWidth={600}
+                />
+              </div>
 
               {/* Bottom Player Bar */}
               <div
@@ -1022,16 +1172,14 @@ export function PlayModule() {
                     {formatPlayerDisplayName(profile()?.displayName, lang())}
                   </span>
                   <Show when={active() && coachMode()}>
-                    <span
-                      class="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium shrink-0"
-                      style={{
-                        background: 'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))',
-                        color: 'var(--state-good)',
-                      }}
+                    <DuBadge
+                      tone="success"
+                      size="xs"
+                      icon={() => <ShieldCheck class="h-3 w-3" aria-hidden="true" />}
+                      class="shrink-0"
                     >
-                      <ShieldCheck class="h-3 w-3" aria-hidden="true" />
-                      <span>{tr('Coach', 'Coach')}</span>
-                    </span>
+                      {tr('Coach', 'Coach')}
+                    </DuBadge>
                   </Show>
                   <Show when={bottomCaptured()}>
                     <span
@@ -1040,26 +1188,26 @@ export function PlayModule() {
                     >
                       <span>{bottomCaptured()}</span>
                       <Show when={bottomAdv() > 0}>
-                        <span class="ml-0.5 text-[11px] font-semibold tracking-normal text-[var(--text-muted)] tabular-nums">
-                          +{bottomAdv()}
-                        </span>
+                        <DuRollingNumber
+                          value={bottomAdv()}
+                          prefix="+"
+                          class="ml-0.5 text-[11px] font-semibold tracking-normal text-[var(--text-muted)]"
+                        />
                       </Show>
                     </span>
                   </Show>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
-                  <Show when={!active() && !result()}>
-                    <span class="text-[11px] font-medium text-[var(--text-muted)]">
-                      {isPlayerTurnOnBoard()
-                        ? tr('Move any piece to start', 'Mueve una pieza para empezar')
-                        : tr('Press Start Game for White’s move', 'Pulsa Iniciar para que jueguen Blancas')}
-                    </span>
-                  </Show>
-                  <Show when={active() && !result() && bottomTurn() && timeControlId() === 'none'}>
-                    <span class="rounded-[6px] bg-[var(--dc-active-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
-                      {tr('Your turn', 'Tu turno')}
-                    </span>
-                  </Show>
+                  <DuSlotText
+                    text={statusSlotText()}
+                    class={`text-[11px] font-medium ${
+                      coachAlert()
+                        ? 'text-[var(--state-warn)]'
+                        : bottomTurn()
+                          ? 'text-[var(--text-primary)]'
+                          : 'text-[var(--text-muted)]'
+                    }`}
+                  />
                   <Show when={timeControlId() !== 'none'}>
                     <span
                       class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
@@ -1080,7 +1228,7 @@ export function PlayModule() {
             </div>
           </div>
 
-          {/* Right column: Pre-game = Setup + Quick Opening Starter; Live = Active Controls + Material + Coach + Move List */}
+          {/* Right column: Pre-game = Setup + Quick Opening Starter; Live = Active Controls + Coach + Move List */}
           <div
             class={`flex flex-col gap-3 xl:col-span-5 ${
               hasLiveSession() ? 'xl:h-[min(calc(100dvh-116px),692px)]' : ''
@@ -1100,42 +1248,58 @@ export function PlayModule() {
 
                 <div class="flex items-center gap-1.5 shrink-0">
                   <Show when={setupOpen()}>
-                    <button
-                      type="button"
-                      aria-pressed={skillPreset() === 'custom' ? 'true' : 'false'}
-                      onClick={() => selectSkillPreset(skillPreset() === 'custom' ? 'club' : 'custom')}
-                      class={`dc-tool-btn dc-tool-btn--compact ${
-                        skillPreset() === 'custom' ? 'dc-tool-btn--tonal' : ''
-                      }`}
-                      style={
-                        skillPreset() === 'custom'
-                          ? {
-                              background: 'var(--dc-active-soft)',
-                              'border-color': 'var(--dc-active-border)',
-                              color: 'var(--text-primary)',
-                            }
-                          : undefined
-                      }
-                    >
-                      <SlidersHorizontal class="h-3 w-3" aria-hidden="true" />
-                      <span>{tr('Custom', 'A medida')}</span>
-                    </button>
+                    <DuTooltip text={tr('Choose custom engine and exact Elo', 'Motor y Elo exacto')}>
+                      {(hintId) => (
+                        <button
+                          type="button"
+                          {...({ interestfor: hintId } as Record<string, string>)}
+                          aria-pressed={skillPreset() === 'custom' ? 'true' : 'false'}
+                          onClick={() => selectSkillPreset(skillPreset() === 'custom' ? 'club' : 'custom')}
+                          class={`dc-tool-btn dc-tool-btn--compact ${
+                            skillPreset() === 'custom' ? 'dc-tool-btn--tonal' : ''
+                          }`}
+                          style={
+                            skillPreset() === 'custom'
+                              ? {
+                                  background: 'var(--dc-active-soft)',
+                                  'border-color': 'var(--dc-active-border)',
+                                  color: 'var(--text-primary)',
+                                }
+                              : undefined
+                          }
+                        >
+                          <SlidersHorizontal class="h-3 w-3" aria-hidden="true" />
+                          <span>{tr('Custom', 'A medida')}</span>
+                        </button>
+                      )}
+                    </DuTooltip>
                   </Show>
                   <Show when={hasLiveSession()}>
-                    <button
-                      type="button"
-                      onClick={() => setSetupOpen((open) => !open)}
-                      class="dc-tool-btn dc-tool-btn--compact"
-                      aria-expanded={setupOpen() ? 'true' : 'false'}
+                    <DuTooltip
+                      text={
+                        setupOpen()
+                          ? tr('Collapse match setup', 'Ocultar configuración')
+                          : tr('Adjust opponent or time control', 'Ajustar rival o ritmo')
+                      }
                     >
-                      <span>{setupOpen() ? tr('Hide', 'Ocultar') : tr('Setup', 'Ajustes')}</span>
-                      <Show
-                        when={setupOpen()}
-                        fallback={<ChevronDown class="h-3.5 w-3.5" aria-hidden="true" />}
-                      >
-                        <ChevronUp class="h-3.5 w-3.5" aria-hidden="true" />
-                      </Show>
-                    </button>
+                      {(hintId) => (
+                        <button
+                          type="button"
+                          {...({ interestfor: hintId } as Record<string, string>)}
+                          onClick={() => setSetupOpen((open) => !open)}
+                          class="dc-tool-btn dc-tool-btn--compact"
+                          aria-expanded={setupOpen() ? 'true' : 'false'}
+                        >
+                          <span>{setupOpen() ? tr('Hide', 'Ocultar') : tr('Setup', 'Ajustes')}</span>
+                          <Show
+                            when={setupOpen()}
+                            fallback={<ChevronDown class="h-3.5 w-3.5" aria-hidden="true" />}
+                          >
+                            <ChevronUp class="h-3.5 w-3.5" aria-hidden="true" />
+                          </Show>
+                        </button>
+                      )}
+                    </DuTooltip>
                   </Show>
                 </div>
               </div>
@@ -1143,57 +1307,65 @@ export function PlayModule() {
               <Show
                 when={setupOpen()}
                 fallback={
-                  /* Compact Active-Game Controls */
+                  /* Compact Active-Game Controls with Tooltips, Async Hint & Hold-to-Resign */
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => startSparring()}
-                      class="dc-tool-btn dc-tool-btn--tonal"
-                    >
-                      <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{tr('New', 'Nueva')}</span>
-                    </button>
+                    <DuTooltip text={tr('Start a fresh rematch', 'Iniciar nueva partida')}>
+                      {(hintId) => (
+                        <button
+                          type="button"
+                          {...({ interestfor: hintId } as Record<string, string>)}
+                          onClick={() => startSparring()}
+                          class="dc-tool-btn dc-tool-btn--tonal"
+                        >
+                          <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tr('New', 'Nueva')}</span>
+                        </button>
+                      )}
+                    </DuTooltip>
+
                     <Show when={active() && !result() && !activeTournamentMatch()}>
-                      <button
-                        type="button"
-                        disabled={movesSan().length === 0 && !coachAlert()}
-                        onClick={handleTakeback}
-                        class="dc-tool-btn dc-tool-btn--tonal disabled:opacity-40"
-                        title={tr('Take back last move', 'Deshacer última jugada')}
-                      >
-                        <Undo2 class="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{tr('Undo', 'Deshacer')}</span>
-                      </button>
-                      <button
-                        type="button"
+                      <DuTooltip text={tr('Take back last move', 'Deshacer última jugada')}>
+                        {(hintId) => (
+                          <button
+                            type="button"
+                            {...({ interestfor: hintId } as Record<string, string>)}
+                            disabled={movesSan().length === 0 && !coachAlert()}
+                            onClick={handleTakeback}
+                            class="dc-tool-btn dc-tool-btn--tonal disabled:opacity-40"
+                          >
+                            <Undo2 class="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Undo', 'Deshacer')}</span>
+                          </button>
+                        )}
+                      </DuTooltip>
+
+                      <DuAsyncButton
+                        compact
                         disabled={
                           thinking() || hintLoading() || Boolean(coachAlert()) || !isPlayerTurnOnBoard()
                         }
-                        onClick={() => void handleRequestHint()}
-                        class="dc-tool-btn dc-tool-btn--tonal disabled:opacity-40"
+                        label={tr('Hint', 'Pista')}
+                        loadingLabel={tr('Thinking…', 'Pensando…')}
+                        successLabel={tr('Shown', 'Lista')}
                         title={tr('Show best move arrow', 'Mostrar flecha de mejor jugada')}
-                      >
-                        <Lightbulb class="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{hintLoading() ? '…' : tr('Hint', 'Pista')}</span>
-                      </button>
+                        icon={() => <Lightbulb class="h-3.5 w-3.5" aria-hidden="true" />}
+                        onAction={handleRequestHint}
+                        class="dc-tool-btn dc-tool-btn--tonal disabled:opacity-40"
+                      />
                     </Show>
+
                     <Show when={active() && !result()}>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          setResignOriginEl(e.currentTarget);
-                          setResignModalOpen(true);
-                        }}
-                        class="dc-tool-btn"
-                        style={{
-                          background: 'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
-                          color: 'var(--state-danger)',
-                        }}
-                      >
-                        <Flag class="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{tr('Resign', 'Rendirse')}</span>
-                      </button>
+                      <DuHoldButton
+                        compact
+                        holdDurationMs={750}
+                        label={tr('Hold: Resign', 'Mantén: Rendirse')}
+                        confirmedLabel={tr('Resigned', 'Rendido')}
+                        title={tr('Hold to resign the game', 'Mantén presionado para rendirte')}
+                        icon={() => <Flag class="h-3.5 w-3.5" aria-hidden="true" />}
+                        onConfirm={() => handleResignConfirm(boardWrapEl)}
+                      />
                     </Show>
+
                     <div class="ml-auto">
                       <DuSwitch checked={coachMode()} onChange={setCoachMode} label={tr('Coach', 'Coach')} />
                     </div>
@@ -1226,36 +1398,21 @@ export function PlayModule() {
                   </For>
                 </div>
 
-                {/* Optional Custom Engine & Strength */}
+                {/* Optional Custom Engine & Strength (DuPrettyChoice + DuMagneticSlider with snap detents) */}
                 <Show when={skillPreset() === 'custom'}>
                   <div class="dc-row-card space-y-2.5" style={{ padding: '12px' }}>
-                    <fieldset
-                      aria-label={tr('Opponent engine', 'Motor rival')}
-                      class="dc-toggle-group w-full grid grid-cols-3"
-                    >
-                      <For
-                        each={[
-                          { id: 'maia3' as const, label: 'Maia-3' },
-                          { id: 'stockfish' as const, label: 'Stockfish 19' },
-                          { id: 'lc0' as const, label: 'Lc0 GPU' },
-                        ]}
-                      >
-                        {(opt) => (
-                          <button
-                            type="button"
-                            class="dc-toggle-chip"
-                            data-active={engineKind() === opt.id ? 'true' : 'false'}
-                            aria-pressed={engineKind() === opt.id ? 'true' : 'false'}
-                            onClick={() => {
-                              setEngineKind(opt.id);
-                              if (opt.id === 'stockfish' && botElo() < 1320) setBotElo(1400);
-                            }}
-                          >
-                            {opt.label}
-                          </button>
-                        )}
-                      </For>
-                    </fieldset>
+                    <DuPrettyChoice
+                      compact
+                      ariaLabel={tr('Opponent engine', 'Motor rival')}
+                      options={engineChoiceOptions()}
+                      value={engineKind()}
+                      onChange={(eng) => {
+                        setEngineKind(eng);
+                        setBotLabel(eng === 'maia3' ? 'Maia-3' : eng === 'lc0' ? 'Lc0 GPU' : 'Stockfish 19');
+                        if (eng === 'stockfish' && botElo() < 1320) setBotElo(1400);
+                      }}
+                      class="w-full justify-between"
+                    />
 
                     <Show
                       when={engineKind() !== 'lc0'}
@@ -1265,6 +1422,7 @@ export function PlayModule() {
                           min={100}
                           max={2000}
                           step={100}
+                          snapPoints={[200, 400, 800, 1600]}
                           value={lc0Nodes()}
                           unit={tr('nodes', 'nodos')}
                           accentColor="var(--engine-lc0)"
@@ -1277,48 +1435,47 @@ export function PlayModule() {
                         min={engineKind() === 'stockfish' ? 1320 : 600}
                         max={engineKind() === 'stockfish' ? 3190 : 2600}
                         step={50}
+                        snapPoints={
+                          engineKind() === 'stockfish' ? [1500, 2000, 2500, 3000] : [1000, 1400, 1800, 2200]
+                        }
                         value={botElo()}
                         unit="Elo"
+                        accentColor={engineKind() === 'stockfish' ? 'var(--engine-sf)' : 'var(--engine-maia)'}
                         onChange={setBotElo}
                       />
                     </Show>
                   </div>
                 </Show>
 
-                {/* Time Control Segmented Chips — 5-col single row on BOTH desktop and mobile */}
-                <div class="space-y-1.5">
-                  <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
-                    {tr('Time control', 'Ritmo de juego')}
-                  </span>
-                  <fieldset
-                    aria-label={tr('Time control', 'Ritmo de juego')}
-                    class="grid grid-cols-5 gap-1 border-0 m-0 p-0 min-w-0"
-                  >
-                    <For each={TIME_CONTROLS}>
-                      {(tc) => {
-                        const selected = () => timeControlId() === tc.id;
-                        return (
-                          <button
-                            type="button"
-                            data-active={selected() ? 'true' : 'false'}
-                            aria-pressed={selected() ? 'true' : 'false'}
-                            onClick={() => setTimeControlId(tc.id)}
-                            class="dc-row-card flex flex-col items-center justify-center gap-0.5 cursor-pointer"
-                            style={{ padding: '6px 4px' }}
-                          >
-                            <span class="text-[12px] font-semibold text-[var(--text-primary)] tabular-nums leading-tight flex items-center">
-                              <Show when={tc.id !== 'none'} fallback={<InfinityIcon class="h-3.5 w-3.5" />}>
-                                {tc.code}
-                              </Show>
-                            </span>
-                            <span class="text-[10px] text-[var(--text-muted)] leading-tight truncate max-w-full">
-                              {lang() === 'es' ? tc.tagEs : tc.tagEn}
-                            </span>
-                          </button>
-                        );
-                      }}
-                    </For>
-                  </fieldset>
+                {/* Time Control + Starting Opening Selector */}
+                <div class="space-y-2">
+                  <div class="space-y-1.5">
+                    <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
+                      {tr('Time control', 'Ritmo de juego')}
+                    </span>
+                    <DuPrettyChoice
+                      compact
+                      ariaLabel={tr('Time control', 'Ritmo de juego')}
+                      options={timeControlChoices()}
+                      value={timeControlId()}
+                      onChange={setTimeControlId}
+                      class="w-full justify-between"
+                    />
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
+                      {tr('Starting position', 'Posición inicial')}
+                    </span>
+                    <DuPrettySelect
+                      compact
+                      ariaLabel={tr('Starting position', 'Posición inicial')}
+                      options={openingSelectOptions()}
+                      value={presetId()}
+                      onChange={handleSelectOpeningPreset}
+                      class="w-full"
+                    />
+                  </div>
                 </div>
 
                 {/* Play As + Coach Switch */}
@@ -1327,32 +1484,13 @@ export function PlayModule() {
                     <span class="text-[11.5px] font-medium text-[var(--text-secondary)]">
                       {tr('Side', 'Color')}
                     </span>
-                    <fieldset aria-label={tr('Your piece color', 'Tu color')} class="dc-toggle-group">
-                      <For each={sideOptions()}>
-                        {(opt) => {
-                          const selected = () => playerColor() === opt.id;
-                          return (
-                            <button
-                              type="button"
-                              class="dc-toggle-chip"
-                              data-active={selected() ? 'true' : 'false'}
-                              aria-pressed={selected() ? 'true' : 'false'}
-                              onClick={() => setPlayerColor(opt.id)}
-                            >
-                              <span
-                                class="inline-block h-2 w-2 rounded-full shrink-0"
-                                style={{
-                                  background: opt.id === 'white' ? '#f4f2ec' : '#1e2127',
-                                  border: SIDE_DOT_BORDER,
-                                }}
-                                aria-hidden="true"
-                              />
-                              <span>{opt.label}</span>
-                            </button>
-                          );
-                        }}
-                      </For>
-                    </fieldset>
+                    <DuPrettyChoice
+                      compact
+                      ariaLabel={tr('Your piece color', 'Tu color')}
+                      options={sideChoices()}
+                      value={playerColor()}
+                      onChange={setPlayerColor}
+                    />
                   </div>
 
                   <DuSwitch
@@ -1363,11 +1501,11 @@ export function PlayModule() {
                 </div>
 
                 {/* Balanced Full-Width Primary CTA Row */}
-                <div class="flex items-center gap-2 pt-0.5">
+                <div class="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
                     type="button"
                     onClick={() => startSparring()}
-                    class="style-7 slim rounded primary-container on-primary-container-text flex-1 justify-center"
+                    class="style-7 slim rounded primary-container on-primary-container-text animation-spring-pop anim-ripple flex-1 justify-center"
                     style={{ 'min-block-size': '36px' }}
                   >
                     <Play class="h-3.5 w-3.5" aria-hidden="true" />
@@ -1376,29 +1514,21 @@ export function PlayModule() {
                     </span>
                   </button>
                   <Show when={active() && !result()}>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        setResignOriginEl(e.currentTarget);
-                        setResignModalOpen(true);
-                      }}
-                      class="dc-tool-btn"
-                      style={{
-                        'block-size': '36px',
-                        padding: '0 12px',
-                        background: 'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
-                        color: 'var(--state-danger)',
-                      }}
-                    >
-                      <Flag class="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{tr('Resign', 'Rendirse')}</span>
-                    </button>
+                    <DuHoldButton
+                      compact
+                      holdDurationMs={750}
+                      label={tr('Hold: Resign', 'Mantén: Rendirse')}
+                      confirmedLabel={tr('Resigned', 'Rendido')}
+                      title={tr('Hold to resign the game', 'Mantén presionado para rendirte')}
+                      icon={() => <Flag class="h-3.5 w-3.5" aria-hidden="true" />}
+                      onConfirm={() => handleResignConfirm(boardWrapEl)}
+                    />
                   </Show>
                 </div>
               </Show>
             </section>
 
-            {/* BEFORE GAME STARTS -> Calm 1-Click Quick Opening Starter (clean .dc-list-row, zero repeated buttons) */}
+            {/* BEFORE GAME STARTS -> Calm 1-Click Quick Opening Starter */}
             <Show
               when={hasLiveSession()}
               fallback={
@@ -1431,9 +1561,9 @@ export function PlayModule() {
                                 {lang() === 'es' ? opening.nameEs : opening.nameEn}
                               </span>
                               <Show when={opening.eco}>
-                                <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                                <DuTag tone="neutral" size="xs" mono>
                                   {opening.eco}
-                                </span>
+                                </DuTag>
                               </Show>
                             </div>
                             <div
@@ -1465,6 +1595,7 @@ export function PlayModule() {
               <Show when={coachAlert()}>
                 {(alert) => (
                   <div
+                    ref={coachAlertEl}
                     class="rounded-[12px] p-3.5 space-y-2.5 shrink-0"
                     style={{
                       background: 'color-mix(in oklab, var(--state-warn) 10%, var(--bg-surface))',
@@ -1479,8 +1610,11 @@ export function PlayModule() {
                         aria-hidden="true"
                       />
                       <div class="min-w-0">
-                        <div class="text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums">
-                          {tr(`Coach Hint (−${alert().cpDrop} cp)`, `Aviso Coach (−${alert().cpDrop} cp)`)}
+                        <div class="flex flex-wrap items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums">
+                          <span>{tr('Coach Blunder Alert', 'Aviso táctico del Coach')}</span>
+                          <DuBadge tone="warning" size="xs" mono>
+                            −{alert().cpDrop} cp
+                          </DuBadge>
                         </div>
                         <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 m-0">{alert().advice}</p>
                       </div>
@@ -1494,7 +1628,7 @@ export function PlayModule() {
                           setPendingLastMove(null);
                           setHintArrows([]);
                         }}
-                        class="style-7 slim rounded primary-container on-primary-container-text"
+                        class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
                       >
                         {tr('Take back', 'Reconsiderar')}
                       </button>
@@ -1532,6 +1666,7 @@ export function PlayModule() {
               <Show when={result()}>
                 {(res) => (
                   <div
+                    ref={resultCardEl}
                     class="content-box surface-container-low shrink-0"
                     style={{
                       padding: '14px',
@@ -1540,8 +1675,31 @@ export function PlayModule() {
                     }}
                     aria-live="polite"
                   >
-                    <div class="text-[13px] font-semibold text-[var(--text-primary)] tabular-nums">
-                      {tr('Game over:', 'Partida finalizada:')} {res()} · {resultReason()}
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)] tabular-nums">
+                        <DuBadge
+                          tone={
+                            playerWon() === true ? 'success' : playerWon() === false ? 'danger' : 'primary'
+                          }
+                          size="xs"
+                          mono
+                        >
+                          {res()}
+                        </DuBadge>
+                        <span>{resultReason()}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          setSummaryOriginEl(e.currentTarget);
+                          setSummaryVariant('radial-origin');
+                          setSummaryModalOpen(true);
+                        }}
+                        class="dc-tool-btn dc-tool-btn--compact"
+                      >
+                        <Trophy class="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{tr('Summary', 'Resumen')}</span>
+                      </button>
                     </div>
                     <div class="flex flex-wrap items-center gap-2">
                       <button
@@ -1554,7 +1712,7 @@ export function PlayModule() {
                             autoReview: true,
                           })
                         }
-                        class="style-7 slim rounded primary-container on-primary-container-text"
+                        class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
                       >
                         <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Analyze Game', 'Analizar partida')}</span>
@@ -1586,48 +1744,57 @@ export function PlayModule() {
                       {tr('Move List', 'Planilla de jugadas')}
                     </span>
                     <Show when={movesSan().length > 0}>
-                      <span class="rounded-[6px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
-                        {Math.ceil(movesSan().length / 2)} {tr('moves', 'jug.')}
-                      </span>
+                      <DuTag tone="neutral" size="xs" mono>
+                        <DuRollingNumber value={fullMoveCount()} suffix={moveCountSuffix()} />
+                      </DuTag>
                     </Show>
                   </div>
 
                   <Show when={movesSan().length > 0}>
                     <div class="flex items-center gap-1">
-                      <DuIconSwapButton
-                        icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
-                        label="PGN"
-                        swappedLabel={tr('Copied', 'Copiado')}
-                        title={tr('Copy PGN', 'Copiar PGN')}
-                        class="dc-tool-btn dc-tool-btn--compact"
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(currentPgn());
-                          } catch {
-                            // ignore clipboard permission error
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openInAnalysis({
-                            pgn: currentPgn(),
-                            gameId: savedGameId() ?? undefined,
-                            title: `vs ${botLabel()}`,
-                            newTab: true,
-                          })
-                        }
-                        class="dc-tool-btn dc-tool-btn--compact"
-                      >
-                        <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{tr('Analyze', 'Analizar')}</span>
-                      </button>
+                      <DuTooltip text={tr('Copy game PGN', 'Copiar PGN de la partida')}>
+                        {(hintId) => (
+                          <DuIconSwapButton
+                            interestFor={hintId}
+                            icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
+                            label="PGN"
+                            swappedLabel={tr('Copied', 'Copiado')}
+                            class="dc-tool-btn dc-tool-btn--compact"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(currentPgn());
+                              } catch {
+                                // ignore clipboard permission error
+                              }
+                            }}
+                          />
+                        )}
+                      </DuTooltip>
+                      <DuTooltip text={tr('Open this game in Analyze', 'Abrir partida en Analizar')}>
+                        {(hintId) => (
+                          <button
+                            type="button"
+                            {...({ interestfor: hintId } as Record<string, string>)}
+                            onClick={() =>
+                              openInAnalysis({
+                                pgn: currentPgn(),
+                                gameId: savedGameId() ?? undefined,
+                                title: `vs ${botLabel()}`,
+                                newTab: true,
+                              })
+                            }
+                            class="dc-tool-btn dc-tool-btn--compact"
+                          >
+                            <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Analyze', 'Analizar')}</span>
+                          </button>
+                        )}
+                      </DuTooltip>
                     </div>
                   </Show>
                 </div>
 
-                {/* Captured Material Summary Bar (appears as soon as pieces are traded) */}
+                {/* Captured Material Summary Bar */}
                 <Show when={material().capturedByWhite || material().capturedByBlack}>
                   <div
                     class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-[var(--bg-elevated)]/40 text-[12px] text-[var(--text-secondary)] shrink-0"
@@ -1641,9 +1808,11 @@ export function PlayModule() {
                       />
                       <span class="tracking-[-0.06em] truncate">{material().capturedByWhite || '—'}</span>
                       <Show when={material().whiteAdvantage > 0}>
-                        <span class="text-[11px] font-semibold text-[var(--text-primary)] tabular-nums">
-                          +{material().whiteAdvantage}
-                        </span>
+                        <DuRollingNumber
+                          value={material().whiteAdvantage}
+                          prefix="+"
+                          class="text-[11px] font-semibold text-[var(--text-primary)]"
+                        />
                       </Show>
                     </div>
                     <div class="flex items-center gap-1.5 min-w-0">
@@ -1654,9 +1823,11 @@ export function PlayModule() {
                       />
                       <span class="tracking-[-0.06em] truncate">{material().capturedByBlack || '—'}</span>
                       <Show when={material().whiteAdvantage < 0}>
-                        <span class="text-[11px] font-semibold text-[var(--text-primary)] tabular-nums">
-                          +{Math.abs(material().whiteAdvantage)}
-                        </span>
+                        <DuRollingNumber
+                          value={Math.abs(material().whiteAdvantage)}
+                          prefix="+"
+                          class="text-[11px] font-semibold text-[var(--text-primary)]"
+                        />
                       </Show>
                     </div>
                   </div>
@@ -1745,47 +1916,77 @@ export function PlayModule() {
         </div>
       </Show>
 
-      {/* Danger-pop Resign confirm */}
+      {/* Post-Game Summary Modal (liquid-goo / radial-origin) */}
       <DuModal
-        open={resignModalOpen()}
-        onClose={() => setResignModalOpen(false)}
-        originEl={resignOriginEl()}
-        variant="danger-pop"
+        open={summaryModalOpen()}
+        onClose={() => setSummaryModalOpen(false)}
+        originEl={summaryOriginEl()}
+        variant={summaryVariant()}
         size="mini"
-        title={tr('Confirm resignation', 'Confirmar abandono')}
+        title={tr('Match summary', 'Resumen de partida')}
       >
         <div class="d2-confirm-dialog">
-          <div class="d2-confirm-copy">
-            <h2 class="title-large on-surface-text">{tr('Resign this game?', '¿Confirmas rendirte?')}</h2>
+          <div class="d2-confirm-copy space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <DuBadge
+                  tone={playerWon() === true ? 'success' : playerWon() === false ? 'danger' : 'primary'}
+                  size="sm"
+                  mono
+                >
+                  {result() ?? '*'}
+                </DuBadge>
+                <span class="body-small outline-text">{resultReason()}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSummaryModalOpen(false)}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+                aria-label={tr('Close summary', 'Cerrar resumen')}
+              >
+                <X class="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            <h2 class="title-large on-surface-text">
+              {playerWon() === true
+                ? tr('Victory!', '¡Victoria!')
+                : playerWon() === false
+                  ? tr('Game over', 'Partida finalizada')
+                  : tr('Draw agreed', 'Tablas')}
+            </h2>
             <p class="body-medium on-surface-variant-text">
-              {tr(
-                'Your game will be saved locally so you can review it anytime in Analyze.',
-                'La partida se guardará localmente para revisarla después en Analizar.'
-              )}
+              {tr('vs', 'vs')} {botLabel()} ({engineKind() === 'lc0' ? `${lc0Nodes()}n` : `${botElo()} Elo`})
+              · <DuRollingNumber value={fullMoveCount()} suffix={moveCountSuffix()} />.{' '}
+              {tr('Saved locally for full engine review.', 'Guardada localmente para análisis completo.')}
             </p>
           </div>
           <div class="d2-confirm-actions">
             <button
               type="button"
-              onClick={() => setResignModalOpen(false)}
+              onClick={() => {
+                setSummaryModalOpen(false);
+                startSparring();
+              }}
               class="style-7 slim rounded surface-container"
             >
-              {tr('Keep playing', 'Seguir jugando')}
+              <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr('Rematch', 'Revancha')}</span>
             </button>
             <button
               type="button"
               onClick={() => {
-                setResignModalOpen(false);
-                void finishGame(
-                  playerColor() === 'white' ? '0-1' : '1-0',
-                  tr('Resignation', 'Abandono'),
-                  movesSan(),
-                  baseFen()
-                );
+                setSummaryModalOpen(false);
+                openInAnalysis({
+                  pgn: currentPgn(),
+                  gameId: savedGameId() ?? undefined,
+                  title: `vs ${botLabel()}`,
+                  autoReview: true,
+                });
               }}
-              class="style-7 slim rounded error-container on-error-container-text d2-danger-btn"
+              class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
             >
-              {tr('Resign', 'Rendirse')}
+              <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr('Analyze Game', 'Analizar partida')}</span>
             </button>
           </div>
         </div>

@@ -1588,4 +1588,86 @@ describe('Performance & Caching Invariants (SQLite Pragmas, Cache-Control, Compr
     expect(JSON.parse(maia2.body).inferenceMs).toBe(0);
     expect(JSON.parse(maia2.body).bestMoveUci).toBe(JSON.parse(maia1.body).bestMoveUci);
   }, 25000);
+
+  it('persists bespoke board styling, split piece sets, and individual per-piece overrides in SQLite', async () => {
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: {
+        customLightSquare: '#F4EFE4',
+        customDarkSquare: '#1F3A5F',
+        boardTexture: 'hatch',
+        boardFrame: 'classic',
+        highlightStyle: 'emerald',
+        whitePieceSet: 'bauhaus',
+        blackPieceSet: 'inkbit',
+        pieceScale: 106,
+        pieceShadow: 'crisp',
+        whitePieceTint: 'gold',
+        blackPieceTint: 'navy',
+        pieceOverrides: {
+          wQ: { set: 'pixel', tint: 'rose', scale: 112 },
+          bN: { set: 'riohacha', scale: 92 },
+        },
+      },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    const updated = JSON.parse(patchRes.body);
+    expect(updated.customLightSquare).toBe('#f4efe4');
+    expect(updated.customDarkSquare).toBe('#1f3a5f');
+    expect(updated.boardTexture).toBe('hatch');
+    expect(updated.boardFrame).toBe('classic');
+    expect(updated.highlightStyle).toBe('emerald');
+    expect(updated.whitePieceSet).toBe('bauhaus');
+    expect(updated.blackPieceSet).toBe('inkbit');
+    expect(updated.pieceScale).toBe(106);
+    expect(updated.pieceShadow).toBe('crisp');
+    expect(updated.whitePieceTint).toBe('gold');
+    expect(updated.blackPieceTint).toBe('navy');
+    expect(updated.pieceOverrides).toEqual({
+      wQ: { set: 'pixel', tint: 'rose', scale: 112 },
+      bN: { set: 'riohacha', scale: 92 },
+    });
+
+    const getRes = await app.inject({ method: 'GET', url: '/api/profile' });
+    expect(getRes.statusCode).toBe(200);
+    expect(JSON.parse(getRes.body).pieceOverrides.wQ).toEqual({ set: 'pixel', tint: 'rose', scale: 112 });
+
+    // Validation rejects malformed hex colors & out-of-range scales cleanly
+    const badHex = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { customLightSquare: 'red' },
+    });
+    expect(badHex.statusCode).toBe(400);
+
+    const badScale = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { pieceScale: 250 },
+    });
+    expect(badScale.statusCode).toBe(400);
+
+    // Clean reset back to defaults
+    const resetRes = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: {
+        customLightSquare: null,
+        customDarkSquare: null,
+        boardTexture: 'theme',
+        boardFrame: 'subtle',
+        highlightStyle: 'amber',
+        whitePieceSet: null,
+        blackPieceSet: null,
+        pieceScale: 100,
+        pieceShadow: 'theme',
+        whitePieceTint: 'none',
+        blackPieceTint: 'none',
+        pieceOverrides: {},
+      },
+    });
+    expect(resetRes.statusCode).toBe(200);
+    expect(JSON.parse(resetRes.body).pieceOverrides).toEqual({});
+  });
 });

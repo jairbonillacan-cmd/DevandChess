@@ -1,10 +1,11 @@
-import type { BoardAnimMs, BoardCoords, BoardRadius, BoardTheme, PieceSet } from '@escaque/shared';
+import type { BoardAnimMs, BoardCoords, BoardRadius, BoardTheme, PieceSet, PieceSlot } from '@escaque/shared';
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
 import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { normalizeBoardTheme, normalizePieceSet, pieceSvgUrl } from '../../lib/boardPrefs';
+import { resolvePieceVisual } from '../../lib/boardAppearanceCss';
+import { normalizeBoardTheme, normalizePieceSet } from '../../lib/boardPrefs';
 import { computeLegalDests, getCachedPositionInfo, isPromotionMoveCached } from '../../lib/chessCache';
 import { lang, tr } from '../../lib/i18n';
 import { boardPrefs } from '../../store/appStore';
@@ -54,6 +55,7 @@ const PROMO_PIECES = [
 export function ChessboardSolid(props: ChessboardSolidProps) {
   let containerEl: HTMLDivElement | undefined;
   let cgApi: Api | null = null;
+  let canEverInteractFlag = false;
   let latestShapes: DrawShape[] = [];
   let boundsReady = false;
   let drawSyncRafId = 0;
@@ -109,11 +111,35 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
   const movableColor = () => (props.movableColor === undefined ? 'both' : props.movableColor);
   const maxWidth = () => props.maxWidth ?? 580;
 
+  const restoreBoardPosition = () => {
+    const api = cgApi;
+    if (!api) return;
+    const fen = props.fen;
+    const interactive = isInteractive();
+    const info = getCachedPositionInfo(fen);
+    api.set({
+      fen,
+      turnColor: info.turnColor,
+      check: info.inCheck,
+      movable: {
+        free: false,
+        color: interactive ? (movableColor() ?? undefined) : undefined,
+        dests: interactive ? computeLegalDests(fen) : new Map(),
+        showDests: interactive && activeShowDests(),
+      },
+    });
+  };
+
   onMount(() => {
     if (!containerEl) return;
 
     const initialInfo = getCachedPositionInfo(props.fen);
     const interactive = isInteractive();
+    // CRITICAL Chessground invariant: `bindBoard`/`bindDocument` (and `toggleOrientation` -> `redrawAll`)
+    // skip attaching pointer/drag listeners whenever `state.viewOnly === true`.
+    // Keep `viewOnly: false` permanently on any board that can interact, and gate moves via
+    // `draggable.enabled`, `selectable.enabled`, `movable.color`, `movable.dests`, and `.manipulable`.
+    canEverInteractFlag = interactive || Boolean(props.onMove) || Boolean(props.onSquareClick);
 
     const api = Chessground(containerEl, {
       fen: props.fen,
@@ -121,7 +147,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       coordinates: activeBoardCoords() !== 'hidden',
       turnColor: initialInfo.turnColor,
       check: initialInfo.inCheck,
-      viewOnly: !interactive && !props.onSquareClick,
+      viewOnly: !canEverInteractFlag,
       highlight: { lastMove: activeShowLastMove(), check: true },
       animation: { enabled: activeAnimMs() > 0, duration: activeAnimMs() },
       draggable: { enabled: interactive, showGhost: true },
@@ -163,6 +189,9 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     });
 
     cgApi = api;
+    containerEl
+      .querySelector('.cg-wrap')
+      ?.classList.toggle('manipulable', interactive || Boolean(props.onSquareClick));
 
     let rafId = 0;
     const scheduleRedraw = () => {
@@ -182,6 +211,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && pendingPromo()) {
         setPendingPromo(null);
+        restoreBoardPosition();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -212,15 +242,16 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     const hasSquareClick = Boolean(props.onSquareClick);
 
     const info = getCachedPositionInfo(fen);
+    const manipulable = interactive || hasSquareClick;
 
     api.set({
       fen,
       turnColor: info.turnColor,
       check: info.inCheck,
-      viewOnly: !interactive && !hasSquareClick,
+      viewOnly: !canEverInteractFlag,
       lastMove: last ? [last[0] as Key, last[1] as Key] : undefined,
       draggable: { enabled: interactive, showGhost: true },
-      selectable: { enabled: interactive || hasSquareClick },
+      selectable: { enabled: manipulable },
       movable: {
         free: false,
         color: interactive ? (movColor ?? undefined) : undefined,
@@ -229,6 +260,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       },
       ...(!hasNonZeroBounds() ? { drawable: { autoShapes: [] } } : {}),
     });
+    containerEl?.querySelector('.cg-wrap')?.classList.toggle('manipulable', manipulable);
   });
 
   // Effect 2: Board orientation & visual preferences — zero chess.js allocation
@@ -247,6 +279,9 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       highlight: { lastMove: showLast, check: true },
       animation: { enabled: animMs > 0, duration: animMs },
     });
+    containerEl
+      ?.querySelector('.cg-wrap')
+      ?.classList.toggle('manipulable', isInteractive() || Boolean(props.onSquareClick));
   });
 
   // Effect 3: Engine arrows & square highlights — 60fps updates without recomputing legal dests or NaN SVGs
@@ -315,6 +350,8 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
                   <For each={PROMO_PIECES}>
                     {(item) => {
                       const label = () => (lang() === 'es' ? item.labelEs : item.labelEn);
+                      const slot = () => `${promo().color}${item.svgKey}` as PieceSlot;
+                      const visual = () => resolvePieceVisual(boardPrefs(), slot(), props.pieceSet);
                       return (
                         <button
                           type="button"
@@ -323,9 +360,10 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
                           style={{ padding: '8px 6px' }}
                         >
                           <img
-                            src={pieceSvgUrl(activePieceSet(), `${promo().color}${item.svgKey}`)}
+                            src={visual().src}
                             alt={label()}
-                            class="h-9 w-9 object-contain"
+                            class={`h-9 w-9 object-contain ${visual().isPixel ? '[image-rendering:pixelated]' : ''}`}
+                            style={{ filter: visual().filter || undefined }}
                           />
                           <span class="label-small outline-text">{label()}</span>
                         </button>
@@ -335,7 +373,10 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setPendingPromo(null)}
+                  onClick={() => {
+                    setPendingPromo(null);
+                    restoreBoardPosition();
+                  }}
                   class="dc-tool-btn dc-tool-btn--tonal w-full justify-center"
                 >
                   {tr('Cancel', 'Cancelar')}

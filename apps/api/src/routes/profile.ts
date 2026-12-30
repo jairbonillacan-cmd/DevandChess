@@ -2,19 +2,34 @@ import {
   APP_LANGUAGES,
   BOARD_ANIM_MS_OPTIONS,
   BOARD_COORDS_OPTIONS,
+  BOARD_FRAME_OPTIONS,
+  BOARD_HIGHLIGHT_OPTIONS,
   BOARD_RADIUS_OPTIONS,
+  BOARD_TEXTURE_OPTIONS,
   BOARD_THEMES,
   type BoardPreferences,
   isBoardAnimMs,
   isBoardCoords,
+  isBoardFrame,
+  isBoardHighlightStyle,
   isBoardRadius,
+  isBoardTexture,
+  isHexColor,
   isLanguage,
   isPieceSet,
+  isPieceShadow,
+  isPieceTint,
   type LlmProvider,
   type NotationStyle,
   normalizeBoardPreferences,
   normalizeBoardTheme,
+  normalizePieceOverrides,
+  normalizePieceScale,
+  PIECE_SCALE_MAX,
+  PIECE_SCALE_MIN,
   PIECE_SETS,
+  PIECE_SHADOW_OPTIONS,
+  PIECE_TINT_OPTIONS,
   resolveBoardTheme,
   type UiTheme,
   type UserProfile,
@@ -78,6 +93,18 @@ function mapProfile(row: Record<string, unknown>): UserProfile {
     boardRadius: prefs.boardRadius,
     showDestinations: prefs.showDestinations,
     showLastMove: prefs.showLastMove,
+    customLightSquare: prefs.customLightSquare,
+    customDarkSquare: prefs.customDarkSquare,
+    boardTexture: prefs.boardTexture,
+    boardFrame: prefs.boardFrame,
+    highlightStyle: prefs.highlightStyle,
+    whitePieceSet: prefs.whitePieceSet,
+    blackPieceSet: prefs.blackPieceSet,
+    pieceScale: prefs.pieceScale,
+    pieceShadow: prefs.pieceShadow,
+    whitePieceTint: prefs.whitePieceTint,
+    blackPieceTint: prefs.blackPieceTint,
+    pieceOverrides: prefs.pieceOverrides,
     uiTheme: String(row.ui_theme) as UiTheme,
     soundEnabled: prefs.soundEnabled,
     lichessUsername: String(row.lichess_username ?? ''),
@@ -122,6 +149,18 @@ export async function registerProfileRoutes(app: FastifyInstance): Promise<void>
       showLastMove: current.showLastMove,
       soundEnabled: current.soundEnabled,
       language: current.language,
+      customLightSquare: current.customLightSquare,
+      customDarkSquare: current.customDarkSquare,
+      boardTexture: current.boardTexture,
+      boardFrame: current.boardFrame,
+      highlightStyle: current.highlightStyle,
+      whitePieceSet: current.whitePieceSet,
+      blackPieceSet: current.blackPieceSet,
+      pieceScale: current.pieceScale,
+      pieceShadow: current.pieceShadow,
+      whitePieceTint: current.whitePieceTint,
+      blackPieceTint: current.blackPieceTint,
+      pieceOverrides: { ...current.pieceOverrides },
     };
     let prefsDirty = false;
 
@@ -241,6 +280,181 @@ export async function registerProfileRoutes(app: FastifyInstance): Promise<void>
         return sendApiError(reply, 400, 'INVALID_ARGS', 'soundEnabled debe ser booleano.');
       }
       nextPrefs.soundEnabled = body.soundEnabled;
+      prefsDirty = true;
+    }
+
+    if (body.customLightSquare !== undefined) {
+      if (body.customLightSquare === null || body.customLightSquare === '') {
+        nextPrefs.customLightSquare = null;
+      } else if (isHexColor(body.customLightSquare)) {
+        nextPrefs.customLightSquare = body.customLightSquare.trim().toLowerCase();
+      } else {
+        return sendApiError(reply, 400, 'INVALID_ARGS', 'customLightSquare must be #rrggbb or null.');
+      }
+      prefsDirty = true;
+    }
+
+    if (body.customDarkSquare !== undefined) {
+      if (body.customDarkSquare === null || body.customDarkSquare === '') {
+        nextPrefs.customDarkSquare = null;
+      } else if (isHexColor(body.customDarkSquare)) {
+        nextPrefs.customDarkSquare = body.customDarkSquare.trim().toLowerCase();
+      } else {
+        return sendApiError(reply, 400, 'INVALID_ARGS', 'customDarkSquare must be #rrggbb or null.');
+      }
+      prefsDirty = true;
+    }
+
+    if (body.boardTexture !== undefined) {
+      const normalized =
+        typeof body.boardTexture === 'string' ? body.boardTexture.trim().toLowerCase() : body.boardTexture;
+      if (!isBoardTexture(normalized)) {
+        return sendApiError(
+          reply,
+          400,
+          'INVALID_ARGS',
+          `Invalid boardTexture. Allowed: ${BOARD_TEXTURE_OPTIONS.join(', ')}.`
+        );
+      }
+      nextPrefs.boardTexture = normalized;
+      prefsDirty = true;
+    }
+
+    if (body.boardFrame !== undefined) {
+      const normalized =
+        typeof body.boardFrame === 'string' ? body.boardFrame.trim().toLowerCase() : body.boardFrame;
+      if (!isBoardFrame(normalized)) {
+        return sendApiError(
+          reply,
+          400,
+          'INVALID_ARGS',
+          `Invalid boardFrame. Allowed: ${BOARD_FRAME_OPTIONS.join(', ')}.`
+        );
+      }
+      nextPrefs.boardFrame = normalized;
+      prefsDirty = true;
+    }
+
+    if (body.highlightStyle !== undefined) {
+      const normalized =
+        typeof body.highlightStyle === 'string'
+          ? body.highlightStyle.trim().toLowerCase()
+          : body.highlightStyle;
+      if (!isBoardHighlightStyle(normalized)) {
+        return sendApiError(
+          reply,
+          400,
+          'INVALID_ARGS',
+          `Invalid highlightStyle. Allowed: ${BOARD_HIGHLIGHT_OPTIONS.join(', ')}.`
+        );
+      }
+      nextPrefs.highlightStyle = normalized;
+      prefsDirty = true;
+    }
+
+    if (body.whitePieceSet !== undefined) {
+      if (body.whitePieceSet === null || body.whitePieceSet === '') {
+        nextPrefs.whitePieceSet = null;
+      } else {
+        const normalized =
+          typeof body.whitePieceSet === 'string'
+            ? body.whitePieceSet.trim().toLowerCase()
+            : body.whitePieceSet;
+        if (!isPieceSet(normalized)) {
+          return sendApiError(reply, 400, 'INVALID_ARGS', 'Invalid whitePieceSet.');
+        }
+        nextPrefs.whitePieceSet = normalized;
+      }
+      prefsDirty = true;
+    }
+
+    if (body.blackPieceSet !== undefined) {
+      if (body.blackPieceSet === null || body.blackPieceSet === '') {
+        nextPrefs.blackPieceSet = null;
+      } else {
+        const normalized =
+          typeof body.blackPieceSet === 'string'
+            ? body.blackPieceSet.trim().toLowerCase()
+            : body.blackPieceSet;
+        if (!isPieceSet(normalized)) {
+          return sendApiError(reply, 400, 'INVALID_ARGS', 'Invalid blackPieceSet.');
+        }
+        nextPrefs.blackPieceSet = normalized;
+      }
+      prefsDirty = true;
+    }
+
+    if (body.pieceScale !== undefined) {
+      const num = Number(body.pieceScale);
+      if (!Number.isFinite(num) || num < PIECE_SCALE_MIN || num > PIECE_SCALE_MAX) {
+        return sendApiError(
+          reply,
+          400,
+          'INVALID_ARGS',
+          `pieceScale must be between ${PIECE_SCALE_MIN} and ${PIECE_SCALE_MAX}.`
+        );
+      }
+      nextPrefs.pieceScale = normalizePieceScale(num, 100);
+      prefsDirty = true;
+    }
+
+    if (body.pieceShadow !== undefined) {
+      const normalized =
+        typeof body.pieceShadow === 'string' ? body.pieceShadow.trim().toLowerCase() : body.pieceShadow;
+      if (!isPieceShadow(normalized)) {
+        return sendApiError(
+          reply,
+          400,
+          'INVALID_ARGS',
+          `Invalid pieceShadow. Allowed: ${PIECE_SHADOW_OPTIONS.join(', ')}.`
+        );
+      }
+      nextPrefs.pieceShadow = normalized;
+      prefsDirty = true;
+    }
+
+    if (body.whitePieceTint !== undefined) {
+      const normalized =
+        typeof body.whitePieceTint === 'string'
+          ? body.whitePieceTint.trim().toLowerCase()
+          : body.whitePieceTint;
+      if (!isPieceTint(normalized)) {
+        return sendApiError(
+          reply,
+          400,
+          'INVALID_ARGS',
+          `Invalid whitePieceTint. Allowed: ${PIECE_TINT_OPTIONS.join(', ')}.`
+        );
+      }
+      nextPrefs.whitePieceTint = normalized;
+      prefsDirty = true;
+    }
+
+    if (body.blackPieceTint !== undefined) {
+      const normalized =
+        typeof body.blackPieceTint === 'string'
+          ? body.blackPieceTint.trim().toLowerCase()
+          : body.blackPieceTint;
+      if (!isPieceTint(normalized)) {
+        return sendApiError(
+          reply,
+          400,
+          'INVALID_ARGS',
+          `Invalid blackPieceTint. Allowed: ${PIECE_TINT_OPTIONS.join(', ')}.`
+        );
+      }
+      nextPrefs.blackPieceTint = normalized;
+      prefsDirty = true;
+    }
+
+    if (body.pieceOverrides !== undefined) {
+      if (
+        body.pieceOverrides !== null &&
+        (typeof body.pieceOverrides !== 'object' || Array.isArray(body.pieceOverrides))
+      ) {
+        return sendApiError(reply, 400, 'INVALID_ARGS', 'pieceOverrides must be an object.');
+      }
+      nextPrefs.pieceOverrides = normalizePieceOverrides(body.pieceOverrides ?? {});
       prefsDirty = true;
     }
 

@@ -243,6 +243,18 @@ describe('@escaque/shared', () => {
       showLastMove: true,
       soundEnabled: true,
       language: 'en',
+      customLightSquare: null,
+      customDarkSquare: null,
+      boardTexture: 'theme',
+      boardFrame: 'subtle',
+      highlightStyle: 'amber',
+      whitePieceSet: null,
+      blackPieceSet: null,
+      pieceScale: 100,
+      pieceShadow: 'theme',
+      whitePieceTint: 'none',
+      blackPieceTint: 'none',
+      pieceOverrides: {},
     });
 
     // Legacy aliases map cleanly
@@ -283,6 +295,22 @@ describe('@escaque/shared', () => {
       showLastMove: false,
       soundEnabled: false,
       language: 'es',
+      customLightSquare: '#F1EDE2',
+      customDarkSquare: '#183e72',
+      boardTexture: 'blueprint',
+      boardFrame: 'ink',
+      highlightStyle: 'emerald',
+      whitePieceSet: 'bauhaus',
+      blackPieceSet: 'inkbit',
+      pieceScale: 106,
+      pieceShadow: 'crisp',
+      whitePieceTint: 'gold',
+      blackPieceTint: 'navy',
+      pieceOverrides: {
+        wQ: { set: 'pixel', tint: 'rose', scale: 112 },
+        bN: { set: 'riohacha', scale: 90 },
+        invalid: { set: 'pixel' },
+      },
     });
     expect(normalized).toEqual({
       pieceSet: 'cardinal',
@@ -294,10 +322,29 @@ describe('@escaque/shared', () => {
       showLastMove: false,
       soundEnabled: false,
       language: 'es',
+      customLightSquare: '#f1ede2',
+      customDarkSquare: '#183e72',
+      boardTexture: 'blueprint',
+      boardFrame: 'ink',
+      highlightStyle: 'emerald',
+      whitePieceSet: 'bauhaus',
+      blackPieceSet: 'inkbit',
+      pieceScale: 106,
+      pieceShadow: 'crisp',
+      whitePieceTint: 'gold',
+      blackPieceTint: 'navy',
+      pieceOverrides: {
+        wQ: { set: 'pixel', tint: 'rose', scale: 112 },
+        bN: { set: 'riohacha', scale: 90 },
+      },
     });
 
     // Missing or invalid language falls back to 'en'
     expect(normalizeBoardPreferences({ pieceSet: 'fresca', language: 'de' }).language).toBe('en');
     expect(normalizeBoardPreferences({}).language).toBe('en');
+    expect(
+      normalizeBoardPreferences({ customLightSquare: 'not-a-hex', pieceScale: 999 }).customLightSquare
+    ).toBeNull();
+    expect(normalizeBoardPreferences({ pieceScale: 999 }).pieceScale).toBe(112);
   });
 });

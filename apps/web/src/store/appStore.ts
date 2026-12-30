@@ -404,10 +404,47 @@ export function syncActiveAnalysisSnapshot(
   }
 }
 
+function hasCustomAppearance(prefs: BoardPreferences): boolean {
+  return Boolean(
+    prefs.customLightSquare ||
+      prefs.customDarkSquare ||
+      prefs.boardTexture !== 'theme' ||
+      prefs.boardFrame !== 'subtle' ||
+      prefs.highlightStyle !== 'amber' ||
+      prefs.whitePieceSet ||
+      prefs.blackPieceSet ||
+      prefs.pieceScale !== 100 ||
+      prefs.pieceShadow !== 'theme' ||
+      prefs.whitePieceTint !== 'none' ||
+      prefs.blackPieceTint !== 'none' ||
+      Object.keys(prefs.pieceOverrides).length > 0
+  );
+}
+
+function syncBoardAppearanceLazy(prefs: BoardPreferences): void {
+  if (typeof document === 'undefined') return;
+  if (!hasCustomAppearance(prefs)) {
+    const existing = document.getElementById('dc-board-appearance-style');
+    if (existing) existing.textContent = '';
+    return;
+  }
+  void import('../lib/boardAppearanceCss').then((m) => m.applyBoardAppearanceCss(prefs));
+}
+
+function preloadConfiguredPieceSets(prefs: BoardPreferences): void {
+  void preloadPieceSet(prefs.pieceSet);
+  if (prefs.whitePieceSet) void preloadPieceSet(prefs.whitePieceSet);
+  if (prefs.blackPieceSet) void preloadPieceSet(prefs.blackPieceSet);
+  for (const ov of Object.values(prefs.pieceOverrides)) {
+    if (ov?.set) void preloadPieceSet(ov.set);
+  }
+}
+
 export function initDevandRuntime(): () => void {
   if (typeof document === 'undefined') return () => {};
 
   applyDocumentLanguage(lang());
+  syncBoardAppearanceLazy(boardPrefs());
   const initialScale = motionScale();
   document.documentElement.style.setProperty('--motion-scale', String(initialScale));
 
@@ -626,7 +663,8 @@ export async function loadProfile(): Promise<UserProfile | null> {
     const normalized = normalizeBoardPreferences(res as unknown as Partial<Record<string, unknown>>);
     setBoardPrefsSignal(normalized);
     writeStoredBoardPrefs(normalized);
-    void preloadPieceSet(normalized.pieceSet);
+    syncBoardAppearanceLazy(normalized);
+    preloadConfiguredPieceSets(normalized);
 
     const currentLang =
       !hasStoredLanguagePreference() && res.language ? normalizeLanguage(res.language) : lang();
@@ -674,6 +712,7 @@ export async function updateProfile(patch: Partial<UserProfile>): Promise<UserPr
     const normalized = normalizeBoardPreferences(updated as unknown as Partial<Record<string, unknown>>);
     setBoardPrefsSignal(normalized);
     writeStoredBoardPrefs(normalized);
+    syncBoardAppearanceLazy(normalized);
     if (patch.uiTheme) {
       setDevandScheme(updated.uiTheme === 'light' ? 'light' : 'dark', true);
     }
@@ -723,9 +762,8 @@ export async function updateBoardPrefs(patch: Partial<BoardPreferences>): Promis
   const next = normalizeBoardPreferences({ ...boardPrefs(), ...patch });
   setBoardPrefsSignal(next);
   writeStoredBoardPrefs(next);
-  if (patch.pieceSet) {
-    void preloadPieceSet(next.pieceSet);
-  }
+  syncBoardAppearanceLazy(next);
+  preloadConfiguredPieceSets(next);
   try {
     const updated = await api.patch<UserProfile>('/api/profile', patch);
     setProfile(updated);
@@ -737,19 +775,34 @@ export async function updateBoardPrefs(patch: Partial<BoardPreferences>): Promis
 export async function applyCuratedPreset(preset: CuratedPreset): Promise<void> {
   setDevandTheme(preset.devandTheme, true);
   setDevandScheme(preset.scheme, true);
-  const nextPrefs = normalizeBoardPreferences({
-    ...boardPrefs(),
+  const presetResetPatch: Partial<BoardPreferences> = {
     boardTheme: preset.boardTheme,
     pieceSet: preset.pieceSet,
+    customLightSquare: null,
+    customDarkSquare: null,
+    boardTexture: 'theme',
+    boardFrame: 'subtle',
+    highlightStyle: 'amber',
+    whitePieceSet: null,
+    blackPieceSet: null,
+    pieceScale: 100,
+    pieceShadow: 'theme',
+    whitePieceTint: 'none',
+    blackPieceTint: 'none',
+    pieceOverrides: {},
+  };
+  const nextPrefs = normalizeBoardPreferences({
+    ...boardPrefs(),
+    ...presetResetPatch,
   });
   setBoardPrefsSignal(nextPrefs);
   writeStoredBoardPrefs(nextPrefs);
+  syncBoardAppearanceLazy(nextPrefs);
   void preloadPieceSet(nextPrefs.pieceSet);
 
   try {
     const updated = await api.patch<UserProfile>('/api/profile', {
-      boardTheme: preset.boardTheme,
-      pieceSet: preset.pieceSet,
+      ...presetResetPatch,
       uiTheme: preset.scheme,
     });
     setProfile(updated);
@@ -773,6 +826,18 @@ export async function resetBoardPrefs(): Promise<void> {
     showDestinations: DEFAULT_BOARD_PREFERENCES.showDestinations,
     showLastMove: DEFAULT_BOARD_PREFERENCES.showLastMove,
     soundEnabled: DEFAULT_BOARD_PREFERENCES.soundEnabled,
+    customLightSquare: null,
+    customDarkSquare: null,
+    boardTexture: 'theme',
+    boardFrame: 'subtle',
+    highlightStyle: 'amber',
+    whitePieceSet: null,
+    blackPieceSet: null,
+    pieceScale: 100,
+    pieceShadow: 'theme',
+    whitePieceTint: 'none',
+    blackPieceTint: 'none',
+    pieceOverrides: {},
   });
   showToast(
     tr('Board reset to Nordic Ice and Cburnett.', 'Tablero restablecido a Hielo Azul y Cburnett.'),

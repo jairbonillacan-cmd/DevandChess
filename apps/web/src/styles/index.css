@@ -1412,7 +1412,7 @@
     box-shadow: 0 0 0 1px var(--dc-active-border) inset, var(--dc-active-shadow);
   }
 
-  /* Harmonized slate board cell for BoardSetupModal piece palette — wins over .dc-swatch-card */
+  /* Harmonized slate board cell for BoardSetupModal & Piece Studio rack — wins over .dc-swatch-card */
   .dc-swatch-card.dc-piece-cell {
     background: linear-gradient(135deg, var(--dc-mini-l) 0% 50%, var(--dc-mini-d) 50% 100%);
     box-shadow: 0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 9%, transparent) inset;
@@ -1421,6 +1421,59 @@
     background: linear-gradient(135deg, var(--dc-mini-l) 0% 50%, var(--dc-mini-d) 50% 100%);
     border-color: var(--dc-active-border);
     box-shadow: 0 0 0 1.5px var(--md-sys-color-on-surface) inset;
+  }
+
+  /* Tactile Color Picker Well & Piece Tint Swatches */
+  .dc-color-well {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px 5px 6px;
+    border-radius: 9px;
+    background: var(--bg-elevated);
+    box-shadow: 0 0 0 1px var(--border-subtle) inset;
+    cursor: pointer;
+    transition: background-color var(--dc-t), box-shadow var(--dc-t);
+  }
+  .dc-color-well:focus-within {
+    box-shadow: 0 0 0 1.5px var(--md-sys-color-primary) inset;
+  }
+  .dc-color-well input[type="color"] {
+    inline-size: 24px;
+    block-size: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .dc-color-well input[type="color"]::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  .dc-color-well input[type="color"]::-webkit-color-swatch {
+    border: 1px solid color-mix(in oklab, var(--md-sys-color-on-surface) 20%, transparent);
+    border-radius: 5px;
+  }
+
+  .dc-tint-dot {
+    inline-size: 22px;
+    block-size: 22px;
+    border-radius: 50%;
+    border: 1.5px solid color-mix(in oklab, var(--md-sys-color-on-surface) 22%, transparent);
+    cursor: pointer;
+    padding: 0;
+    flex-shrink: 0;
+    transition: transform 120ms var(--ease-crisp), box-shadow var(--dc-t);
+  }
+  .dc-tint-dot:active {
+    transform: scale(0.92);
+  }
+  .dc-tint-dot[aria-pressed="true"] {
+    border-color: var(--md-sys-color-on-surface);
+    box-shadow:
+      0 0 0 2px var(--bg-surface),
+      0 0 0 3.5px var(--md-sys-color-primary);
   }
 
   .dc-filter-pill {

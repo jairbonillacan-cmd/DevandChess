@@ -8,11 +8,13 @@ import {
   Copy,
   Flag,
   Infinity as InfinityIcon,
+  Lightbulb,
   Microscope,
   Play,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Undo2,
 } from 'lucide-solid';
 import {
   createEffect,
@@ -269,7 +271,10 @@ export function PlayModule() {
   const [movesSan, setMovesSan] = createSignal<string[]>([]);
   const [movesUci, setMovesUci] = createSignal<string[]>([]);
   const [lastMove, setLastMove] = createSignal<[string, string] | null>(null);
+  const [pendingFen, setPendingFen] = createSignal<string | null>(null);
+  const [pendingLastMove, setPendingLastMove] = createSignal<[string, string] | null>(null);
   const [thinking, setThinking] = createSignal(false);
+  const [hintLoading, setHintLoading] = createSignal(false);
   const [result, setResult] = createSignal<'1-0' | '0-1' | '1/2-1/2' | null>(null);
   const [resultReason, setResultReason] = createSignal('');
   const [savedGameId, setSavedGameId] = createSignal<string | null>(null);
@@ -522,12 +527,15 @@ export function PlayModule() {
     setMovesSan([]);
     setMovesUci([]);
     setLastMove(null);
+    setPendingFen(null);
+    setPendingLastMove(null);
     setResult(null);
     setResultReason('');
     setSavedGameId(null);
     setCoachAlert(null);
     setHintArrows([]);
     setThinking(false);
+    setHintLoading(false);
     setWhiteSec(tc.baseSec);
     setBlackSec(tc.baseSec);
     incSeconds = tc.incSec;
@@ -545,13 +553,19 @@ export function PlayModule() {
     const sessionId = gameSessionId;
     const chess = new Chess(fen());
     const mv = chess.move({ from, to, promotion: promotion ?? 'q' });
-    if (!mv) return;
+    if (!mv) {
+      setPendingFen(null);
+      setPendingLastMove(null);
+      return;
+    }
 
     const uci = `${mv.from}${mv.to}${mv.promotion ?? ''}`;
     const nextSan = [...movesSan(), mv.san];
     const nextUci = [...movesUci(), uci];
     const nextFen = chess.fen();
 
+    setPendingFen(null);
+    setPendingLastMove(null);
     setFen(nextFen);
     setMovesSan(nextSan);
     setMovesUci(nextUci);
@@ -576,9 +590,48 @@ export function PlayModule() {
   };
 
   const handleBoardMove = async (from: string, to: string, promotion?: string) => {
-    if (!active() || thinking() || result()) return;
+    if (thinking() || result()) return;
+
+    // Auto-start session seamlessly when user plays their first move directly on the board!
+    if (!active()) {
+      cancelMoveRequest();
+      gameSessionId += 1;
+      const preset = QUICK_OPENINGS.find((p) => p.id === presetId()) ?? QUICK_OPENINGS[0];
+      const tc = TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? TIME_CONTROLS[3];
+      const eng = engineKind();
+      setBotLabel(eng === 'maia3' ? 'Maia-3' : eng === 'lc0' ? 'Lc0 GPU' : 'Stockfish 19');
+      setActiveTournamentMatch(null);
+      setBaseFen(preset.fen);
+      setFen(preset.fen);
+      setMovesSan([]);
+      setMovesUci([]);
+      setLastMove(null);
+      setResult(null);
+      setResultReason('');
+      setSavedGameId(null);
+      setCoachAlert(null);
+      setHintArrows([]);
+      setWhiteSec(tc.baseSec);
+      setBlackSec(tc.baseSec);
+      incSeconds = tc.incSec;
+      setActive(true);
+      setSetupOpen(false);
+    }
+
     const sessionId = gameSessionId;
     if (coachMode()) {
+      // Optimistically keep the user's piece on its destination square while coach-check evaluates (zero snap-back flicker)
+      try {
+        const previewChess = new Chess(fen());
+        const previewMv = previewChess.move({ from, to, promotion: promotion ?? 'q' });
+        if (previewMv) {
+          setPendingFen(previewChess.fen());
+          setPendingLastMove([previewMv.from, previewMv.to]);
+        }
+      } catch {
+        // ignore invalid preview
+      }
+
       cancelMoveRequest();
       const ac = new AbortController();
       moveAbort = ac;
@@ -636,6 +689,75 @@ export function PlayModule() {
     await commitPlayerMove(from, to, promotion);
   };
 
+  const handleTakeback = () => {
+    if (!active() || result() || activeTournamentMatch()) return;
+    if (coachAlert()) {
+      setCoachAlert(null);
+      setPendingFen(null);
+      setPendingLastMove(null);
+      setHintArrows([]);
+      return;
+    }
+    const sanList = movesSan();
+    if (sanList.length === 0) return;
+
+    cancelMoveRequest();
+    gameSessionId += 1;
+    setThinking(false);
+    setPendingFen(null);
+    setPendingLastMove(null);
+    setHintArrows([]);
+
+    const currentTurnColor = fen().split(' ')[1] === 'w' ? 'white' : 'black';
+    const pliesToPop = currentTurnColor === playerColor() && sanList.length >= 2 ? 2 : 1;
+    const nextSan = sanList.slice(0, Math.max(0, sanList.length - pliesToPop));
+    const nextUci = movesUci().slice(0, nextSan.length);
+
+    const chess = new Chess(baseFen());
+    let lastPair: [string, string] | null = null;
+    for (const san of nextSan) {
+      const mv = chess.move(san);
+      if (mv) lastPair = [mv.from, mv.to];
+    }
+
+    setFen(chess.fen());
+    setMovesSan(nextSan);
+    setMovesUci(nextUci);
+    setLastMove(lastPair);
+    showToast(tr('Move taken back.', 'Jugada deshecha.'), 'info', { duration: 1400 });
+  };
+
+  const handleRequestHint = async () => {
+    if (!active() || thinking() || hintLoading() || result() || coachAlert()) return;
+    const currentTurnColor = fen().split(' ')[1] === 'w' ? 'white' : 'black';
+    if (currentTurnColor !== playerColor()) return;
+
+    setHintLoading(true);
+    try {
+      const res = await api.post<{ moveUci: string | null; moveSan?: string | null }>('/api/sparring/move', {
+        fen: fen(),
+        opponentKind: 'stockfish',
+        engine: 'stockfish',
+        elo: 2600,
+      });
+      if (disposed) return;
+      if (res.moveUci && res.moveUci.length >= 4) {
+        setHintArrows([{ from: res.moveUci.slice(0, 2), to: res.moveUci.slice(2, 4), brush: 'green' }]);
+        if (res.moveSan) {
+          showToast(
+            tr(`Hint: ${formatSan(res.moveSan, notation())}`, `Pista: ${formatSan(res.moveSan, notation())}`),
+            'info',
+            { duration: 2400 }
+          );
+        }
+      }
+    } catch {
+      showToast(tr('Could not fetch hint.', 'No se pudo obtener una pista.'), 'warn');
+    } finally {
+      if (!disposed) setHintLoading(false);
+    }
+  };
+
   const launchTournamentMatch = (tourn: TournamentRecord, m: TournamentMatch) => {
     const humanIsWhite = m.whiteId === 'human';
     const oppId = humanIsWhite ? m.blackId : m.whiteId;
@@ -658,11 +780,17 @@ export function PlayModule() {
     return c.pgn();
   });
 
-  const material = createMemo(() => computeMaterialSummary(fen()));
+  const material = createMemo(() => computeMaterialSummary(pendingFen() ?? fen()));
   const movePairs = createMemo(() => buildMovePairs(movesSan(), baseFen()));
   const latestPlyIdx = () => movesSan().length - 1;
-  const turnChar = () => fen().split(' ')[1];
+  const displayFen = () => pendingFen() ?? fen();
+  const displayLastMove = () => pendingLastMove() ?? lastMove();
+  const turnChar = () => displayFen().split(' ')[1];
   const hasLiveSession = () => active() || movesSan().length > 0 || Boolean(result());
+  const isPlayerTurnOnBoard = () =>
+    (playerColor() === 'white' && turnChar() === 'w') || (playerColor() === 'black' && turnChar() === 'b');
+  const boardInteractive = () =>
+    !thinking() && !result() && !coachAlert() && (active() ? isPlayerTurnOnBoard() : isPlayerTurnOnBoard());
 
   const topIsWhite = () => playerColor() === 'black';
   const topClock = () => (topIsWhite() ? whiteSec() : blackSec());
@@ -821,11 +949,11 @@ export function PlayModule() {
               </div>
 
               <ChessboardSolid
-                fen={fen()}
+                fen={displayFen()}
                 orientation={playerColor()}
-                interactive={active() && !thinking() && !result() && !coachAlert()}
+                interactive={boardInteractive()}
                 movableColor={playerColor()}
-                lastMove={lastMove()}
+                lastMove={displayLastMove()}
                 arrows={hintArrows()}
                 onMove={(f, t, p) => void handleBoardMove(f, t, p)}
                 maxWidth={600}
@@ -880,21 +1008,35 @@ export function PlayModule() {
                     </span>
                   </Show>
                 </div>
-                <Show when={timeControlId() !== 'none'}>
-                  <span
-                    class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
-                      bottomTurn()
-                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)]'
-                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                    }`}
-                    style={{
-                      'font-family': 'var(--app-mono-font)',
-                      'box-shadow': bottomTurn() ? '0 0 0 1px var(--dc-active-border) inset' : undefined,
-                    }}
-                  >
-                    {formatClock(bottomClock())}
-                  </span>
-                </Show>
+                <div class="flex items-center gap-2 shrink-0">
+                  <Show when={!active() && !result()}>
+                    <span class="text-[11px] font-medium text-[var(--text-muted)]">
+                      {isPlayerTurnOnBoard()
+                        ? tr('Move any piece to start', 'Mueve una pieza para empezar')
+                        : tr('Press Start Game for White’s move', 'Pulsa Iniciar para que jueguen Blancas')}
+                    </span>
+                  </Show>
+                  <Show when={active() && !result() && bottomTurn() && timeControlId() === 'none'}>
+                    <span class="rounded-[6px] bg-[var(--dc-active-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
+                      {tr('Your turn', 'Tu turno')}
+                    </span>
+                  </Show>
+                  <Show when={timeControlId() !== 'none'}>
+                    <span
+                      class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
+                        bottomTurn()
+                          ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                      }`}
+                      style={{
+                        'font-family': 'var(--app-mono-font)',
+                        'box-shadow': bottomTurn() ? '0 0 0 1px var(--dc-active-border) inset' : undefined,
+                      }}
+                    >
+                      {formatClock(bottomClock())}
+                    </span>
+                  </Show>
+                </div>
               </div>
             </div>
           </div>
@@ -963,15 +1105,39 @@ export function PlayModule() {
                 when={setupOpen()}
                 fallback={
                   /* Compact Active-Game Controls */
-                  <div class="flex flex-wrap items-center gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => startSparring()}
                       class="dc-tool-btn dc-tool-btn--tonal"
                     >
                       <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{tr('New Game', 'Nueva partida')}</span>
+                      <span>{tr('New', 'Nueva')}</span>
                     </button>
+                    <Show when={active() && !result() && !activeTournamentMatch()}>
+                      <button
+                        type="button"
+                        disabled={movesSan().length === 0 && !coachAlert()}
+                        onClick={handleTakeback}
+                        class="dc-tool-btn dc-tool-btn--tonal disabled:opacity-40"
+                        title={tr('Take back last move', 'Deshacer última jugada')}
+                      >
+                        <Undo2 class="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{tr('Undo', 'Deshacer')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          thinking() || hintLoading() || Boolean(coachAlert()) || !isPlayerTurnOnBoard()
+                        }
+                        onClick={() => void handleRequestHint()}
+                        class="dc-tool-btn dc-tool-btn--tonal disabled:opacity-40"
+                        title={tr('Show best move arrow', 'Mostrar flecha de mejor jugada')}
+                      >
+                        <Lightbulb class="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{hintLoading() ? '…' : tr('Hint', 'Pista')}</span>
+                      </button>
+                    </Show>
                     <Show when={active() && !result()}>
                       <button
                         type="button"
@@ -1285,6 +1451,8 @@ export function PlayModule() {
                         type="button"
                         onClick={() => {
                           setCoachAlert(null);
+                          setPendingFen(null);
+                          setPendingLastMove(null);
                           setHintArrows([]);
                         }}
                         class="style-7 slim rounded primary-container on-primary-container-text"

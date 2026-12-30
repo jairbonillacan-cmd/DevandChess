@@ -63,25 +63,30 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
 
     const opponent = body.opponentKind ?? body.engine ?? 'maia3';
 
-    if (opponent === 'stockfish') {
+    const playWithStockfish = async (fallbackReason?: string) => {
       const session = new UciSession({ kind: 'stockfish', threads: 2, hashMb: 128, multiPv: 1 });
       try {
-        const res = await session.chooseMove(body.fen, {
-          elo: body.elo,
+        const res = await session.chooseMove(body.fen!, {
+          elo: body.elo ? Math.max(1320, Math.min(3190, body.elo)) : undefined,
           skillLevel: body.skillLevel,
-          moveTimeMs: 450,
+          moveTimeMs: 400,
         });
-        const moveSan = uciToSan(body.fen, res.bestMove) ?? res.bestMove;
+        const moveSan = uciToSan(body.fen!, res.bestMove) ?? res.bestMove;
         return {
           moveUci: res.bestMove,
           moveSan,
           engineUsed: 'stockfish',
           engine: 'stockfish',
           evalCp: res.evalCp,
+          ...(fallbackReason ? { fallbackFrom: fallbackReason } : {}),
         };
       } finally {
         await session.quit();
       }
+    };
+
+    if (opponent === 'stockfish') {
+      return playWithStockfish();
     }
 
     if (opponent === 'lc0') {
@@ -103,27 +108,33 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
           engine: 'lc0',
           evalCp: res.evalCp,
         };
+      } catch {
+        return playWithStockfish('lc0');
       } finally {
         await session.quit();
       }
     }
 
-    const res = await maiaService.chooseBotMove({
-      fen: body.fen,
-      elo: body.elo ?? 1200,
-      priorMoves: body.priorMoves,
-      temperature: body.temperature ?? 0.65,
-    });
-    return {
-      moveUci: res.moveUci,
-      moveSan: res.moveSan,
-      engineUsed: 'maia3',
-      engine: 'maia3',
-      maiaPrediction: res.prediction,
-      winProbability: res.prediction.winProbability,
-      candidates: res.prediction.candidates.slice(0, 3),
-      inferenceMs: res.prediction.inferenceMs,
-    };
+    try {
+      const res = await maiaService.chooseBotMove({
+        fen: body.fen,
+        elo: body.elo ?? 1200,
+        priorMoves: body.priorMoves,
+        temperature: body.temperature ?? 0.65,
+      });
+      return {
+        moveUci: res.moveUci,
+        moveSan: res.moveSan,
+        engineUsed: 'maia3',
+        engine: 'maia3',
+        maiaPrediction: res.prediction,
+        winProbability: res.prediction.winProbability,
+        candidates: res.prediction.candidates.slice(0, 3),
+        inferenceMs: res.prediction.inferenceMs,
+      };
+    } catch {
+      return playWithStockfish('maia3');
+    }
   });
 
   app.post('/api/sparring/coach-check', async (req, reply) => {

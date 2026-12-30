@@ -1,7 +1,8 @@
+import type { PieceSlot } from '@escaque/shared';
 import { Chess } from 'chess.js';
 import { Check, CheckCircle2, Copy, Eraser, FlipVertical2, RotateCcw, Trash2, X } from 'lucide-solid';
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
-import { getBoardThemeMeta, pieceSvgUrl } from '../../lib/boardPrefs';
+import { resolveBoardColors, resolvePieceVisual } from '../../lib/boardAppearanceCss';
 import { lang, tr } from '../../lib/i18n';
 import { boardPrefs, showToast } from '../../store/appStore';
 import { DuModal } from '../devand/DevandPrimitives';
@@ -240,8 +241,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
     }
   });
 
-  const themeMeta = createMemo(() => getBoardThemeMeta(boardPrefs().boardTheme));
-  const pieceSet = () => boardPrefs().pieceSet;
+  const boardColors = createMemo(() => resolveBoardColors(boardPrefs()));
 
   const displayRanks = () => (flipped() ? [...RANKS].reverse() : [...RANKS]);
   const displayFiles = () => (flipped() ? [...FILES].reverse() : [...FILES]);
@@ -314,7 +314,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                         const sq = `${file}${rank}`;
                         const isLight = (FILES.indexOf(file) + Number(rank)) % 2 === 1;
                         const pieceCode = () => squares()[sq];
-                        const coordColor = () => (isLight ? themeMeta().dark : themeMeta().light);
+                        const coordColor = () => (isLight ? boardColors().dark : boardColors().light);
                         return (
                           <button
                             type="button"
@@ -331,7 +331,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                             style={{
                               border: 'none',
                               cursor: selectedTool() === 'erase' ? 'not-allowed' : 'pointer',
-                              background: isLight ? themeMeta().light : themeMeta().dark,
+                              background: isLight ? boardColors().light : boardColors().dark,
                             }}
                           >
                             <Show when={fIdx() === 0}>
@@ -353,14 +353,18 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                               </span>
                             </Show>
                             <Show when={pieceCode()}>
-                              {(code) => (
-                                <img
-                                  src={pieceSvgUrl(pieceSet(), code())}
-                                  alt={pieceLabel(code())}
-                                  class="pointer-events-none h-[86%] w-[86%] object-contain"
-                                  draggable={false}
-                                />
-                              )}
+                              {(code) => {
+                                const vis = () => resolvePieceVisual(boardPrefs(), code() as PieceSlot);
+                                return (
+                                  <img
+                                    src={vis().src}
+                                    alt={pieceLabel(code())}
+                                    class={`pointer-events-none h-[86%] w-[86%] object-contain ${vis().isPixel ? '[image-rendering:pixelated]' : ''}`}
+                                    style={{ filter: vis().filter || undefined }}
+                                    draggable={false}
+                                  />
+                                );
+                              }}
                             </Show>
                           </button>
                         );
@@ -418,39 +422,55 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                   <div class="space-y-1.5">
                     <div class="grid grid-cols-6 gap-1.5">
                       <For each={WHITE_PALETTE}>
-                        {(code) => (
-                          <button
-                            type="button"
-                            onClick={() => setSelectedTool(code)}
-                            aria-label={pieceLabel(code)}
-                            aria-pressed={selectedTool() === code ? 'true' : 'false'}
-                            title={pieceLabel(code)}
-                            data-active={selectedTool() === code ? 'true' : 'false'}
-                            class="dc-swatch-card dc-piece-cell items-center justify-center"
-                            style={{ padding: '5px' }}
-                          >
-                            <img src={pieceSvgUrl(pieceSet(), code)} alt={pieceLabel(code)} class="h-8 w-8" />
-                          </button>
-                        )}
+                        {(code) => {
+                          const vis = () => resolvePieceVisual(boardPrefs(), code as PieceSlot);
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedTool(code)}
+                              aria-label={pieceLabel(code)}
+                              aria-pressed={selectedTool() === code ? 'true' : 'false'}
+                              title={pieceLabel(code)}
+                              data-active={selectedTool() === code ? 'true' : 'false'}
+                              class="dc-swatch-card dc-piece-cell items-center justify-center"
+                              style={{ padding: '5px' }}
+                            >
+                              <img
+                                src={vis().src}
+                                alt={pieceLabel(code)}
+                                class={`h-8 w-8 object-contain ${vis().isPixel ? '[image-rendering:pixelated]' : ''}`}
+                                style={{ filter: vis().filter || undefined }}
+                              />
+                            </button>
+                          );
+                        }}
                       </For>
                     </div>
 
                     <div class="grid grid-cols-6 gap-1.5">
                       <For each={BLACK_PALETTE}>
-                        {(code) => (
-                          <button
-                            type="button"
-                            onClick={() => setSelectedTool(code)}
-                            aria-label={pieceLabel(code)}
-                            aria-pressed={selectedTool() === code ? 'true' : 'false'}
-                            title={pieceLabel(code)}
-                            data-active={selectedTool() === code ? 'true' : 'false'}
-                            class="dc-swatch-card dc-piece-cell items-center justify-center"
-                            style={{ padding: '5px' }}
-                          >
-                            <img src={pieceSvgUrl(pieceSet(), code)} alt={pieceLabel(code)} class="h-8 w-8" />
-                          </button>
-                        )}
+                        {(code) => {
+                          const vis = () => resolvePieceVisual(boardPrefs(), code as PieceSlot);
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedTool(code)}
+                              aria-label={pieceLabel(code)}
+                              aria-pressed={selectedTool() === code ? 'true' : 'false'}
+                              title={pieceLabel(code)}
+                              data-active={selectedTool() === code ? 'true' : 'false'}
+                              class="dc-swatch-card dc-piece-cell items-center justify-center"
+                              style={{ padding: '5px' }}
+                            >
+                              <img
+                                src={vis().src}
+                                alt={pieceLabel(code)}
+                                class={`h-8 w-8 object-contain ${vis().isPixel ? '[image-rendering:pixelated]' : ''}`}
+                                style={{ filter: vis().filter || undefined }}
+                              />
+                            </button>
+                          );
+                        }}
                       </For>
                     </div>
                   </div>

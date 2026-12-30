@@ -3,9 +3,15 @@ import type {
   AppStage,
   BoardAnimMs,
   BoardCoords,
+  BoardFrame,
+  BoardHighlightStyle,
   BoardRadius,
+  BoardTexture,
   BoardTheme,
+  PieceOverridesMap,
   PieceSet,
+  PieceShadow,
+  PieceTint,
 } from './customization.js';
 
 export type NotationStyle = 'es' | 'en';
@@ -59,6 +65,18 @@ export interface UserProfile {
   boardRadius: BoardRadius;
   showDestinations: boolean;
   showLastMove: boolean;
+  customLightSquare: string | null;
+  customDarkSquare: string | null;
+  boardTexture: BoardTexture;
+  boardFrame: BoardFrame;
+  highlightStyle: BoardHighlightStyle;
+  whitePieceSet: PieceSet | null;
+  blackPieceSet: PieceSet | null;
+  pieceScale: number;
+  pieceShadow: PieceShadow;
+  whitePieceTint: PieceTint;
+  blackPieceTint: PieceTint;
+  pieceOverrides: PieceOverridesMap;
   uiTheme: UiTheme;
   soundEnabled: boolean;
   lichessUsername: string;

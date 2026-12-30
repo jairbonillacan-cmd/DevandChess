@@ -227,6 +227,7 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
         if (engines?.stockfish?.enabled) {
           const mySeq = ++sfSeq;
           sfCoalescer.cancel();
+          sfSession?.stop();
           const sfCfg = engines.stockfish;
           void (async () => {
             try {
@@ -237,6 +238,7 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
               const finalEval = await session.evaluate(fen, {
                 depth: sfCfg.depth ?? 20,
                 multiPv: sfCfg.multiPv ?? 3,
+                shouldCancel: () => closed || mySeq !== sfSeq,
                 onUpdate: (ev) => {
                   if (closed || mySeq !== sfSeq) return;
                   sfCoalescer.enqueue(requestId, ev);
@@ -269,6 +271,7 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
         if (engines?.lc0?.enabled) {
           const mySeq = ++lc0Seq;
           lc0Coalescer.cancel();
+          lc0Session?.stop();
           const lc0Cfg = engines.lc0;
           void (async () => {
             try {
@@ -289,6 +292,7 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
               const finalEval = await session.evaluate(fen, {
                 nodes: lc0Cfg.nodes ?? 800,
                 multiPv: lc0Cfg.multiPv ?? 2,
+                shouldCancel: () => closed || mySeq !== lc0Seq,
                 onUpdate: (ev) => {
                   if (closed || mySeq !== lc0Seq) return;
                   lc0Coalescer.enqueue(requestId, ev);
@@ -323,6 +327,7 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
           const maiaCfg = engines.maia;
           void (async () => {
             try {
+              if (closed || mySeq !== maiaSeq) return;
               sendMsg({ type: 'status', engine: 'maia3', state: 'running' });
               const prediction = await maiaService.predict({
                 fen,
@@ -345,6 +350,9 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
               sendMsg({ type: 'status', engine: 'maia3', state: 'unavailable' });
             }
           })();
+        } else if (engines?.maia?.enabled === false) {
+          maiaSeq++;
+          sendMsg({ type: 'status', engine: 'maia3', state: 'idle' });
         }
       }
     });

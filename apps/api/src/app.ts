@@ -125,8 +125,8 @@ function resolveStaticCacheControl(filePath: string): string {
 export async function createEscaqueApp(opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
   ensureDirectories();
   const db = getDb();
-  await duckdb.ensureReady();
-  await bloodBridge.ensureConnected();
+  await Promise.all([duckdb.ensureReady(), bloodBridge.ensureConnected()]);
+  void duckdb.prewarm();
 
   const startedAt = Date.now();
   const app = Fastify({

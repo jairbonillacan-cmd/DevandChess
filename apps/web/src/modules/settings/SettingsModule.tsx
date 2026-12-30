@@ -562,27 +562,58 @@ function EnginesAdvancedPanel() {
                 class="style-2 full-width tabular-nums"
               />
             </div>
-            <div class="du-field-group">
-              <label class="du-field-label" for="prof-stage">
+            <div class="du-field-group sm:col-span-2">
+              <span class="du-field-label" id="prof-stage-label">
                 {tr('Study stage', 'Etapa de estudio')}
-              </label>
-              <select
-                id="prof-stage"
-                value={stage()}
-                onChange={(e) => setStage(Number(e.currentTarget.value) as 1 | 2 | 3 | 4)}
-                class="du-custom-select full-width"
+              </span>
+              <fieldset
+                aria-labelledby="prof-stage-label"
+                class="grid grid-cols-2 gap-1.5 pt-0.5"
+                style={{ border: 'none', padding: 0, margin: 0 }}
               >
-                <option value={1}>
-                  {tr('Stage 1 · Foundations (0–900)', 'Etapa 1 · Fundamentos (0–900)')}
-                </option>
-                <option value={2}>
-                  {tr('Stage 2 · Patterns (900–1300)', 'Etapa 2 · Patrones (900–1300)')}
-                </option>
-                <option value={3}>
-                  {tr('Stage 3 · Strategy (1300–1700)', 'Etapa 3 · Estrategia (1300–1700)')}
-                </option>
-                <option value={4}>{tr('Stage 4 · Mastery (1700+)', 'Etapa 4 · Dominio (1700+)')}</option>
-              </select>
+                <For
+                  each={[
+                    {
+                      id: 1 as const,
+                      nameEn: 'Stage 1 · Foundations',
+                      nameEs: 'Etapa 1 · Fundamentos',
+                      range: '0–900',
+                    },
+                    {
+                      id: 2 as const,
+                      nameEn: 'Stage 2 · Patterns',
+                      nameEs: 'Etapa 2 · Patrones',
+                      range: '900–1300',
+                    },
+                    {
+                      id: 3 as const,
+                      nameEn: 'Stage 3 · Strategy',
+                      nameEs: 'Etapa 3 · Estrategia',
+                      range: '1300–1700',
+                    },
+                    {
+                      id: 4 as const,
+                      nameEn: 'Stage 4 · Mastery',
+                      nameEs: 'Etapa 4 · Dominio',
+                      range: '1700+',
+                    },
+                  ]}
+                >
+                  {(st) => (
+                    <button
+                      type="button"
+                      data-active={stage() === st.id ? 'true' : 'false'}
+                      aria-pressed={stage() === st.id ? 'true' : 'false'}
+                      onClick={() => setStage(st.id)}
+                      class="dc-swatch-card"
+                      style={{ padding: '7px 10px', gap: '2px' }}
+                    >
+                      <span class="label-small on-surface-text truncate">{tr(st.nameEn, st.nameEs)}</span>
+                      <span class="text-[11px] outline-text tabular-nums">{st.range}</span>
+                    </button>
+                  )}
+                </For>
+              </fieldset>
             </div>
             <div class="du-field-group">
               <label class="du-field-label" for="prof-lichess">
@@ -599,7 +630,7 @@ function EnginesAdvancedPanel() {
                 class="style-2 full-width"
               />
             </div>
-            <div class="du-field-group sm:col-span-2">
+            <div class="du-field-group">
               <label class="du-field-label" for="prof-chesscom">
                 {tr('Chess.com username', 'Usuario Chess.com')}
               </label>
@@ -653,26 +684,36 @@ function EnginesAdvancedPanel() {
           </p>
 
           <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div class="du-field-group">
-              <label class="du-field-label" for="llm-provider">
+            <div class="du-field-group sm:col-span-2">
+              <span class="du-field-label" id="llm-provider-label">
                 {tr('Provider', 'Proveedor')}
-              </label>
-              <select
-                id="llm-provider"
-                value={llmProvider()}
-                onChange={(e) => {
-                  const val = e.currentTarget.value as 'none' | 'ollama' | 'llamacpp' | 'custom';
-                  setLlmProvider(val);
-                  if (val === 'ollama') setLlmBaseUrl('http://127.0.0.1:11434');
-                  if (val === 'llamacpp') setLlmBaseUrl('http://127.0.0.1:8080');
-                }}
-                class="du-custom-select full-width"
-              >
-                <option value="none">{tr('Built-in Coach only', 'Solo Coach integrado')}</option>
-                <option value="ollama">Ollama (127.0.0.1:11434)</option>
-                <option value="llamacpp">llama.cpp (127.0.0.1:8080)</option>
-                <option value="custom">{tr('OpenAI-compatible endpoint', 'Endpoint OpenAI local')}</option>
-              </select>
+              </span>
+              <fieldset aria-labelledby="llm-provider-label" class="dc-toggle-group flex-wrap">
+                <For
+                  each={[
+                    { id: 'none' as const, label: tr('Built-in only', 'Solo integrado') },
+                    { id: 'ollama' as const, label: 'Ollama' },
+                    { id: 'llamacpp' as const, label: 'llama.cpp' },
+                    { id: 'custom' as const, label: tr('OpenAI Local', 'OpenAI Local') },
+                  ]}
+                >
+                  {(prov) => (
+                    <button
+                      type="button"
+                      class="dc-toggle-chip"
+                      data-active={llmProvider() === prov.id ? 'true' : 'false'}
+                      aria-pressed={llmProvider() === prov.id ? 'true' : 'false'}
+                      onClick={() => {
+                        setLlmProvider(prov.id);
+                        if (prov.id === 'ollama') setLlmBaseUrl('http://127.0.0.1:11434');
+                        if (prov.id === 'llamacpp') setLlmBaseUrl('http://127.0.0.1:8080');
+                      }}
+                    >
+                      {prov.label}
+                    </button>
+                  )}
+                </For>
+              </fieldset>
             </div>
 
             <div class="du-field-group">
@@ -691,7 +732,7 @@ function EnginesAdvancedPanel() {
               />
             </div>
 
-            <div class="du-field-group sm:col-span-2">
+            <div class="du-field-group">
               <label class="du-field-label" for="llm-url">
                 {tr('Local base URL', 'URL base local')}
               </label>
@@ -859,12 +900,12 @@ export function SettingsModule() {
           },
           {
             id: 'appearance',
-            label: tr('Theme & Language', 'Tema e Idioma'),
+            label: tr('Theme', 'Tema'),
             icon: () => <Palette class="hidden h-3.5 w-3.5 sm:inline-block" />,
           },
           {
             id: 'engines',
-            label: t('customize.engines'),
+            label: tr('Engines', 'Motores'),
             icon: () => <Cpu class="hidden h-3.5 w-3.5 sm:inline-block" />,
           },
         ]}

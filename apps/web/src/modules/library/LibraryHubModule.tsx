@@ -41,8 +41,8 @@ function LibraryLoadingFallback() {
       aria-busy="true"
       aria-label={tr('Loading library section…', 'Cargando sección de biblioteca…')}
     >
-      <div class="surface-container-low rounded-[14px] border border-[var(--border-hairline)] h-12 opacity-60" />
-      <div class="surface-container-low rounded-[14px] border border-[var(--border-hairline)] h-72 opacity-50" />
+      <div class="rounded-[14px] bg-[var(--bg-surface)] h-12 opacity-70" />
+      <div class="rounded-[14px] bg-[var(--bg-surface)] h-72 opacity-55" />
     </div>
   );
 }
@@ -54,7 +54,7 @@ export function LibraryHubModule() {
   };
 
   return (
-    <div class="space-y-3.5">
+    <div class="space-y-3">
       <div
         class="flex flex-wrap items-center justify-between gap-2.5"
         onPointerOver={handleIntent}

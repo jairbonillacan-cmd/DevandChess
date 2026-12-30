@@ -41,18 +41,41 @@
     --fs-sm: 0.875rem;
     --dc-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 
-    --dc-hairline: color-mix(in oklab, var(--md-sys-color-on-surface) 9%, transparent);
-    --dc-border: color-mix(in oklab, var(--md-sys-color-on-surface) 14%, transparent);
-    --dc-border-strong: color-mix(in oklab, var(--md-sys-color-on-surface) 24%, transparent);
+    --dc-hairline: light-dark(
+      color-mix(in oklab, var(--md-sys-color-on-surface) 8%, transparent),
+      color-mix(in oklab, var(--md-sys-color-on-surface) 6%, transparent)
+    );
+    --dc-border: light-dark(
+      color-mix(in oklab, var(--md-sys-color-on-surface) 11%, transparent),
+      color-mix(in oklab, var(--md-sys-color-on-surface) 8%, transparent)
+    );
+    --dc-border-strong: light-dark(
+      color-mix(in oklab, var(--md-sys-color-on-surface) 19%, transparent),
+      color-mix(in oklab, var(--md-sys-color-on-surface) 15%, transparent)
+    );
+    --dc-tile-bg: light-dark(
+      var(--md-sys-color-surface-container-low),
+      var(--md-sys-color-surface-container)
+    );
+    --dc-tile-hover: light-dark(
+      var(--md-sys-color-surface-container),
+      var(--md-sys-color-surface-container-high)
+    );
+    --dc-tile-selected: light-dark(
+      var(--md-sys-color-surface-container),
+      var(--md-sys-color-surface-container-high)
+    );
     --dc-surface-glass: color-mix(in oklab, var(--md-sys-color-background) 82%, transparent);
     --dc-shadow-frame: light-dark(
       0 24px 60px rgba(15, 20, 30, 0.08),
-      0 28px 72px rgba(0, 0, 0, 0.5)
+      0 28px 72px rgba(0, 0, 0, 0.56)
     );
     --dc-shadow-pop: light-dark(
       0 18px 44px rgba(15, 20, 30, 0.14),
-      0 22px 56px rgba(0, 0, 0, 0.52)
+      0 24px 60px rgba(0, 0, 0, 0.62)
     );
+    --dc-scrollbar-thumb: color-mix(in oklab, var(--md-sys-color-outline) 78%, transparent);
+    --dc-scrollbar-track: transparent;
 
     --dc-engine-sf: light-dark(#146c2e, #6dd58c);
     --dc-engine-lc0: light-dark(#0058c0, #8bc4ff);
@@ -75,6 +98,42 @@
     font-optical-sizing: auto;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    scrollbar-width: thin;
+    scrollbar-color: var(--dc-scrollbar-thumb) var(--dc-scrollbar-track);
+  }
+
+  .dc-tabs-strip,
+  .dc-cmd-block__code {
+    scrollbar-width: thin;
+    scrollbar-color: var(--dc-scrollbar-thumb) var(--dc-scrollbar-track);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    html,
+    .dc-tabs-strip,
+    .dc-cmd-block__code {
+      scrollbar-width: auto;
+    }
+
+    html::-webkit-scrollbar,
+    .dc-tabs-strip::-webkit-scrollbar,
+    .dc-cmd-block__code::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    html::-webkit-scrollbar-thumb,
+    .dc-tabs-strip::-webkit-scrollbar-thumb,
+    .dc-cmd-block__code::-webkit-scrollbar-thumb {
+      background: var(--dc-scrollbar-thumb);
+      border-radius: 999px;
+    }
+
+    html::-webkit-scrollbar-track,
+    .dc-tabs-strip::-webkit-scrollbar-track,
+    .dc-cmd-block__code::-webkit-scrollbar-track {
+      background: var(--dc-scrollbar-track);
+    }
   }
 
   body {
@@ -173,6 +232,13 @@
     flex-shrink: 0;
   }
 
+  .dc-brand__picture,
+  .dc-inline-picture {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
   .dc-brand__logo {
     inline-size: 28px;
     block-size: 28px;
@@ -192,8 +258,8 @@
     align-items: center;
     padding: 2px 8px;
     border-radius: 999px;
-    border: 1px solid var(--dc-border);
-    background: var(--md-sys-color-surface-container-low);
+    border: none;
+    background: var(--md-sys-color-surface-container);
     color: var(--md-sys-color-on-surface-variant);
     font-family: var(--app-mono-font);
     font-size: 0.8125rem;
@@ -247,14 +313,14 @@
     flex-shrink: 0;
   }
 
-  /* Segmented EN | ES language switcher */
+  /* Segmented EN | ES language switcher (quiet tonal capsule, zero wireframe box) */
   .dc-lang-switch {
     display: inline-flex;
     align-items: center;
     padding: 2px;
     border-radius: 9px;
-    border: 1px solid var(--dc-border);
-    background: var(--md-sys-color-surface-container-low);
+    border: none;
+    background: var(--md-sys-color-surface-container);
   }
 
   .dc-lang-switch__btn {
@@ -279,7 +345,11 @@
   }
 
   .dc-lang-switch__btn[aria-pressed='true'] {
-    background: var(--md-sys-color-surface-container-high);
+    background: light-dark(
+      var(--md-sys-color-surface-container-lowest),
+      var(--md-sys-color-surface-container-highest)
+    );
+    box-shadow: light-dark(0 1px 2px rgba(0, 0, 0, 0.06), none);
     color: var(--md-sys-color-on-background);
   }
 
@@ -289,7 +359,7 @@
     gap: 8px;
     block-size: 34px;
     padding: 0 11px 0 9px;
-    border: 1px solid var(--dc-border);
+    border: 1px solid transparent;
     border-radius: 9px;
     background: var(--md-sys-color-surface-container-low);
     color: var(--md-sys-color-on-surface);
@@ -298,7 +368,7 @@
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition-property: background-color, border-color, transform;
+    transition-property: background-color, color, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
     transition-timing-function: var(--dc-ease-out);
   }
@@ -312,7 +382,7 @@
     block-size: 14px;
     border-radius: 50%;
     flex-shrink: 0;
-    border: 1px solid color-mix(in oklab, var(--md-sys-color-on-surface) 38%, transparent);
+    border: 1px solid color-mix(in oklab, var(--md-sys-color-on-surface) 28%, transparent);
   }
 
   .dc-icon-btn {
@@ -321,12 +391,12 @@
     justify-content: center;
     inline-size: 34px;
     block-size: 34px;
-    border: 1px solid var(--dc-border);
+    border: 1px solid transparent;
     border-radius: 9px;
-    background: var(--md-sys-color-surface-container-low);
-    color: var(--md-sys-color-on-surface);
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
     cursor: pointer;
-    transition-property: background-color, border-color, transform;
+    transition-property: background-color, color, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
     transition-timing-function: var(--dc-ease-out);
   }
@@ -340,16 +410,16 @@
     align-items: center;
     gap: 7px;
     block-size: 34px;
-    padding: 0 12px;
+    padding: 0 11px;
     border-radius: 9px;
-    border: 1px solid var(--dc-border);
+    border: 1px solid transparent;
     background: transparent;
-    color: var(--md-sys-color-on-background);
+    color: var(--md-sys-color-on-surface);
     font-size: var(--fs-sm);
     font-weight: 500;
     text-decoration: none;
     white-space: nowrap;
-    transition-property: background-color, border-color, transform;
+    transition-property: background-color, color, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
     transition-timing-function: var(--dc-ease-out);
   }
@@ -363,15 +433,15 @@
       color: var(--md-sys-color-on-background);
     }
 
-    .dc-theme-trigger:hover,
-    .dc-icon-btn:hover {
+    .dc-theme-trigger:hover {
       background: var(--md-sys-color-surface-container);
-      border-color: var(--dc-border-strong);
+      color: var(--md-sys-color-on-background);
     }
 
+    .dc-icon-btn:hover,
     .dc-github-link:hover {
-      background: var(--md-sys-color-surface-container-low);
-      border-color: var(--dc-border-strong);
+      background: var(--md-sys-color-surface-container);
+      color: var(--md-sys-color-on-background);
     }
   }
 
@@ -396,7 +466,7 @@
     padding: 16px;
     border: 1px solid var(--dc-border);
     border-radius: 18px;
-    background: var(--md-sys-color-surface-container-low);
+    background: var(--md-sys-color-surface-container);
     color: var(--md-sys-color-on-surface);
     box-shadow: var(--dc-shadow-pop);
     transform-origin: top right;
@@ -565,8 +635,8 @@
     gap: 8px;
     padding: 11px 18px;
     border-radius: 999px;
-    border: 1px solid var(--dc-border);
-    background: transparent;
+    border: 1px solid var(--dc-hairline);
+    background: var(--md-sys-color-surface-container-low);
     color: var(--md-sys-color-on-background);
     font-size: var(--fs-sm);
     font-weight: 500;
@@ -578,8 +648,8 @@
 
   @media (hover: hover) and (pointer: fine) {
     .dc-ghost-btn:hover {
-      background: var(--md-sys-color-surface-container-low);
-      border-color: var(--dc-border-strong);
+      background: var(--md-sys-color-surface-container);
+      border-color: var(--dc-border);
     }
   }
 
@@ -587,7 +657,7 @@
     transform: scale(0.98);
   }
 
-  /* Theme-aware architectural app window (no harsh black rectangle on light bg) */
+  /* Theme-aware architectural app window (tonal elevation, no double wireframe cage) */
   .dc-hero__stage {
     margin-block-start: clamp(28px, 4vw, 48px);
   }
@@ -603,9 +673,11 @@
   .dc-app-window {
     border-radius: 12px;
     overflow: hidden;
-    border: 1px solid var(--dc-border);
+    border: none;
     background: var(--md-sys-color-surface-container);
-    box-shadow: inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.06));
+    box-shadow:
+      inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.05)),
+      0 0 0 1px var(--dc-hairline);
   }
 
   .dc-app-window__bar {
@@ -644,6 +716,12 @@
     position: relative;
     aspect-ratio: 16 / 10;
     background: var(--md-sys-color-surface-container-lowest);
+  }
+
+  .dc-picture {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
   }
 
   .dc-app-window__img {
@@ -754,22 +832,21 @@
     align-items: flex-start;
     gap: 8px;
     padding: 10px;
-    border: 1px solid var(--dc-hairline);
+    border: 1px solid transparent;
     border-radius: 12px;
-    background: var(--md-sys-color-surface-container-low);
+    background: var(--dc-tile-bg);
     color: var(--md-sys-color-on-surface);
     font-family: var(--app-main-font);
     text-align: start;
     cursor: pointer;
-    transition-property: border-color, background-color, transform;
+    transition-property: border-color, background-color, box-shadow, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
     transition-timing-function: var(--dc-ease-out);
   }
 
   @media (hover: hover) and (pointer: fine) {
     .dc-preset-btn:hover {
-      background: var(--md-sys-color-surface-container);
-      border-color: var(--dc-border);
+      background: var(--dc-tile-hover);
     }
   }
 
@@ -779,7 +856,8 @@
 
   .dc-preset-btn[aria-pressed='true'] {
     border-color: var(--md-sys-color-primary);
-    background: var(--md-sys-color-surface-container);
+    box-shadow: 0 0 0 1px var(--md-sys-color-primary);
+    background: var(--dc-tile-selected);
   }
 
   .dc-preset-btn__preview {
@@ -828,8 +906,8 @@
   .dc-board-mat {
     padding: 8px;
     border-radius: 18px;
-    background: var(--md-sys-color-surface-container-low);
-    border: 1px solid var(--dc-border);
+    background: var(--dc-tile-bg);
+    border: 1px solid var(--dc-hairline);
   }
 
   .dc-board-shell {
@@ -839,6 +917,7 @@
     border-radius: 10px;
     overflow: hidden;
     contain: layout style paint;
+    box-shadow: 0 12px 32px -14px rgba(0, 0, 0, 0.36);
     background-color: var(--board-light, #dee3e6);
     background-image: repeating-conic-gradient(
       var(--board-dark, #8ca2ad) 0% 25%,
@@ -882,7 +961,7 @@
     position: absolute;
     font-family: var(--app-mono-font);
     font-size: 0.6875rem;
-    font-weight: 500;
+    font-weight: 600;
     line-height: 1;
     pointer-events: none;
     z-index: 2;
@@ -997,8 +1076,8 @@
   }
 
   .dc-cat-pill[aria-pressed='true'] {
-    background: var(--md-sys-color-surface-container);
-    border-color: var(--dc-border);
+    background: var(--dc-tile-hover);
+    border-color: transparent;
     color: var(--md-sys-color-on-background);
   }
 
@@ -1014,16 +1093,16 @@
     align-items: flex-start;
     gap: 6px;
     padding: 6px;
-    border: 1px solid var(--dc-hairline);
+    border: 1px solid transparent;
     border-radius: 10px;
-    background: var(--md-sys-color-surface-container-low);
+    background: var(--dc-tile-bg);
     color: var(--md-sys-color-on-surface);
     font-family: var(--app-main-font);
     font-size: 0.8125rem;
     font-weight: 500;
     text-align: start;
     cursor: pointer;
-    transition-property: border-color, background-color, transform;
+    transition-property: border-color, background-color, box-shadow, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
     transition-timing-function: var(--dc-ease-out);
   }
@@ -1034,7 +1113,8 @@
 
   .dc-board-swatch[aria-pressed='true'] {
     border-color: var(--md-sys-color-primary);
-    background: var(--md-sys-color-surface-container);
+    box-shadow: 0 0 0 1px var(--md-sys-color-primary);
+    background: var(--dc-tile-selected);
   }
 
   .dc-board-swatch__mini {
@@ -1065,15 +1145,15 @@
     align-items: center;
     gap: 8px;
     padding: 6px 8px;
-    border: 1px solid var(--dc-hairline);
+    border: 1px solid transparent;
     border-radius: 10px;
-    background: var(--md-sys-color-surface-container-low);
+    background: var(--dc-tile-bg);
     color: var(--md-sys-color-on-surface);
     font-family: var(--app-main-font);
     font-size: var(--fs-sm);
     font-weight: 500;
     cursor: pointer;
-    transition-property: border-color, background-color, transform;
+    transition-property: border-color, background-color, box-shadow, transform;
     transition-duration: calc(0.14s * var(--motion-scale, 1));
     transition-timing-function: var(--dc-ease-out);
   }
@@ -1085,19 +1165,19 @@
   @media (hover: hover) and (pointer: fine) {
     .dc-cat-pill:hover {
       color: var(--md-sys-color-on-background);
-      background: var(--md-sys-color-surface-container-low);
+      background: var(--dc-tile-bg);
     }
 
     .dc-board-swatch:hover,
     .dc-piece-swatch:hover {
-      background: var(--md-sys-color-surface-container);
-      border-color: var(--dc-border);
+      background: var(--dc-tile-hover);
     }
   }
 
   .dc-piece-swatch[aria-pressed='true'] {
     border-color: var(--md-sys-color-primary);
-    background: var(--md-sys-color-surface-container);
+    box-shadow: 0 0 0 1px var(--md-sys-color-primary);
+    background: var(--dc-tile-selected);
   }
 
   .dc-piece-swatch__thumb {
@@ -1107,7 +1187,7 @@
     inline-size: 30px;
     block-size: 30px;
     border-radius: 6px;
-    background: light-dark(#e6e4de, #31343d);
+    background: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.065));
     flex-shrink: 0;
   }
 
@@ -1192,7 +1272,7 @@
   /* Chapter 1 Interactive Analysis Mini-Inspect */
   .dc-panel-surface {
     border-radius: 16px;
-    border: 1px solid var(--dc-border);
+    border: 1px solid var(--dc-hairline);
     background: var(--md-sys-color-surface-container-low);
     overflow: hidden;
     contain: layout style paint;
@@ -1218,9 +1298,11 @@
   }
 
   .dc-mini-tab.is-active {
-    background: var(--md-sys-color-background);
+    background: light-dark(
+      var(--md-sys-color-surface-container-lowest),
+      var(--md-sys-color-surface-container-highest)
+    );
     color: var(--md-sys-color-on-background);
-    box-shadow: 0 0 0 1px var(--dc-hairline) inset;
   }
 
   .dc-panel-body {
@@ -1308,7 +1390,10 @@
     gap: 10px;
     padding: 6px 8px;
     border-radius: 8px;
-    background: var(--md-sys-color-background);
+    background: light-dark(
+      var(--md-sys-color-surface-container-lowest),
+      var(--md-sys-color-surface-container)
+    );
     font-size: var(--fs-sm);
     font-variant-numeric: tabular-nums;
   }
@@ -1333,7 +1418,7 @@
     block-size: 16px;
     border-radius: 5px;
     overflow: hidden;
-    border: 1px solid var(--dc-hairline);
+    border: none;
   }
 
   .dc-wdl-bar__w {
@@ -1387,9 +1472,9 @@
     min-inline-size: 32px;
     block-size: 28px;
     padding: 0 8px;
-    border: 1px solid var(--dc-border);
+    border: 1px solid transparent;
     border-radius: 7px;
-    background: var(--md-sys-color-background);
+    background: var(--md-sys-color-surface-container);
     color: var(--md-sys-color-on-surface);
     font-family: var(--app-mono-font);
     font-size: var(--fs-sm);
@@ -1406,15 +1491,14 @@
 
   @media (hover: hover) and (pointer: fine) {
     .dc-nag-btn:hover {
-      border-color: var(--dc-border-strong);
-      background: var(--md-sys-color-surface-container);
+      background: var(--md-sys-color-surface-container-high);
     }
   }
 
   .dc-nag-btn[aria-pressed='true'] {
     background: var(--md-sys-color-primary-container);
     color: var(--md-sys-color-on-primary-container);
-    border-color: transparent;
+    border-color: var(--md-sys-color-primary);
   }
 
   .dc-nag-status {
@@ -1426,7 +1510,7 @@
   /* Chapter 2 Training Rhythm List & Chapter 3 Spec Sheet */
   .dc-ledger {
     border-radius: 16px;
-    border: 1px solid var(--dc-border);
+    border: 1px solid var(--dc-hairline);
     background: var(--md-sys-color-surface-container-low);
     overflow: hidden;
     contain: layout style paint;
@@ -1512,8 +1596,8 @@
   .dc-capture-mat {
     padding: 8px;
     border-radius: 16px;
-    background: var(--md-sys-color-surface-container-low);
-    border: 1px solid var(--dc-border);
+    background: var(--dc-tile-bg);
+    border: 1px solid var(--dc-hairline);
   }
 
   .dc-capture-mat img {
@@ -1523,7 +1607,7 @@
     object-fit: cover;
     object-position: top center;
     border-radius: 9px;
-    border: 1px solid var(--dc-hairline);
+    border: none;
   }
 
   .dc-capture-caption {
@@ -1557,7 +1641,7 @@
     flex-direction: column;
     gap: 16px;
     padding-block-start: 24px;
-    border-block-start: 1px solid var(--dc-border);
+    border-block-start: 1px solid var(--dc-hairline);
   }
 
   .dc-release-col__head {
@@ -1678,8 +1762,8 @@
   .dc-modal-req {
     padding: 12px 14px;
     border-radius: 12px;
-    background: var(--md-sys-color-surface-container-low);
-    border: 1px solid var(--dc-hairline);
+    background: var(--md-sys-color-surface-container);
+    border: none;
     font-size: var(--fs-sm);
     color: var(--md-sys-color-on-surface-variant);
   }
@@ -1701,8 +1785,8 @@
     gap: 8px;
     padding: 14px;
     border-radius: 14px;
-    background: var(--md-sys-color-surface-container-low);
-    border: 1px solid var(--dc-hairline);
+    background: var(--md-sys-color-surface-container);
+    border: none;
   }
 
   .dc-cmd-block__head {
@@ -1728,7 +1812,7 @@
     margin: 0;
     padding: 10px 12px;
     border-radius: 9px;
-    background: var(--md-sys-color-background);
+    background: var(--md-sys-color-surface-container-lowest);
     border: 1px solid var(--dc-hairline);
     color: var(--md-sys-color-on-background);
     font-size: var(--fs-sm);

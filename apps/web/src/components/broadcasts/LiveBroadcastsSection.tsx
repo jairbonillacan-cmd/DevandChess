@@ -149,7 +149,10 @@ export function LiveBroadcastsSection() {
       >
         <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
           {/* Tournament list — standard block scroll container (never flex-shrinks items) */}
-          <div class="block max-h-[560px] space-y-1.5 overflow-y-auto rounded-[13px] border border-[var(--border-hairline)] bg-[var(--md-sys-color-surface-container-low)] p-2.5 xl:col-span-4">
+          <div
+            class="block max-h-[560px] space-y-1.5 overflow-y-auto rounded-[13px] bg-[var(--bg-surface)] p-2.5 xl:col-span-4"
+            style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
+          >
             <For each={listData()?.broadcasts ?? []}>
               {(b) => {
                 const isSelected = () => selectedBroadcast()?.id === b.id;

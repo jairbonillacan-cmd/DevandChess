@@ -38,14 +38,14 @@ function TrainLoadingFallback() {
   return (
     <div
       role="status"
-      class="grid grid-cols-1 gap-5 lg:grid-cols-12"
+      class="grid grid-cols-1 gap-4 lg:grid-cols-12"
       aria-busy="true"
       aria-label={tr('Loading training workspace…', 'Cargando entrenamiento…')}
     >
-      <div class="surface-container-low rounded-[14px] border border-[var(--border-hairline)] aspect-square w-full max-w-[540px] justify-self-center opacity-60 lg:col-span-7" />
+      <div class="rounded-[14px] bg-[var(--bg-surface)] aspect-square w-full max-w-[540px] justify-self-center opacity-70 lg:col-span-7" />
       <div class="space-y-3 lg:col-span-5">
-        <div class="surface-container-low rounded-[14px] border border-[var(--border-hairline)] h-52 opacity-60" />
-        <div class="surface-container-low rounded-[14px] border border-[var(--border-hairline)] h-28 opacity-45" />
+        <div class="rounded-[14px] bg-[var(--bg-surface)] h-52 opacity-70" />
+        <div class="rounded-[14px] bg-[var(--bg-surface)] h-28 opacity-50" />
       </div>
     </div>
   );
@@ -58,7 +58,7 @@ export function TrainHubModule() {
   };
 
   return (
-    <div class="space-y-3.5">
+    <div class="space-y-3">
       <div
         class="flex flex-wrap items-center justify-between gap-2.5"
         onPointerOver={handleIntent}

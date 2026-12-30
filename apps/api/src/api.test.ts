@@ -13,6 +13,7 @@ import { Chess } from 'chess.js';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createEscaqueApp, shutdownEscaqueServices } from './app.js';
+import { duckdb } from './db/duckdb.js';
 import { CLASSIC_GAMES } from './db/seeds/classics.js';
 import { CURRICULUM_LESSONS, DIAGNOSTIC_QUESTIONS } from './db/seeds/curriculum.js';
 import { ENDGAME_LESSONS } from './db/seeds/endgames.js';
@@ -1356,4 +1357,165 @@ describe('Performance & Caching Invariants (SQLite Pragmas, Cache-Control, Compr
     await new Promise((r) => setTimeout(r, 60));
     expect(emitted).toHaveLength(3);
   });
+
+  it('materializa puzzles_v y eco_v como BASE TABLE en memoria (no VIEW) con consultas ultrarrápidas', async () => {
+    await duckdb.prewarm();
+    const status = duckdb.getStatus();
+    expect(status.ready).toBe(true);
+    expect(status.materialized).toBe(true);
+    expect(status.warmed).toBe(true);
+
+    const tables = await duckdb.inspectTables();
+    expect(tables).toEqual([
+      { tableName: 'eco_v', tableType: 'BASE TABLE' },
+      { tableName: 'puzzles_v', tableType: 'BASE TABLE' },
+    ]);
+
+    // Warm puzzle queries on materialized RAM table
+    const t0 = performance.now();
+    const adaptive = await duckdb.queryNextPuzzles({
+      mode: 'adaptive',
+      minRating: 900,
+      maxRating: 1300,
+      limit: 1,
+    });
+    const adaptiveMs = performance.now() - t0;
+    expect(adaptive.puzzles).toHaveLength(1);
+    expect(adaptiveMs).toBeLessThan(30);
+
+    const themed = await duckdb.queryNextPuzzles({
+      mode: 'theme',
+      minRating: 900,
+      maxRating: 1500,
+      theme: 'fork',
+      limit: 3,
+    });
+    expect(themed.puzzles).toHaveLength(3);
+    expect(themed.puzzles.every((p) => p.themes.includes('fork'))).toBe(true);
+
+    const blindfold = await duckdb.queryNextPuzzles({
+      mode: 'blindfold',
+      minRating: 700,
+      maxRating: 1200,
+      limit: 2,
+    });
+    expect(blindfold.puzzles).toHaveLength(2);
+
+    const storm = await duckdb.queryNextPuzzles({
+      mode: 'storm',
+      minRating: 600,
+      maxRating: 1400,
+      limit: 5,
+    });
+    expect(storm.puzzles).toHaveLength(5);
+    for (let i = 1; i < storm.puzzles.length; i++) {
+      expect(storm.puzzles[i].rating).toBeGreaterThanOrEqual(storm.puzzles[i - 1].rating);
+    }
+
+    const wpBatch = await duckdb.sampleWoodpeckerPuzzles({
+      count: 15,
+      minRating: 900,
+      maxRating: 1400,
+      themes: ['fork', 'pin'],
+    });
+    expect(wpBatch).toHaveLength(15);
+
+    const byIds = await duckdb.getPuzzlesByIds(wpBatch.slice(0, 5).map((p) => p.id));
+    expect(byIds).toHaveLength(5);
+    expect(byIds[0].id).toBe(wpBatch[0].id);
+
+    // ECO search + batch EPD lookup backed by RAM catalog
+    const ecoSearch = await duckdb.searchEco({ q: 'sicilian', limit: 10 });
+    expect(ecoSearch.openings.length).toBe(10);
+    expect(ecoSearch.totalCount).toBeGreaterThan(50);
+    expect(ecoSearch.queryMs).toBeLessThan(15);
+
+    const ecoSearchWarm = await duckdb.searchEco({ q: 'sicilian', limit: 10 });
+    expect(ecoSearchWarm.queryMs).toBe(0);
+  });
+
+  it('sirve ETag + 304 Not Modified y Cache-Control en /api/games, /api/broadcasts y endpoints estáticos', async () => {
+    // 1. GET /api/games emits weak ETag + Cache-Control and returns 304 on If-None-Match
+    const games1 = await app.inject({ method: 'GET', url: '/api/games?limit=20' });
+    expect(games1.statusCode).toBe(200);
+    const etag1 = String(games1.headers.etag ?? '');
+    expect(etag1).toMatch(/^W\/"[0-9a-f]{16}"$/);
+    expect(games1.headers['cache-control']).toBe('private, no-cache');
+
+    const games304 = await app.inject({
+      method: 'GET',
+      url: '/api/games?limit=20',
+      headers: { 'if-none-match': etag1 },
+    });
+    expect(games304.statusCode).toBe(304);
+    expect(games304.body).toBe('');
+
+    // Mutating games invalidates the list cache and rotates the ETag immediately
+    const createdRes = await app.inject({
+      method: 'POST',
+      url: '/api/games',
+      payload: {
+        pgn: '1. d4 d5 2. c4 e6 3. Nc3 Nf6 1-0',
+        white: 'ETagWhite',
+        black: 'ETagBlack',
+      },
+    });
+    expect(createdRes.statusCode).toBe(200);
+    const created = JSON.parse(createdRes.body);
+
+    const games2 = await app.inject({
+      method: 'GET',
+      url: '/api/games?limit=20',
+      headers: { 'if-none-match': etag1 },
+    });
+    expect(games2.statusCode).toBe(200);
+    expect(String(games2.headers.etag ?? '')).not.toBe(etag1);
+
+    await app.inject({ method: 'DELETE', url: `/api/games/${created.id}` });
+
+    // 2. GET /api/broadcasts/:roundId emits ETag + Cache-Control and returns 304 on repeat
+    const bRound1 = await app.inject({ method: 'GET', url: '/api/broadcasts/offline-torre-mx-r1' });
+    expect(bRound1.statusCode).toBe(200);
+    const bEtag = String(bRound1.headers.etag ?? '');
+    expect(bEtag).toMatch(/^W\/"[0-9a-f]{16}"$/);
+    expect(String(bRound1.headers['cache-control'] ?? '')).toContain('max-age=300');
+
+    const bRound304 = await app.inject({
+      method: 'GET',
+      url: '/api/broadcasts/offline-torre-mx-r1',
+      headers: { 'if-none-match': bEtag },
+    });
+    expect(bRound304.statusCode).toBe(304);
+
+    // 3. Static ECO & themes endpoints advertise long Cache-Control
+    const themesRes = await app.inject({ method: 'GET', url: '/api/puzzles/themes' });
+    expect(themesRes.headers['cache-control']).toBe('public, max-age=3600');
+
+    const ecoRes = await app.inject({ method: 'GET', url: '/api/openings/eco/search?limit=5' });
+    expect(ecoRes.headers['cache-control']).toBe('public, max-age=3600');
+
+    // 4. Maia-3 deterministic LRU cache returns 0ms on repeat prediction
+    const maia1 = await app.inject({
+      method: 'POST',
+      url: '/api/engines/maia/predict',
+      payload: {
+        fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+        elo: 1500,
+        topK: 4,
+      },
+    });
+    expect(maia1.statusCode).toBe(200);
+    const maia2 = await app.inject({
+      method: 'POST',
+      url: '/api/engines/maia/predict',
+      payload: {
+        fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+        elo: 1500,
+        topK: 4,
+      },
+    });
+    expect(maia2.statusCode).toBe(200);
+    expect(JSON.parse(maia2.body).inferenceMs).toBe(0);
+    expect(JSON.parse(maia2.body).bestMoveUci).toBe(JSON.parse(maia1.body).bestMoveUci);
+  }, 25000);
 });

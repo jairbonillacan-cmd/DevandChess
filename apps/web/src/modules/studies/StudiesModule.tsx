@@ -24,7 +24,7 @@ import {
   DuRollingNumber,
   DuSwitch,
 } from '../../components/devand/DevandPrimitives';
-import { api } from '../../lib/api';
+import { api, apiRequest, isAbortError } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
@@ -36,6 +36,10 @@ export function StudiesModule() {
   const soundOn = () => boardPrefs().soundEnabled;
 
   let disposed = false;
+  let classicsAbort: AbortController | null = null;
+  let classicDetailAbort: AbortController | null = null;
+  let studiesAbort: AbortController | null = null;
+  let studyDetailAbort: AbortController | null = null;
 
   const [tab, setTab] = createSignal<'classics' | 'studies'>('classics');
 
@@ -59,9 +63,14 @@ export function StudiesModule() {
   const [chapNotes, setChapNotes] = createSignal('');
 
   const selectClassic = async (id: string) => {
+    classicDetailAbort?.abort();
+    const ac = new AbortController();
+    classicDetailAbort = ac;
     try {
-      const raw = await api.get<{ game?: ClassicGame } & Partial<ClassicGame>>(`/api/classics/${id}`);
-      if (disposed) return;
+      const raw = await apiRequest<{ game?: ClassicGame } & Partial<ClassicGame>>(`/api/classics/${id}`, {
+        signal: ac.signal,
+      });
+      if (disposed || ac.signal.aborted) return;
       const game = raw.game ?? (raw as ClassicGame);
       setActiveClassic(game);
       setClassicPly(0);
@@ -71,42 +80,61 @@ export function StudiesModule() {
       setGuessTries(0);
       setClassicFeedback(game.intro);
       setClassicArrows([]);
-    } catch {
-      // ignore
+    } catch (err) {
+      if (!isAbortError(err)) {
+        // ignore transient error
+      }
     }
   };
 
   const loadClassics = async () => {
+    classicsAbort?.abort();
+    const ac = new AbortController();
+    classicsAbort = ac;
     try {
-      const res = await api.get<{ classics: ClassicGameSummary[] }>('/api/classics');
-      if (disposed) return;
+      const res = await apiRequest<{ classics: ClassicGameSummary[] }>('/api/classics', {
+        signal: ac.signal,
+      });
+      if (disposed || ac.signal.aborted) return;
       setClassics(res.classics);
       if (!activeClassic() && res.classics[0]) {
         void selectClassic(res.classics[0].id);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (!isAbortError(err)) {
+        // ignore transient error
+      }
     }
   };
 
   const loadStudies = async () => {
+    studiesAbort?.abort();
+    const ac = new AbortController();
+    studiesAbort = ac;
     try {
-      const res = await api.get<{ studies: StudyRecord[] }>('/api/studies');
-      if (disposed) return;
+      const res = await apiRequest<{ studies: StudyRecord[] }>('/api/studies', { signal: ac.signal });
+      if (disposed || ac.signal.aborted) return;
       setStudies(res.studies);
       if (!selectedStudyId() && res.studies[0]) {
         setSelectedStudyId(res.studies[0].id);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (!isAbortError(err)) {
+        // ignore transient error
+      }
     }
   };
 
   const loadStudyDetail = async (id: string) => {
     if (!id) return;
+    studyDetailAbort?.abort();
+    const ac = new AbortController();
+    studyDetailAbort = ac;
     try {
-      const res = await api.get<{ study: StudyRecord; chapters: StudyChapter[] }>(`/api/studies/${id}`);
-      if (disposed) return;
+      const res = await apiRequest<{ study: StudyRecord; chapters: StudyChapter[] }>(`/api/studies/${id}`, {
+        signal: ac.signal,
+      });
+      if (disposed || ac.signal.aborted) return;
       setChapters(res.chapters);
       if (res.chapters[0]) {
         setActiveChapter(res.chapters[0]);
@@ -114,8 +142,10 @@ export function StudiesModule() {
       } else {
         setActiveChapter(null);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (!isAbortError(err)) {
+        // ignore transient error
+      }
     }
   };
 
@@ -159,6 +189,10 @@ export function StudiesModule() {
     onCleanup(() => {
       disposed = true;
       window.removeEventListener('keydown', onKeyDown);
+      classicsAbort?.abort();
+      classicDetailAbort?.abort();
+      studiesAbort?.abort();
+      studyDetailAbort?.abort();
     });
   });
 
@@ -232,8 +266,18 @@ export function StudiesModule() {
     }
   };
 
+  const createStudy = async () => {
+    if (!newStudyTitle().trim()) return;
+    const res = await api.post<{ id: string }>('/api/studies', {
+      title: newStudyTitle().trim(),
+    });
+    setNewStudyTitle('');
+    await loadStudies();
+    setSelectedStudyId(res.id);
+  };
+
   return (
-    <div class="space-y-3.5">
+    <div class="space-y-3">
       <DuPrettyTabs
         size="sm"
         ariaLabel={tr('Studies and classics', 'Estudios y clásicas')}
@@ -256,8 +300,8 @@ export function StudiesModule() {
       />
 
       <Show when={tab() === 'classics'}>
-        <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
-          <div class="surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-2 max-h-[620px] overflow-y-auto space-y-1 xl:col-span-3">
+        <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-2 max-h-[590px] overflow-y-auto space-y-0.5 xl:col-span-3">
             <For each={classics()}>
               {(c) => {
                 const isActive = () => activeClassic()?.id === c.id;
@@ -266,17 +310,16 @@ export function StudiesModule() {
                     type="button"
                     onClick={() => void selectClassic(c.id)}
                     aria-pressed={isActive() ? 'true' : 'false'}
-                    class={`flex h-auto w-full flex-col items-start gap-0.5 rounded-[10px] px-3 py-2 text-left transition-colors cursor-pointer ${
+                    class={`flex h-auto w-full flex-col items-start gap-0.5 rounded-[9px] border-0 px-3 py-2 text-left transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.98] cursor-pointer ${
                       isActive()
-                        ? 'secondary-container on-secondary-container-text'
-                        : 'bg-transparent on-surface-variant-text hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                        : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                     }`}
-                    style={{ border: 'none' }}
                   >
-                    <span class="block w-full truncate text-[13.5px] font-medium leading-[1.35]">
+                    <span class="block w-full truncate text-[13px] font-medium leading-[1.35]">
                       {c.title}
                     </span>
-                    <span class="block w-full truncate text-[11.5px] leading-[1.35] opacity-75 tabular-nums">
+                    <span class="block w-full truncate text-[11px] leading-[1.35] text-[var(--text-muted)] tabular-nums">
                       {c.year} · {c.event}
                       {c.keyMovesCount ? ` · ${c.keyMovesCount} ${tr('key moves', 'momentos')}` : ''}
                     </span>
@@ -298,41 +341,42 @@ export function StudiesModule() {
                     lastMove={classicLastMove()}
                     arrows={classicArrows()}
                     onMove={handleClassicMove}
-                    maxWidth={530}
+                    maxWidth={520}
                   />
-                  <div class="content-box surface-container-low rounded-xl border border-[var(--border-hairline)] p-2.5 w-full max-w-[530px]">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                      <div class="simple-container align-center gap-6">
-                        <button
-                          type="button"
-                          onClick={() => goClassicPly(classicPly() - 1)}
-                          class="style-7 for-icon small rounded surface-container"
-                          aria-label={tr('Previous move', 'Jugada anterior')}
-                        >
-                          <ChevronLeft class="h-4 w-4" aria-hidden="true" />
-                        </button>
-                        <span class="body-small on-surface-text px-2 tabular-nums">
-                          {tr('Move', 'Jugada')} <DuRollingNumber value={classicPly()} />/
-                          {game().moves.length}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => goClassicPly(classicPly() + 1)}
-                          class="style-7 for-icon small rounded surface-container"
-                          aria-label={tr('Next move', 'Jugada siguiente')}
-                        >
-                          <ChevronRight class="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </div>
-
+                  <div class="flex w-full max-w-[520px] flex-wrap items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] px-3 py-2">
+                    <div class="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={jumpToNextKeyMove}
-                        class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
+                        onClick={() => goClassicPly(classicPly() - 1)}
+                        class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[background-color,color,transform] duration-150 active:scale-[0.95] cursor-pointer"
+                        aria-label={tr('Previous move', 'Jugada anterior')}
                       >
-                        {tr('Next Key Moment', 'Siguiente momento clave')}
+                        <ChevronLeft class="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <span class="px-2 text-[12px] font-medium text-[var(--text-primary)] tabular-nums">
+                        {tr('Move', 'Jugada')} <DuRollingNumber value={classicPly()} />/{game().moves.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => goClassicPly(classicPly() + 1)}
+                        class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-[background-color,color,transform] duration-150 active:scale-[0.95] cursor-pointer"
+                        aria-label={tr('Next move', 'Jugada siguiente')}
+                      >
+                        <ChevronRight class="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={jumpToNextKeyMove}
+                      class="inline-flex h-8 items-center rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
+                      style={{
+                        background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                        color: 'var(--md-sys-color-on-primary)',
+                      }}
+                    >
+                      {tr('Next Key Moment', 'Siguiente momento clave')}
+                    </button>
                   </div>
                 </>
               )}
@@ -342,21 +386,19 @@ export function StudiesModule() {
           <div class="space-y-3 xl:col-span-4">
             <Show when={activeClassic()}>
               {(game) => (
-                <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
-                  <div class="simple-container justify-between align-center">
-                    <span class="status-chip tabular-nums" data-tone="primary">
+                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="rounded-[7px] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)] tabular-nums">
                       {game().year} · {game().eco}
                     </span>
-                    <span class="body-small primary-text tabular-nums" style={{ 'font-weight': '600' }}>
+                    <span class="text-[12px] font-semibold text-[var(--accent)] tabular-nums">
                       {tr('Hits:', 'Aciertos:')} <DuRollingNumber value={guessHits()} />/{guessTries()}
                     </span>
                   </div>
-                  <h3 class="title-medium on-surface-text" style={{ margin: 0 }}>
+                  <h3 class="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] m-0">
                     {game().title}
                   </h3>
-                  <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
-                    {game().theme}
-                  </p>
+                  <p class="text-[12.5px] text-[var(--text-secondary)] m-0">{game().theme}</p>
 
                   <DuSwitch
                     checked={guessMode()}
@@ -365,10 +407,10 @@ export function StudiesModule() {
                   />
 
                   <div
-                    class={`rounded-xl border border-[var(--border-hairline)] p-3.5 body-small ${
+                    class={`rounded-[10px] p-3.5 text-[12.5px] leading-relaxed ${
                       awaitingGuess()
-                        ? 'surface-container-highest on-surface-text'
-                        : 'background on-surface-variant-text'
+                        ? 'bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--dc-active-border)] text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                     }`}
                     aria-live="polite"
                   >
@@ -376,22 +418,22 @@ export function StudiesModule() {
                   </div>
 
                   <Show when={awaitingGuess()}>
-                    <div class="simple-container wrap gap-8">
+                    <div class="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
                           const h = nextExpected()?.hint;
                           if (h) setClassicFeedback(`${tr('Hint:', 'Pista:')} ${h}`);
                         }}
-                        class="style-7 slim rounded surface-container anim-ripple"
+                        class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
                       >
-                        <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
+                        <HelpCircle class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
                         <span>{tr('Hint', 'Pista')}</span>
                       </button>
                       <button
                         type="button"
                         onClick={revealClassicMove}
-                        class="style-7 slim rounded surface-container anim-ripple"
+                        class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
                       >
                         {tr('Reveal move', 'Revelar jugada')}
                       </button>
@@ -406,9 +448,9 @@ export function StudiesModule() {
                         .join(' ');
                       openInAnalysis({ pgn, title: game().title, newTab: true });
                     }}
-                    class="style-7 slim rounded surface-container full-width anim-ripple"
+                    class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.98] cursor-pointer"
                   >
-                    <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                    <Microscope class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
                     <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
                   </button>
                 </div>
@@ -419,35 +461,40 @@ export function StudiesModule() {
       </Show>
 
       <Show when={tab() === 'studies'}>
-        <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div class="lg:col-span-4">
-            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
-              <div class="label-large on-surface-text">{tr('Study notebooks', 'Cuadernos de estudio')}</div>
-              <div class="simple-container direction-column gap-4">
+            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3">
+              <div class="text-[13px] font-semibold text-[var(--text-primary)]">
+                {tr('Study notebooks', 'Cuadernos de estudio')}
+              </div>
+              <div class="space-y-1.5">
                 <For each={studies()}>
-                  {(s) => (
-                    <div
-                      class={`rounded-xl border border-[var(--border-hairline)] px-3 py-2 ${
-                        s.id === selectedStudyId() ? 'surface-container-highest' : 'background'
-                      }`}
-                      style={{
-                        'content-visibility': 'auto',
-                        'contain-intrinsic-size': 'auto 54px',
-                      }}
-                    >
+                  {(s) => {
+                    const isSelected = () => s.id === selectedStudyId();
+                    return (
                       <button
                         type="button"
                         onClick={() => setSelectedStudyId(s.id)}
-                        class="w-full min-w-0 text-left clear"
-                        style={{ border: 'none', background: 'transparent', padding: 0, cursor: 'pointer' }}
+                        aria-pressed={isSelected() ? 'true' : 'false'}
+                        class={`block w-full min-w-0 rounded-[10px] border-0 px-3 py-2 text-left transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.98] cursor-pointer ${
+                          isSelected()
+                            ? 'bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--accent)]'
+                            : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)]'
+                        }`}
+                        style={{
+                          'content-visibility': 'auto',
+                          'contain-intrinsic-size': 'auto 54px',
+                        }}
                       >
-                        <div class="truncate label-medium on-surface-text">{s.title}</div>
-                        <div class="body-small outline-text tabular-nums">
+                        <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                          {s.title}
+                        </div>
+                        <div class="text-[11.5px] text-[var(--text-muted)] tabular-nums">
                           {s.chapterCount ?? 0} {tr('chapters', 'capítulos')}
                         </div>
                       </button>
-                    </div>
-                  )}
+                    );
+                  }}
                 </For>
               </div>
 
@@ -469,37 +516,25 @@ export function StudiesModule() {
                 />
               </Show>
 
-              <div class="simple-container gap-8 pt-1">
+              <div class="flex items-center gap-2 pt-1">
                 <input
                   type="text"
                   autocomplete="off"
                   aria-label={tr('New study title', 'Título del nuevo estudio')}
                   value={newStudyTitle()}
                   onInput={(e) => setNewStudyTitle(e.currentTarget.value)}
-                  onKeyDown={async (e) => {
-                    if (e.key !== 'Enter' || !newStudyTitle().trim()) return;
-                    const res = await api.post<{ id: string }>('/api/studies', {
-                      title: newStudyTitle().trim(),
-                    });
-                    setNewStudyTitle('');
-                    await loadStudies();
-                    setSelectedStudyId(res.id);
-                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && void createStudy()}
                   placeholder={tr('New study…', 'Nuevo estudio…')}
-                  class="style-2 flex-1"
+                  class="flex-1 h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
                 />
                 <button
                   type="button"
-                  onClick={async () => {
-                    if (!newStudyTitle().trim()) return;
-                    const res = await api.post<{ id: string }>('/api/studies', {
-                      title: newStudyTitle().trim(),
-                    });
-                    setNewStudyTitle('');
-                    await loadStudies();
-                    setSelectedStudyId(res.id);
+                  onClick={() => void createStudy()}
+                  class="inline-flex h-9 w-9 items-center justify-center rounded-[9px] cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.96]"
+                  style={{
+                    background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                    color: 'var(--md-sys-color-on-primary)',
                   }}
-                  class="style-7 for-icon rounded primary-container on-primary-container-text"
                   aria-label={tr('Create study', 'Crear estudio')}
                 >
                   <Plus class="h-4 w-4" aria-hidden="true" />
@@ -508,28 +543,34 @@ export function StudiesModule() {
             </div>
           </div>
 
-          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5 lg:col-span-8">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="simple-container wrap gap-6">
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 lg:col-span-8">
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <div class="flex flex-wrap items-center gap-1.5">
                 <For each={chapters()}>
-                  {(ch) => (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveChapter(ch);
-                        setChapNotes(ch.notes);
-                      }}
-                      class="style-2 playful"
-                      {...(activeChapter()?.id === ch.id ? { active: '' } : {})}
-                    >
-                      {ch.chapterOrder}. {ch.title}
-                    </button>
-                  )}
+                  {(ch) => {
+                    const isSelected = () => activeChapter()?.id === ch.id;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveChapter(ch);
+                          setChapNotes(ch.notes);
+                        }}
+                        class={`h-8 rounded-[8px] px-3 text-[12.5px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
+                          isSelected()
+                            ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {ch.chapterOrder}. {ch.title}
+                      </button>
+                    );
+                  }}
                 </For>
               </div>
 
               <Show when={selectedStudyId()}>
-                <div class="simple-container gap-6">
+                <div class="flex items-center gap-2">
                   <input
                     type="text"
                     autocomplete="off"
@@ -537,7 +578,7 @@ export function StudiesModule() {
                     value={newChapTitle()}
                     onInput={(e) => setNewChapTitle(e.currentTarget.value)}
                     placeholder={tr('Chapter title…', 'Título del capítulo…')}
-                    class="style-2"
+                    class="h-8 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
                   />
                   <button
                     type="button"
@@ -550,7 +591,11 @@ export function StudiesModule() {
                       setNewChapTitle('');
                       await loadStudyDetail(selectedStudyId());
                     }}
-                    class="style-7 slim rounded primary-container on-primary-container-text"
+                    class="inline-flex h-8 items-center rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
+                    style={{
+                      background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                      color: 'var(--md-sys-color-on-primary)',
+                    }}
                   >
                     {tr('Add', 'Añadir')}
                   </button>
@@ -561,7 +606,7 @@ export function StudiesModule() {
             <Show
               when={activeChapter()}
               fallback={
-                <p class="body-small outline-text" style={{ margin: 0 }}>
+                <p class="text-[12.5px] text-[var(--text-muted)] m-0">
                   {tr(
                     'Add a chapter to start taking structured chess notes.',
                     'Añade un capítulo para comenzar tu cuaderno de estudio.'
@@ -572,9 +617,7 @@ export function StudiesModule() {
               {(ch) => (
                 <div class="space-y-3">
                   <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h4 class="title-small on-surface-text" style={{ margin: 0 }}>
-                      {ch().title}
-                    </h4>
+                    <h4 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">{ch().title}</h4>
                     <button
                       type="button"
                       onClick={() =>
@@ -585,7 +628,11 @@ export function StudiesModule() {
                           newTab: true,
                         })
                       }
-                      class="style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple"
+                      class="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
+                      style={{
+                        background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                        color: 'var(--md-sys-color-on-primary)',
+                      }}
                     >
                       <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
@@ -600,7 +647,7 @@ export function StudiesModule() {
                       'Write strategic plans, key ideas, or takeaways…',
                       'Anota planes estratégicos, ideas clave o conclusiones…'
                     )}
-                    class="style-2 du-autogrow full-width"
+                    class="w-full rounded-[10px] bg-[var(--bg-elevated)] p-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none resize-y"
                   />
                   <button
                     type="button"
@@ -609,7 +656,7 @@ export function StudiesModule() {
                       showToast(tr('Chapter notes saved.', 'Notas guardadas.'), 'ok');
                       await loadStudyDetail(selectedStudyId());
                     }}
-                    class="style-7 slim rounded surface-container anim-ripple"
+                    class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
                   >
                     {tr('Save Notes', 'Guardar notas')}
                   </button>

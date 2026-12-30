@@ -59,7 +59,9 @@ export interface QuickStartStep {
 export interface ProductCapture {
   id: string;
   srcDark: string;
+  srcDarkWebp: string;
   srcLight: string;
+  srcLightWebp: string;
   alt: LocalizedText;
   title: LocalizedText;
   caption: LocalizedText;
@@ -83,7 +85,9 @@ export const ALPHA_VERSION = 'v0.1.0-alpha';
 
 export const HERO_CAPTURE = {
   srcDark: '/media/captures/analysis-triple-engine.png',
+  srcDarkWebp: '/media/captures/analysis-triple-engine.webp',
   srcLight: '/media/captures/analysis-triple-engine-light.png',
+  srcLightWebp: '/media/captures/analysis-triple-engine-light.webp',
   alt: {
     en: 'DevandChess desktop analysis workspace showing multi-tab games, Stockfish 19, Lc0, and Maia-3 side by side',
     es: 'Estudio de análisis de DevandChess mostrando partidas en pestañas, Stockfish 19, Lc0 y Maia-3 en paralelo',
@@ -453,7 +457,9 @@ export const PRODUCT_CAPTURES: readonly ProductCapture[] = [
   {
     id: 'analysis',
     srcDark: '/media/captures/analysis-explorer-nag.png',
+    srcDarkWebp: '/media/captures/analysis-explorer-nag.webp',
     srcLight: '/media/captures/analysis-explorer-nag-light.png',
+    srcLightWebp: '/media/captures/analysis-explorer-nag-light.webp',
     alt: {
       en: 'DevandChess multi-tab analysis workspace with embedded opening explorer and NAG annotations',
       es: 'Estudio multi-pestaña de DevandChess con explorador de aperturas embebido y anotaciones NAG',
@@ -467,7 +473,9 @@ export const PRODUCT_CAPTURES: readonly ProductCapture[] = [
   {
     id: 'customize',
     srcDark: '/media/captures/board-studio.png',
+    srcDarkWebp: '/media/captures/board-studio.webp',
     srcLight: '/media/captures/board-studio-light.png',
+    srcLightWebp: '/media/captures/board-studio-light.webp',
     alt: {
       en: 'DevandChess board and piece customization studio with curated presets and offline SVG sets',
       es: 'Estudio de personalización de tableros y piezas de DevandChess con conjuntos curados y SVG locales',

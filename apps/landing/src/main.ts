@@ -296,24 +296,28 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
     (cap) => `
       <figure class="dc-capture-figure">
         <div class="dc-capture-mat">
-          <img
-            class="dc-img-dark"
-            src="${escapeHtml(cap.srcDark)}"
-            alt="${escapeHtml(cap.alt[lang])}"
-            width="1440"
-            height="900"
-            loading="lazy"
-            decoding="async"
-          />
-          <img
-            class="dc-img-light"
-            src="${escapeHtml(cap.srcLight)}"
-            alt="${escapeHtml(cap.alt[lang])}"
-            width="1440"
-            height="900"
-            loading="lazy"
-            decoding="async"
-          />
+          <picture class="dc-picture dc-img-dark">
+            <source type="image/webp" srcset="${escapeHtml(cap.srcDarkWebp)}" />
+            <img
+              src="${escapeHtml(cap.srcDark)}"
+              alt="${escapeHtml(cap.alt[lang])}"
+              width="1440"
+              height="900"
+              loading="lazy"
+              decoding="async"
+            />
+          </picture>
+          <picture class="dc-picture dc-img-light">
+            <source type="image/webp" srcset="${escapeHtml(cap.srcLightWebp)}" />
+            <img
+              src="${escapeHtml(cap.srcLight)}"
+              alt="${escapeHtml(cap.alt[lang])}"
+              width="1440"
+              height="900"
+              loading="lazy"
+              decoding="async"
+            />
+          </picture>
         </div>
         <figcaption class="dc-capture-caption">
           <strong>${escapeHtml(cap.title[lang])}</strong>
@@ -380,14 +384,17 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
     <header class="dc-header" id="site-header">
       <div class="dc-wrap dc-header__inner">
         <a class="dc-brand" href="#top" aria-label="DevandChess">
-          <img
-            class="dc-brand__logo"
-            src="/media/devandchess-logo.png"
-            alt=""
-            width="28"
-            height="28"
-            decoding="async"
-          />
+          <picture class="dc-brand__picture">
+            <source type="image/webp" srcset="/media/devandchess-logo-64.webp" />
+            <img
+              class="dc-brand__logo"
+              src="/media/devandchess-logo-64.png"
+              alt=""
+              width="28"
+              height="28"
+              decoding="async"
+            />
+          </picture>
           <span class="dc-brand__wordmark">DevandChess</span>
           <span class="dc-alpha-tag">${escapeHtml(t.nav.alphaBadge)}</span>
         </a>
@@ -530,28 +537,37 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
               <div class="dc-app-window">
                 <div class="dc-app-window__bar">
                   <span class="dc-app-window__title">
-                    <img src="/media/devandchess-logo.png" alt="" width="16" height="16" decoding="async" />
+                    <picture class="dc-inline-picture">
+                      <source type="image/webp" srcset="/media/devandchess-logo-64.webp" />
+                      <img src="/media/devandchess-logo-64.png" alt="" width="16" height="16" decoding="async" />
+                    </picture>
                     <span>${escapeHtml(t.hero.windowCaption)}</span>
                   </span>
                   <span class="dc-app-window__controls">${renderWindowControlsSvg()}</span>
                 </div>
                 <div class="dc-app-window__screen">
-                  <img
-                    class="dc-app-window__img dc-img-dark"
-                    src="${HERO_CAPTURE.srcDark}"
-                    alt="${escapeHtml(HERO_CAPTURE.alt[lang])}"
-                    width="1440"
-                    height="900"
-                    ${darkHeroAttrs}
-                  />
-                  <img
-                    class="dc-app-window__img dc-img-light"
-                    src="${HERO_CAPTURE.srcLight}"
-                    alt="${escapeHtml(HERO_CAPTURE.alt[lang])}"
-                    width="1440"
-                    height="900"
-                    ${lightHeroAttrs}
-                  />
+                  <picture class="dc-picture dc-img-dark">
+                    <source type="image/webp" srcset="${HERO_CAPTURE.srcDarkWebp}" />
+                    <img
+                      class="dc-app-window__img"
+                      src="${HERO_CAPTURE.srcDark}"
+                      alt="${escapeHtml(HERO_CAPTURE.alt[lang])}"
+                      width="1440"
+                      height="900"
+                      ${darkHeroAttrs}
+                    />
+                  </picture>
+                  <picture class="dc-picture dc-img-light">
+                    <source type="image/webp" srcset="${HERO_CAPTURE.srcLightWebp}" />
+                    <img
+                      class="dc-app-window__img"
+                      src="${HERO_CAPTURE.srcLight}"
+                      alt="${escapeHtml(HERO_CAPTURE.alt[lang])}"
+                      width="1440"
+                      height="900"
+                      ${lightHeroAttrs}
+                    />
+                  </picture>
                 </div>
               </div>
             </div>
@@ -796,7 +812,10 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
     <footer class="dc-footer">
       <div class="dc-wrap dc-footer__inner">
         <div class="dc-footer__brand">
-          <img src="/media/devandchess-logo.png" alt="" width="20" height="20" loading="lazy" decoding="async" />
+          <picture class="dc-inline-picture">
+            <source type="image/webp" srcset="/media/devandchess-logo-64.webp" />
+            <img src="/media/devandchess-logo-64.png" alt="" width="20" height="20" loading="lazy" decoding="async" />
+          </picture>
           <strong>DevandChess</strong>
           <span>·</span>
           <span>${escapeHtml(t.footer.status)}</span>
@@ -913,7 +932,7 @@ function mountApp(): void {
     document.documentElement.dataset.resolvedScheme = resolved;
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (themeColorMeta) {
-      themeColorMeta.setAttribute('content', resolved === 'light' ? '#ffffff' : '#090b10');
+      themeColorMeta.setAttribute('content', resolved === 'light' ? '#fbf9fc' : '#000000');
     }
     const t = COPY[state.lang];
     const def = ORDERED_THEMES.find((item) => item.id === themeId) ?? ORDERED_THEMES[0];

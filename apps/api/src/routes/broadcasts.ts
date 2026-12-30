@@ -7,7 +7,7 @@ import type {
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
 import type { FastifyInstance } from 'fastify';
-import { sendApiError } from '../utils/http.js';
+import { sendApiError, sendJsonWithEtag } from '../utils/http.js';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const BROADCAST_LIST_TTL_MS = 60_000;
@@ -384,12 +384,14 @@ function getOfflineFallbackGames(roundId: string): BroadcastGame[] {
 }
 
 export async function registerBroadcastRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/broadcasts', async (req) => {
+  app.get('/api/broadcasts', async (req, reply) => {
     const q = (req.query ?? {}) as { refresh?: string };
     const now = Date.now();
 
     if (q.refresh !== '1' && listCache && listCache.expiresAt > now) {
-      return listCache.value;
+      return sendJsonWithEtag(req, reply, listCache.value, {
+        cacheControl: 'public, max-age=30, stale-while-revalidate=60',
+      });
     }
 
     try {
@@ -430,7 +432,9 @@ export async function registerBroadcastRoutes(app: FastifyInstance): Promise<voi
         broadcasts,
       };
       listCache = { value: payload, expiresAt: now + BROADCAST_LIST_TTL_MS };
-      return payload;
+      return sendJsonWithEtag(req, reply, payload, {
+        cacheControl: 'public, max-age=30, stale-while-revalidate=60',
+      });
     } catch {
       const fallback: BroadcastListResponse = {
         live: false,
@@ -438,7 +442,10 @@ export async function registerBroadcastRoutes(app: FastifyInstance): Promise<voi
         cachedAt: new Date(now).toISOString(),
         broadcasts: OFFLINE_BROADCASTS,
       };
-      return fallback;
+      return sendJsonWithEtag(req, reply, fallback, {
+        cacheControl: 'public, max-age=15',
+        etagSeed: `offline-broadcasts:${OFFLINE_BROADCASTS.map((b) => b.id).join(',')}`,
+      });
     }
   });
 
@@ -459,12 +466,17 @@ export async function registerBroadcastRoutes(app: FastifyInstance): Promise<voi
         cachedAt: new Date(now).toISOString(),
         games: getOfflineFallbackGames(cleanRoundId),
       };
-      return payload;
+      return sendJsonWithEtag(req, reply, payload, {
+        cacheControl: 'public, max-age=300',
+        etagSeed: `offline-round:${cleanRoundId}`,
+      });
     }
 
     const cached = roundCache.get(cleanRoundId);
     if (cached && cached.expiresAt > now) {
-      return cached.value;
+      return sendJsonWithEtag(req, reply, cached.value, {
+        cacheControl: 'public, max-age=15, stale-while-revalidate=30',
+      });
     }
 
     try {
@@ -497,7 +509,9 @@ export async function registerBroadcastRoutes(app: FastifyInstance): Promise<voi
         games,
       };
       roundCache.set(cleanRoundId, { value: payload, expiresAt: now + BROADCAST_ROUND_TTL_MS });
-      return payload;
+      return sendJsonWithEtag(req, reply, payload, {
+        cacheControl: 'public, max-age=15, stale-while-revalidate=30',
+      });
     } catch {
       const fallback: BroadcastRoundResponse = {
         roundId: cleanRoundId,
@@ -506,7 +520,10 @@ export async function registerBroadcastRoutes(app: FastifyInstance): Promise<voi
         cachedAt: new Date(now).toISOString(),
         games: getOfflineFallbackGames(cleanRoundId),
       };
-      return fallback;
+      return sendJsonWithEtag(req, reply, fallback, {
+        cacheControl: 'public, max-age=15',
+        etagSeed: `offline-fallback-round:${cleanRoundId}`,
+      });
     }
   });
 }

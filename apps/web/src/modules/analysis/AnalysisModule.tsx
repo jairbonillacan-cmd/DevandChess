@@ -70,11 +70,25 @@ import {
   DuSwitch,
   DuTooltip,
 } from '../../components/devand/DevandPrimitives';
-import { api } from '../../lib/api';
+import {
+  api,
+  fetchExplorerCached,
+  getCachedEco,
+  getCachedExplorer,
+  isAbortError,
+  lookupEcoCached,
+} from '../../lib/api';
 import { engineWs } from '../../lib/engineWs';
 import { lang, localeTag, t, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
-import { boardPrefs, consumeAnalysisTransfer, profile, showToast } from '../../store/appStore';
+import {
+  boardPrefs,
+  consumeAnalysisTransfer,
+  profile,
+  refreshActiveAnalysisSnapshot,
+  showToast,
+  syncActiveAnalysisSnapshot,
+} from '../../store/appStore';
 
 const LazyBoardSetupModal = lazy(() =>
   import('../../components/board/BoardSetupModal').then((m) => ({ default: m.BoardSetupModal }))
@@ -142,18 +156,30 @@ const NAG_OPTIONS: ReadonlyArray<{
   labelEs: string;
   color: string;
 }> = [
-  { symbol: '!', pgnCode: '$1', labelEn: 'Good move', labelEs: 'Buena jugada', color: '#45b27a' },
-  { symbol: '?', pgnCode: '$2', labelEn: 'Mistake', labelEs: 'Error', color: '#e69b3a' },
-  { symbol: '!!', pgnCode: '$3', labelEn: 'Brilliant move', labelEs: 'Jugada brillante', color: '#2dc6c6' },
-  { symbol: '??', pgnCode: '$4', labelEn: 'Blunder', labelEs: 'Error grave', color: '#e05852' },
+  {
+    symbol: '!!',
+    pgnCode: '$3',
+    labelEn: 'Brilliant move',
+    labelEs: 'Jugada brillante',
+    color: 'var(--nag-brilliant)',
+  },
+  { symbol: '!', pgnCode: '$1', labelEn: 'Good move', labelEs: 'Buena jugada', color: 'var(--nag-good)' },
   {
     symbol: '!?',
     pgnCode: '$5',
     labelEn: 'Interesting move',
     labelEs: 'Jugada interesante',
-    color: '#589be0',
+    color: 'var(--nag-interesting)',
   },
-  { symbol: '?!', pgnCode: '$6', labelEn: 'Dubious move', labelEs: 'Jugada dudosa', color: '#d8b44c' },
+  {
+    symbol: '?!',
+    pgnCode: '$6',
+    labelEn: 'Dubious move',
+    labelEs: 'Jugada dudosa',
+    color: 'var(--nag-dubious)',
+  },
+  { symbol: '?', pgnCode: '$2', labelEn: 'Mistake', labelEs: 'Error', color: 'var(--nag-mistake)' },
+  { symbol: '??', pgnCode: '$4', labelEn: 'Blunder', labelEs: 'Error grave', color: 'var(--nag-blunder)' },
 ];
 
 const NAG_TO_PGN: Record<NagSymbol, string> = {
@@ -166,12 +192,12 @@ const NAG_TO_PGN: Record<NagSymbol, string> = {
 };
 
 const NAG_COLOR_MAP: Record<NagSymbol, string> = {
-  '!': '#45b27a',
-  '?': '#e69b3a',
-  '!!': '#2dc6c6',
-  '??': '#e05852',
-  '!?': '#589be0',
-  '?!': '#d8b44c',
+  '!!': 'var(--nag-brilliant)',
+  '!': 'var(--nag-good)',
+  '!?': 'var(--nag-interesting)',
+  '?!': 'var(--nag-dubious)',
+  '?': 'var(--nag-mistake)',
+  '??': 'var(--nag-blunder)',
 };
 
 const MOTIF_LABELS: Record<string, { en: string; es: string }> = {
@@ -379,6 +405,7 @@ export function AnalysisModule() {
     const payload = { tabs: tabs(), activeId: activeTabId() };
     try {
       localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(payload));
+      refreshActiveAnalysisSnapshot();
     } catch {
       // ignore storage quota
     }
@@ -804,6 +831,7 @@ export function AnalysisModule() {
       return;
     }
 
+    // engineWs.analyze() sends immediate stop + 45ms debounce internally for 60fps arrow-key scrubbing
     engineWs.analyze({
       fen,
       stockfish: { enabled: sfOn, depth, multiPv: mpv },
@@ -814,39 +842,75 @@ export function AnalysisModule() {
 
   createEffect(() => {
     const fen = currentFen();
-    let active = true;
-    void api
-      .get<{ opening: EcoOpening | null }>(`/api/openings/eco/lookup?fen=${encodeURIComponent(fen)}`)
+    const tabId = activeTab().id;
+    const cached = getCachedEco(fen);
+    if (cached) {
+      setEco(cached.opening ?? null);
+      if (cached.opening) {
+        syncActiveAnalysisSnapshot({
+          tabId,
+          eco: cached.opening.eco,
+          openingName: lang() === 'es' ? cached.opening.nameEs || cached.opening.name : cached.opening.name,
+        });
+      }
+      return;
+    }
+    const controller = new AbortController();
+    void lookupEcoCached(fen, { signal: controller.signal, laneKey: 'analysis-eco' })
       .then((res) => {
-        if (active) setEco(res.opening ?? null);
+        if (!controller.signal.aborted) {
+          const opening = res.opening ?? null;
+          setEco(opening);
+          if (opening) {
+            syncActiveAnalysisSnapshot({
+              tabId,
+              eco: opening.eco,
+              openingName: lang() === 'es' ? opening.nameEs || opening.name : opening.name,
+            });
+          }
+        }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!isAbortError(err)) {
+          // Ignore transient lookup error
+        }
+      });
     onCleanup(() => {
-      active = false;
+      controller.abort();
     });
   });
 
   createEffect(() => {
     const fen = currentFen();
     const src = explorerSource();
-    let active = true;
+    const cached = getCachedExplorer(fen, src);
+    if (cached) {
+      setExplorerData(cached);
+      setExplorerLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
     setExplorerLoading(true);
     const timer = window.setTimeout(() => {
-      void api
-        .get<OpeningExplorerResult>(`/api/explorer?fen=${encodeURIComponent(fen)}&source=${src}`)
+      void fetchExplorerCached(fen, src, { signal: controller.signal, laneKey: 'analysis-explorer' })
         .then((res) => {
-          if (active) setExplorerData(res);
+          if (!controller.signal.aborted) {
+            setExplorerData(res);
+          }
         })
-        .catch(() => {
-          if (active) setExplorerData(null);
+        .catch((err) => {
+          if (!controller.signal.aborted && !isAbortError(err)) {
+            setExplorerData(null);
+          }
         })
         .finally(() => {
-          if (active) setExplorerLoading(false);
+          if (!controller.signal.aborted) setExplorerLoading(false);
         });
-    }, 120);
+    }, 85);
     onCleanup(() => {
-      active = false;
       window.clearTimeout(timer);
+      controller.abort();
     });
   });
 
@@ -1079,28 +1143,29 @@ export function AnalysisModule() {
         type="button"
         data-ply={move.ply}
         onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: move.ply }))}
-        class="flex w-full items-center justify-between gap-1 rounded-md px-2 py-1 text-left text-[12.5px] font-medium transition-colors"
+        class={`flex w-full items-center justify-between gap-1 rounded-[6px] px-2 py-1 text-left text-[12.5px] transition-colors ${
+          isActive()
+            ? 'font-semibold text-[var(--text-primary)]'
+            : 'font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+        }`}
         style={{
           border: 'none',
           cursor: 'pointer',
-          background: isActive()
-            ? 'color-mix(in oklab, var(--md-sys-color-primary) 18%, var(--md-sys-color-surface-container-high))'
-            : 'transparent',
-          color: isActive() ? 'var(--md-sys-color-on-surface)' : 'var(--md-sys-color-on-surface-variant)',
+          background: isActive() ? 'var(--dc-active-bg)' : undefined,
         }}
       >
         <span class="truncate">
           {formatSan(move.san, notation())}
           <Show when={userNag()}>
             {(nag) => (
-              <span class="ml-0.5 font-bold" style={{ color: NAG_COLOR_MAP[nag()] }}>
+              <span class="ml-1 font-bold" style={{ color: NAG_COLOR_MAP[nag()] }}>
                 {nag()}
               </span>
             )}
           </Show>
           <Show when={showAutoSymbol() && meta()}>
             {(mt) => (
-              <span class="ml-0.5 font-bold" style={{ color: mt().color }}>
+              <span class="ml-1 font-bold" style={{ color: mt().color }}>
                 {mt().symbol}
               </span>
             )}
@@ -1118,7 +1183,7 @@ export function AnalysisModule() {
   };
 
   return (
-    <div class="space-y-3">
+    <div class="dc-analysis-studio flex flex-col gap-2.5 xl:h-[calc(100dvh-74px)] xl:overflow-hidden">
       <input
         ref={pgnFileInputEl}
         type="file"
@@ -1423,10 +1488,13 @@ export function AnalysisModule() {
         ]}
       />
 
-      {/* ==================== MAIN BODY: COMMANDING STICKY BOARD + PRECISION RIGHT RAIL ==================== */}
-      <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-        <div class="xl:sticky xl:top-[64px] xl:col-span-6 2xl:col-span-7">
-          <div class="flex items-stretch justify-center gap-2">
+      {/* ==================== MAIN BODY: LOCKED VIEWPORT BOARD + INDEPENDENT SCROLLING RIGHT STUDIO ==================== */}
+      <div class="grid min-h-0 flex-1 grid-cols-1 gap-4 xl:grid-cols-12">
+        <div class="flex flex-col items-center justify-center gap-2 xl:col-span-6 2xl:col-span-7 xl:h-full xl:min-h-0">
+          <div
+            class="flex w-full items-stretch justify-center gap-2"
+            style={{ 'max-width': 'min(100%, 620px, calc(100dvh - 200px))' }}
+          >
             <Show when={showEvalBar()}>
               <EvalBar
                 scoreCp={topSfLine()?.scoreCp ?? topLc0Line()?.scoreCp}
@@ -1440,28 +1508,124 @@ export function AnalysisModule() {
               lastMove={lastMove()}
               arrows={arrows()}
               onMove={handleBoardMove}
-              maxWidth={640}
+              maxWidth={600}
             />
+          </div>
+
+          {/* Quiet compact playback bar directly below the locked board — always visible without scrolling */}
+          <div
+            class="flex w-full items-center justify-between gap-2 rounded-[10px] px-2 py-1"
+            style={{
+              'max-width': 'min(100%, 620px, calc(100dvh - 200px))',
+              background: 'var(--bg-surface)',
+              'box-shadow': '0 0 0 1px var(--border-subtle) inset',
+            }}
+          >
+            <div class="flex items-center gap-0.5">
+              <button
+                type="button"
+                disabled={activeTab().currentPly <= 0}
+                onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: 0 }))}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                title={tr('Start (Home)', 'Inicio (Home)')}
+                aria-label={tr('Go to start', 'Ir al inicio')}
+              >
+                <ChevronFirst class="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={activeTab().currentPly <= 0}
+                onClick={() =>
+                  patchActiveTab((tab) => ({ ...tab, currentPly: Math.max(0, tab.currentPly - 1) }))
+                }
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                title={tr('Previous (←)', 'Anterior (←)')}
+                aria-label={tr('Previous move', 'Jugada anterior')}
+              >
+                <ChevronLeft class="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={activeTab().currentPly >= activeTab().moves.length}
+                onClick={() =>
+                  patchActiveTab((tab) => ({
+                    ...tab,
+                    currentPly: Math.min(tab.moves.length, tab.currentPly + 1),
+                  }))
+                }
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                title={tr('Next (→)', 'Siguiente (→)')}
+                aria-label={tr('Next move', 'Jugada siguiente')}
+              >
+                <ChevronRight class="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={activeTab().currentPly >= activeTab().moves.length}
+                onClick={() => patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }))}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                title={tr('End (End)', 'Final (End)')}
+                aria-label={tr('Go to end', 'Ir al final')}
+              >
+                <ChevronLast class="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <span
+              class="text-[11.5px] text-[var(--text-secondary)] tabular-nums"
+              style={{ 'font-family': 'var(--app-mono-font)' }}
+            >
+              {tr('Ply', 'Jug.')} {activeTab().currentPly}/{activeTab().moves.length}
+            </span>
+
+            <button
+              type="button"
+              onClick={() =>
+                patchActiveTab((tab) => ({
+                  ...tab,
+                  orientation: tab.orientation === 'white' ? 'black' : 'white',
+                }))
+              }
+              class="dc-tool-btn dc-tool-btn--compact"
+              title={tr('Flip board (F)', 'Voltear tablero (F)')}
+              aria-label={tr('Flip board', 'Voltear tablero')}
+            >
+              <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
+              <span class="hidden sm:inline">{tr('Flip', 'Voltear')}</span>
+            </button>
           </div>
         </div>
 
-        <div class="space-y-3 xl:col-span-6 2xl:col-span-5">
+        <div class="space-y-2.5 xl:col-span-6 2xl:col-span-5 xl:h-full xl:min-h-0 xl:overflow-y-auto xl:pr-1">
           {/* 1. COMPACT ENGINE PANEL */}
           <section class="content-box surface-container-low gap-10" style={{ padding: '12px' }}>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="simple-container align-center gap-8">
-                <select
-                  value={engineMode()}
+                <fieldset
+                  class="dc-toggle-group"
                   aria-label={tr('Select analysis engine', 'Seleccionar motor de análisis')}
-                  onChange={(e) => setEngineMode(e.currentTarget.value as EngineMode)}
-                  class="du-custom-select"
-                  style={{ 'min-inline-size': '136px' }}
                 >
-                  <option value="stockfish">Stockfish 19</option>
-                  <option value="lc0">Lc0 GPU</option>
-                  <option value="maia3">Maia-3</option>
-                  <option value="triple">{tr('Triple Engine', 'Triple Motor')}</option>
-                </select>
+                  <For
+                    each={[
+                      { id: 'stockfish' as const, label: 'SF 19' },
+                      { id: 'lc0' as const, label: 'Lc0' },
+                      { id: 'maia3' as const, label: 'Maia' },
+                      { id: 'triple' as const, label: tr('Triple', 'Triple') },
+                    ]}
+                  >
+                    {(opt) => (
+                      <button
+                        type="button"
+                        class="dc-toggle-chip"
+                        data-active={engineMode() === opt.id ? 'true' : 'false'}
+                        aria-pressed={engineMode() === opt.id ? 'true' : 'false'}
+                        onClick={() => setEngineMode(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    )}
+                  </For>
+                </fieldset>
                 <DuSwitch
                   checked={engineEnabled()}
                   onChange={setEngineEnabled}
@@ -1476,7 +1640,7 @@ export function AnalysisModule() {
                     aria-label={tr('Stockfish depth', 'Profundidad Stockfish')}
                     onChange={(e) => setSfDepth(Number(e.currentTarget.value))}
                     class="du-custom-select"
-                    style={{ 'min-inline-size': 'auto', padding: '4px 8px', 'font-size': '12px' }}
+                    style={{ 'min-inline-size': 'auto', padding: '4px 8px', 'font-size': '11.5px' }}
                   >
                     <For each={[14, 18, 20, 22, 24]}>
                       {(d) => <option value={d}>{tr(`D${d}`, `P${d}`)}</option>}
@@ -1485,8 +1649,8 @@ export function AnalysisModule() {
                 </Show>
 
                 <div
-                  class="inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 tabular-nums"
-                  style={{ border: '1px solid var(--border-hairline)' }}
+                  class="inline-flex items-center gap-0.5 rounded-[8px] px-1 py-0.5 tabular-nums"
+                  style={{ background: 'var(--bg-elevated)' }}
                   title={tr('MultiPV lines (1–4)', 'Líneas MultiPV (1–4)')}
                 >
                   <button
@@ -1494,7 +1658,7 @@ export function AnalysisModule() {
                     disabled={multiPv() <= 1}
                     onClick={() => setMultiPv((n) => Math.max(1, n - 1))}
                     class="dc-tool-btn dc-tool-btn--icon"
-                    style={{ border: 'none', 'inline-size': '22px', 'block-size': '22px' }}
+                    style={{ 'inline-size': '22px', 'block-size': '22px' }}
                     aria-label={tr('Fewer lines', 'Menos líneas')}
                   >
                     <Minus class="h-3 w-3" aria-hidden="true" />
@@ -1507,7 +1671,7 @@ export function AnalysisModule() {
                     disabled={multiPv() >= 4}
                     onClick={() => setMultiPv((n) => Math.min(4, n + 1))}
                     class="dc-tool-btn dc-tool-btn--icon"
-                    style={{ border: 'none', 'inline-size': '22px', 'block-size': '22px' }}
+                    style={{ 'inline-size': '22px', 'block-size': '22px' }}
                     aria-label={tr('More lines', 'Más líneas')}
                   >
                     <Plus class="h-3 w-3" aria-hidden="true" />
@@ -1753,10 +1917,10 @@ export function AnalysisModule() {
                                   onClick={() =>
                                     handleBoardMove(c.uci.slice(0, 2), c.uci.slice(2, 4), c.uci[4])
                                   }
-                                  class="relative flex w-full items-center justify-between overflow-hidden rounded-md px-2 py-1 text-left transition-colors"
+                                  class="relative flex w-full items-center justify-between overflow-hidden rounded-[7px] px-2 py-1 text-left transition-colors hover:bg-[var(--bg-hover)]"
                                   style={{
-                                    border: '1px solid var(--border-hairline)',
-                                    background: 'var(--md-sys-color-surface-container-low)',
+                                    border: 'none',
+                                    background: 'var(--bg-elevated)',
                                     cursor: 'pointer',
                                   }}
                                 >
@@ -1824,13 +1988,16 @@ export function AnalysisModule() {
             <Show when={rightTab() === 'moves'}>
               <div
                 ref={moveListEl}
-                class="content-box background max-h-44 overflow-y-auto"
-                style={{ 'border-radius': '9px', padding: '6px' }}
+                class="block max-h-48 overflow-y-auto rounded-[9px] px-1.5 py-1.5"
+                style={{
+                  background:
+                    'color-mix(in oklab, var(--md-sys-color-background) 52%, var(--md-sys-color-surface-container-low))',
+                }}
               >
                 <Show
                   when={moveRows().length > 0}
                   fallback={
-                    <p class="px-1.5 py-2 body-small outline-text" style={{ margin: 0 }}>
+                    <p class="px-2 py-2 body-small outline-text" style={{ margin: 0 }}>
                       {tr(
                         'Play on the board, pick a move from Explorer, or import a PGN.',
                         'Mueve piezas en el tablero, elige una jugada en Explorador o importa un PGN.'
@@ -1841,9 +2008,9 @@ export function AnalysisModule() {
                   <div class="space-y-0.5">
                     <For each={moveRows()}>
                       {(row) => (
-                        <div class="grid grid-cols-[32px_1fr_1fr] items-center gap-1">
+                        <div class="grid grid-cols-[36px_1fr_1fr] items-center gap-1 rounded-[6px] even:bg-[var(--dc-row-hover)]/45">
                           <span
-                            class="pr-1 text-right text-[11px] outline-text tabular-nums select-none"
+                            class="pr-1.5 text-right text-[11px] outline-text tabular-nums select-none"
                             style={{ 'font-family': 'var(--app-mono-font)' }}
                           >
                             {row.moveNumber}.

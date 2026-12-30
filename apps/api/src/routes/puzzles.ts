@@ -93,7 +93,8 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
     return snapshot;
   });
 
-  app.get('/api/puzzles/themes', async () => {
+  app.get('/api/puzzles/themes', async (_req, reply) => {
+    reply.header('Cache-Control', 'public, max-age=3600');
     const themes = await duckdb.getPuzzleThemes();
     return { themes };
   });

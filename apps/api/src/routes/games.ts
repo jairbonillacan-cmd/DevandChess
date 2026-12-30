@@ -11,8 +11,13 @@ import type { FastifyInstance } from 'fastify';
 import { duckdb } from '../db/duckdb.js';
 import { getDb, touchDailyActivity } from '../db/sqlite.js';
 import { reviewPgnGame } from '../engines/game-reviewer.js';
-import { invalidateProfileCache } from '../utils/cache.js';
-import { sendApiError } from '../utils/http.js';
+import {
+  getCachedGamesList,
+  invalidateGamesCache,
+  invalidateProfileCache,
+  setCachedGamesList,
+} from '../utils/cache.js';
+import { computeWeakEtag, isIfNoneMatchHit, sendApiError } from '../utils/http.js';
 
 const USER_AGENT = 'DevandChess/1.0';
 const SCOUT_TREE_MAX_PLIES = 4;
@@ -520,7 +525,7 @@ async function scoutOpponent(params: {
 }
 
 export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/games', async (req) => {
+  app.get('/api/games', async (req, reply) => {
     const db = getDb();
     const q = (req.query ?? {}) as {
       q?: string;
@@ -529,28 +534,49 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       eco?: string;
       limit?: string;
     };
-    const where: string[] = [];
-    const params: Array<string | number> = [];
-
     const searchText = (q.q ?? q.search ?? '').trim();
-    if (searchText) {
-      const term = `%${searchText}%`;
-      where.push('(white LIKE ? OR black LIKE ? OR opening_name LIKE ? OR event LIKE ?)');
-      params.push(term, term, term, term);
-    }
-    if (q.source && q.source !== 'all') {
-      where.push('source = ?');
-      params.push(q.source);
-    }
-    if (q.eco) {
-      where.push('eco LIKE ?');
-      params.push(`${q.eco.trim()}%`);
+    const sourceFilter = q.source && q.source !== 'all' ? q.source : '';
+    const ecoFilter = (q.eco ?? '').trim();
+    const limit = Math.max(1, Math.min(200, Number(q.limit ?? 100)));
+    const cacheKey = `${searchText}|${sourceFilter}|${ecoFilter}|${limit}`;
+
+    let entry = getCachedGamesList(db.dbPath, cacheKey);
+    if (!entry) {
+      const where: string[] = [];
+      const params: Array<string | number> = [];
+
+      if (searchText) {
+        const term = `%${searchText}%`;
+        where.push('(white LIKE ? OR black LIKE ? OR opening_name LIKE ? OR event LIKE ?)');
+        params.push(term, term, term, term);
+      }
+      if (sourceFilter) {
+        where.push('source = ?');
+        params.push(sourceFilter);
+      }
+      if (ecoFilter) {
+        where.push('eco LIKE ?');
+        params.push(`${ecoFilter}%`);
+      }
+
+      const sql = `SELECT * FROM games ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY date DESC, created_at DESC LIMIT ?`;
+      const rows = db.prepare(sql).all(...params, limit);
+      const games = rows.map(mapGame);
+      const serialized = JSON.stringify({ games });
+      entry = {
+        games,
+        serialized,
+        etag: computeWeakEtag(serialized),
+      };
+      setCachedGamesList(db.dbPath, cacheKey, entry);
     }
 
-    const limit = Math.max(1, Math.min(200, Number(q.limit ?? 100)));
-    const sql = `SELECT * FROM games ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY date DESC, created_at DESC LIMIT ?`;
-    const rows = db.prepare(sql).all(...params, limit);
-    return { games: rows.map(mapGame) };
+    reply.header('ETag', entry.etag);
+    reply.header('Cache-Control', 'private, no-cache');
+    if (isIfNoneMatchHit(req.headers['if-none-match'], entry.etag)) {
+      return reply.code(304).send();
+    }
+    return reply.type('application/json; charset=utf-8').send(entry.serialized);
   });
 
   app.get('/api/games/report', async (req) => {
@@ -785,6 +811,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       JSON.stringify(body.tags ?? [])
     );
 
+    invalidateGamesCache();
     if (body.source === 'sparring') {
       touchDailyActivity(db, { sparring_games: 1, study_minutes: 15 });
     }
@@ -797,6 +824,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const { id } = req.params as { id: string };
     db.prepare('DELETE FROM games WHERE id = ?').run(id);
+    invalidateGamesCache();
     return { deleted: true };
   });
 
@@ -824,6 +852,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       id
     );
 
+    invalidateGamesCache();
     touchDailyActivity(db, { games_reviewed: 1, study_minutes: 10 });
     return report;
   });
@@ -926,6 +955,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
+    if (imported > 0) invalidateGamesCache();
     if (!body.tagAsOpponent) {
       db.prepare('UPDATE user_profile SET lichess_username = ? WHERE id = 1').run(username);
       invalidateProfileCache();
@@ -1018,6 +1048,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
+    if (imported > 0) invalidateGamesCache();
     if (!body.tagAsOpponent) {
       db.prepare('UPDATE user_profile SET chesscom_username = ? WHERE id = 1').run(username);
       invalidateProfileCache();

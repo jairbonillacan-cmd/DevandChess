@@ -15,7 +15,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { WdlBar } from '../../components/board/WdlBar';
 import { DuPrettyChoice, DuPrettyDetails, DuPrettyTabs } from '../../components/devand/DevandPrimitives';
-import { api } from '../../lib/api';
+import { api, apiRequest, fetchExplorerCached, getCachedExplorer, isAbortError } from '../../lib/api';
 import { lang, localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
@@ -32,6 +32,8 @@ export function OpeningsModule() {
   const soundOn = () => boardPrefs().soundEnabled;
 
   let disposed = false;
+  let repsAbort: AbortController | null = null;
+  let treeAbort: AbortController | null = null;
 
   const [tab, setTab] = createSignal<'repertoires' | 'drill' | 'explorer'>('repertoires');
   const [repertoires, setRepertoires] = createSignal<RepertoireRecord[]>([]);
@@ -57,25 +59,36 @@ export function OpeningsModule() {
   const [ecoResults, setEcoResults] = createSignal<EcoOpening[]>([]);
 
   const loadRepertoires = async () => {
+    repsAbort?.abort();
+    const ac = new AbortController();
+    repsAbort = ac;
     try {
-      const res = await api.get<{ repertoires: RepertoireRecord[] }>('/api/repertoires');
-      if (disposed) return;
+      const res = await apiRequest<{ repertoires: RepertoireRecord[] }>('/api/repertoires', {
+        signal: ac.signal,
+      });
+      if (disposed || ac.signal.aborted) return;
       setRepertoires(res.repertoires);
       if (!selectedRepId() && res.repertoires[0]) {
         setSelectedRepId(res.repertoires[0].id);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (!isAbortError(err)) {
+        // ignore transient error
+      }
     }
   };
 
   const loadRepertoireTree = async (id: string) => {
     if (!id) return;
+    treeAbort?.abort();
+    const ac = new AbortController();
+    treeAbort = ac;
     try {
-      const res = await api.get<{ repertoire: RepertoireRecord; nodes: RepertoireNode[] }>(
-        `/api/repertoires/${id}`
+      const res = await apiRequest<{ repertoire: RepertoireRecord; nodes: RepertoireNode[] }>(
+        `/api/repertoires/${id}`,
+        { signal: ac.signal }
       );
-      if (disposed) return;
+      if (disposed || ac.signal.aborted) return;
       setActiveRep(res.repertoire);
       setNodes(res.nodes);
       const root = res.nodes.find((n) => n.parentId === null) ?? res.nodes[0];
@@ -83,8 +96,10 @@ export function OpeningsModule() {
         setCurrentNodeId(root.id);
         setNodeComment(root.comment);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (!isAbortError(err)) {
+        // ignore transient error
+      }
     }
   };
 
@@ -92,6 +107,8 @@ export function OpeningsModule() {
     void loadRepertoires();
     onCleanup(() => {
       disposed = true;
+      repsAbort?.abort();
+      treeAbort?.abort();
     });
   });
 
@@ -104,34 +121,41 @@ export function OpeningsModule() {
     if (tab() !== 'explorer') return;
     const fen = expFen();
     const src = expSource();
-    let active = true;
-    void api
-      .get<ExplorerCompat>(`/api/explorer?fen=${encodeURIComponent(fen)}&source=${src}`)
+    const cached = getCachedExplorer(fen, src);
+    if (cached) {
+      setExpData(cached as ExplorerCompat);
+      return;
+    }
+    const ac = new AbortController();
+    void fetchExplorerCached(fen, src, { signal: ac.signal, laneKey: 'openings-explorer' })
       .then((d) => {
-        if (active && !disposed) setExpData(d);
+        if (!ac.signal.aborted && !disposed) setExpData(d as ExplorerCompat);
       })
       .catch(() => {});
     onCleanup(() => {
-      active = false;
+      ac.abort();
     });
   });
 
   createEffect(() => {
     if (tab() !== 'explorer') return;
     const q = ecoSearch();
-    let cancelled = false;
+    const ac = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const res = await api.get<{ openings: EcoOpening[] }>(
-          `/api/openings/eco/search?q=${encodeURIComponent(q)}&limit=20`
+        const res = await apiRequest<{ openings: EcoOpening[] }>(
+          `/api/openings/eco/search?q=${encodeURIComponent(q)}&limit=20`,
+          { signal: ac.signal }
         );
-        if (!cancelled && !disposed) setEcoResults(res.openings);
-      } catch {
-        // ignore search error
+        if (!ac.signal.aborted && !disposed) setEcoResults(res.openings);
+      } catch (err) {
+        if (!isAbortError(err)) {
+          // ignore search error
+        }
       }
-    }, 180);
+    }, 160);
     onCleanup(() => {
-      cancelled = true;
+      ac.abort();
       window.clearTimeout(timer);
     });
   });
@@ -285,7 +309,7 @@ export function OpeningsModule() {
   const activeDrillCard = () => drillCards()[drillIdx()];
 
   return (
-    <div class="space-y-3.5">
+    <div class="space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2.5">
         <DuPrettyTabs
           size="sm"
@@ -306,53 +330,51 @@ export function OpeningsModule() {
 
       {/* TAB 1: REPERTOIRES */}
       <Show when={tab() === 'repertoires'}>
-        <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
+        <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
           <div class="space-y-3 xl:col-span-3">
-            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-3 gap-2.5 overflow-hidden">
-              <div class="label-large on-surface-text">{tr('Repertoires', 'Repertorios')}</div>
+            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-3 space-y-2.5 overflow-hidden">
+              <div class="text-[12.5px] font-semibold text-[var(--text-primary)] px-0.5">
+                {tr('Repertoires', 'Repertorios')}
+              </div>
               <div class="space-y-1.5 min-w-0">
                 <For each={repertoires()}>
                   {(r) => {
                     const active = () => r.id === selectedRepId();
                     return (
                       <div
-                        class={`min-w-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] p-2.5 space-y-1.5 ${
-                          active() ? 'surface-container-highest' : 'background'
+                        class={`min-w-0 overflow-hidden rounded-[10px] p-2.5 space-y-1.5 transition-[background-color,box-shadow] duration-150 ${
+                          active()
+                            ? 'bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--accent)]'
+                            : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)]'
                         }`}
                       >
                         <button
                           type="button"
                           onClick={() => setSelectedRepId(r.id)}
-                          class="flex w-full min-w-0 items-center justify-between gap-2 text-left cursor-pointer"
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            padding: 0,
-                          }}
+                          class="flex w-full min-w-0 items-center justify-between gap-2 text-left bg-transparent border-0 p-0 cursor-pointer"
                         >
                           <span class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                             <span
-                              class="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-[var(--border-strong)]"
-                              style={{
-                                background: r.color === 'white' ? '#f4f2ec' : '#1f2329',
-                              }}
+                              class="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[var(--border-strong)]"
+                              style={{ background: r.color === 'white' ? '#f4f2ec' : '#1f2329' }}
                               aria-hidden="true"
                             />
-                            <span class="block min-w-0 flex-1 truncate label-medium on-surface-text">
+                            <span class="block min-w-0 flex-1 truncate text-[12.5px] font-semibold text-[var(--text-primary)]">
                               {r.name}
                             </span>
                           </span>
-                          <span class="du-badge shrink-0 tabular-nums">{r.dueCount ?? 0}</span>
+                          <span class="rounded-[6px] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] shrink-0 tabular-nums">
+                            {r.dueCount ?? 0}
+                          </span>
                         </button>
-                        <div class="flex min-w-0 items-center justify-between gap-2 body-small outline-text">
+                        <div class="flex min-w-0 items-center justify-between gap-2 text-[11.5px] text-[var(--text-muted)]">
                           <span class="truncate tabular-nums">
                             {r.nodeCount ?? 0} {tr('positions', 'posiciones')}
                           </span>
                           <button
                             type="button"
                             onClick={() => void startDrill(r.id)}
-                            class="style-7 slim rounded clear primary-text shrink-0"
-                            style={{ padding: '3px 8px' }}
+                            class="inline-flex h-6 items-center gap-1 rounded-[6px] bg-transparent px-1.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-surface)] shrink-0 transition-colors cursor-pointer"
                           >
                             <Play class="h-3 w-3" aria-hidden="true" />
                             <span>{tr('Drill', 'Practicar')}</span>
@@ -365,8 +387,10 @@ export function OpeningsModule() {
               </div>
             </div>
 
-            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-3 gap-2.5">
-              <div class="label-large on-surface-text">{tr('New repertoire', 'Nuevo repertorio')}</div>
+            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-3 space-y-2.5">
+              <div class="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                {tr('New repertoire', 'Nuevo repertorio')}
+              </div>
               <input
                 type="text"
                 autocomplete="off"
@@ -375,23 +399,46 @@ export function OpeningsModule() {
                 onInput={(e) => setNewRepName(e.currentTarget.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void createRepertoire()}
                 placeholder={tr('e.g. Sicilian Dragon…', 'Ej. Siciliana Dragón…')}
-                class="style-2 full-width"
+                class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
               />
-              <div class="simple-container gap-8">
-                <select
+              <div class="flex items-center gap-2">
+                <fieldset
                   aria-label={tr('Repertoire side', 'Color del repertorio')}
-                  value={newRepColor()}
-                  onChange={(e) => setNewRepColor(e.currentTarget.value as 'white' | 'black')}
-                  class="du-custom-select"
-                  style={{ 'min-inline-size': '104px' }}
+                  class="inline-flex items-center gap-0.5 rounded-[8px] bg-[var(--bg-elevated)] p-0.5 h-8 border-0 m-0 min-w-0"
                 >
-                  <option value="white">{tr('White', 'Blancas')}</option>
-                  <option value="black">{tr('Black', 'Negras')}</option>
-                </select>
+                  <For each={['white', 'black'] as const}>
+                    {(side) => {
+                      const selected = () => newRepColor() === side;
+                      return (
+                        <button
+                          type="button"
+                          aria-pressed={selected() ? 'true' : 'false'}
+                          onClick={() => setNewRepColor(side)}
+                          class={`inline-flex h-7 items-center gap-1 rounded-[6px] px-2 text-[11.5px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
+                            selected()
+                              ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                              : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          <span
+                            class="inline-block h-2 w-2 rounded-full ring-1 ring-[var(--border-strong)]"
+                            style={{ background: side === 'white' ? '#f4f2ec' : '#1f2329' }}
+                            aria-hidden="true"
+                          />
+                          <span>{side === 'white' ? tr('White', 'Blancas') : tr('Black', 'Negras')}</span>
+                        </button>
+                      );
+                    }}
+                  </For>
+                </fieldset>
                 <button
                   type="button"
                   onClick={() => void createRepertoire()}
-                  class="style-7 slim rounded primary-container on-primary-container-text variant-bright flex-1 anim-ripple"
+                  class="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-[8px] px-2.5 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
+                  style={{
+                    background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                    color: 'var(--md-sys-color-on-primary)',
+                  }}
                 >
                   <Plus class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{tr('Create', 'Crear')}</span>
@@ -406,23 +453,21 @@ export function OpeningsModule() {
               orientation={activeRep()?.color ?? 'white'}
               arrows={treeArrows()}
               onMove={(f, t, p) => void handleTreeBoardMove(f, t, p)}
-              maxWidth={520}
+              maxWidth={510}
             />
           </div>
 
-          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5 xl:col-span-4">
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 xl:col-span-4">
             <Show when={activeRep()}>
               {(rep) => (
                 <>
-                  <div class="simple-container justify-between align-start gap-8">
+                  <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
-                      <h3 class="title-small on-surface-text truncate" style={{ margin: 0 }}>
+                      <h3 class="text-[14px] font-semibold text-[var(--text-primary)] truncate m-0">
                         {rep().name}
                       </h3>
                       <Show when={rep().description}>
-                        <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
-                          {rep().description}
-                        </p>
+                        <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 m-0">{rep().description}</p>
                       </Show>
                     </div>
                     <Show
@@ -440,7 +485,7 @@ export function OpeningsModule() {
                           setSelectedRepId('');
                           await loadRepertoires();
                         }}
-                        class="style-7 for-icon small rounded clear error-text"
+                        class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-muted)] hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)] transition-colors cursor-pointer"
                         aria-label={tr('Delete repertoire', 'Eliminar repertorio')}
                       >
                         <Trash2 class="h-4 w-4" aria-hidden="true" />
@@ -448,38 +493,46 @@ export function OpeningsModule() {
                     </Show>
                   </div>
 
-                  <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-3 gap-2">
-                    <div class="label-small outline-text">{tr('Current line', 'Línea actual')}</div>
-                    <div class="simple-container wrap gap-4">
+                  <div class="rounded-[10px] bg-[var(--bg-elevated)] p-3 space-y-2">
+                    <div class="text-[11px] font-medium text-[var(--text-muted)]">
+                      {tr('Current line', 'Línea actual')}
+                    </div>
+                    <div class="flex flex-wrap gap-1">
                       <For each={pathToCurrent()}>
-                        {(n, i) => (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCurrentNodeId(n.id);
-                              setNodeComment(n.comment);
-                            }}
-                            class="style-2 playful"
-                            {...(n.id === currentNode()?.id ? { active: '' } : {})}
-                            style={{ padding: '4px 9px', 'font-size': '12.5px' }}
-                          >
-                            {i() === 0
-                              ? tr('Start', 'Inicio')
-                              : `${n.ply % 2 === 1 ? `${Math.ceil(n.ply / 2)}. ` : ''}${formatSan(n.moveSan ?? '', notation())}`}
-                          </button>
-                        )}
+                        {(n, i) => {
+                          const isCurrent = () => n.id === currentNode()?.id;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCurrentNodeId(n.id);
+                                setNodeComment(n.comment);
+                              }}
+                              class={`h-7 rounded-[7px] px-2 text-[12px] font-medium tabular-nums cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
+                                isCurrent()
+                                  ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                              }`}
+                              style={{ 'font-family': i() === 0 ? undefined : 'var(--app-mono-font)' }}
+                            >
+                              {i() === 0
+                                ? tr('Start', 'Inicio')
+                                : `${n.ply % 2 === 1 ? `${Math.ceil(n.ply / 2)}. ` : ''}${formatSan(n.moveSan ?? '', notation())}`}
+                            </button>
+                          );
+                        }}
                       </For>
                     </div>
                   </div>
 
-                  <div class="simple-container direction-column gap-8">
-                    <div class="label-medium on-surface-variant-text">
+                  <div class="space-y-2">
+                    <div class="text-[12px] font-medium text-[var(--text-secondary)]">
                       {tr('Continuations (move on board to add)', 'Continuaciones (mueve para extender)')}
                     </div>
                     <Show
                       when={childrenOfCurrent().length > 0}
                       fallback={
-                        <p class="body-small outline-text" style={{ margin: 0 }}>
+                        <p class="text-[12px] text-[var(--text-muted)] m-0">
                           {tr(
                             'End of branch. Play any legal move on the board to add it.',
                             'Fin de rama. Haz cualquier jugada legal en el tablero para agregarla.'
@@ -487,7 +540,7 @@ export function OpeningsModule() {
                         </p>
                       }
                     >
-                      <div class="simple-container wrap gap-6">
+                      <div class="flex flex-wrap gap-1.5">
                         <For each={childrenOfCurrent()}>
                           {(c) => (
                             <button
@@ -496,7 +549,8 @@ export function OpeningsModule() {
                                 setCurrentNodeId(c.id);
                                 setNodeComment(c.comment);
                               }}
-                              class="style-2 rounded anim-ripple"
+                              class="h-8 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3 text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
+                              style={{ 'font-family': 'var(--app-mono-font)' }}
                             >
                               {formatSan(c.moveSan ?? '', notation())}
                             </button>
@@ -507,12 +561,12 @@ export function OpeningsModule() {
                   </div>
 
                   <Show when={currentNode()?.comment}>
-                    <div class="settings-agent-card">
-                      <div class="simple-container align-center gap-6 label-medium primary-text">
+                    <div class="rounded-[10px] bg-[var(--bg-elevated)] p-3 space-y-1">
+                      <div class="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--accent)]">
                         <BookMarked class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Key idea', 'Idea estratégica')}</span>
                       </div>
-                      <p class="body-small on-surface-text" style={{ margin: 0 }}>
+                      <p class="text-[12.5px] text-[var(--text-primary)] m-0 leading-relaxed">
                         {currentNode()?.comment}
                       </p>
                     </div>
@@ -521,9 +575,13 @@ export function OpeningsModule() {
                   <button
                     type="button"
                     onClick={() => void startDrill(rep().id)}
-                    class="style-7 rounded primary-container on-primary-container-text variant-bright full-width anim-ripple"
+                    class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] px-4 text-[13px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
+                    style={{
+                      background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                      color: 'var(--md-sys-color-on-primary)',
+                    }}
                   >
-                    <Play class="h-4 w-4" aria-hidden="true" />
+                    <Play class="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{tr('Practice Repertoire (FSRS)', 'Practicar repertorio FSRS')}</span>
                   </button>
                 </>
@@ -535,7 +593,7 @@ export function OpeningsModule() {
 
       {/* TAB 2: FSRS DRILL */}
       <Show when={tab() === 'drill'}>
-        <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
             <ChessboardSolid
               fen={drillFen()}
@@ -543,14 +601,14 @@ export function OpeningsModule() {
               movableColor={drillFen().split(' ')[1] === 'b' ? 'black' : 'white'}
               arrows={drillHint()}
               onMove={handleDrillMove}
-              maxWidth={530}
+              maxWidth={520}
             />
           </div>
-          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5 lg:col-span-6">
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 lg:col-span-6">
             <Show
               when={activeDrillCard()}
               fallback={
-                <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
+                <p class="text-[12.5px] text-[var(--text-secondary)] m-0">
                   {tr(
                     'Pick a repertoire in My Repertoires to start spaced-repetition practice.',
                     'Selecciona un repertorio en Mis repertorios para iniciar tu sesión FSRS.'
@@ -560,7 +618,7 @@ export function OpeningsModule() {
             >
               {(card) => (
                 <>
-                  <div class="simple-container justify-between body-small outline-text tabular-nums">
+                  <div class="flex items-center justify-between text-[12px] text-[var(--text-muted)] tabular-nums">
                     <span>
                       {tr('Card', 'Tarjeta')} {drillIdx() + 1} / {drillCards().length}
                     </span>
@@ -568,10 +626,8 @@ export function OpeningsModule() {
                       {tr('Reps:', 'Repasos:')} {card().reps}
                     </span>
                   </div>
-                  <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
-                    {card().title}
-                  </h3>
-                  <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
+                  <h3 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">{card().title}</h3>
+                  <p class="text-[12.5px] text-[var(--text-secondary)] m-0">
                     {tr(
                       'Play your prepared repertoire move on the board.',
                       'Juega tu línea preparada en el tablero.'
@@ -580,9 +636,15 @@ export function OpeningsModule() {
 
                   <div aria-live="polite">
                     <Show when={drillStatus() === 'wrong'}>
-                      <div class="du-banner anim-error-shake" data-tone="error">
+                      <div
+                        class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px] anim-error-shake"
+                        style={{
+                          background: 'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
+                          color: 'var(--state-danger)',
+                        }}
+                      >
                         <XCircle class="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span class="body-small">
+                        <span>
                           {tr('Prepared move:', 'Jugada preparada:')}{' '}
                           <strong>
                             {formatSan(uciToSan(drillFen(), card().solutionUci[0] ?? '') ?? '', notation())}
@@ -593,50 +655,67 @@ export function OpeningsModule() {
 
                     <Show when={drillStatus() === 'solved'}>
                       <div class="space-y-3">
-                        <div class="du-banner">
+                        <div
+                          class="flex items-start gap-2 rounded-[10px] px-3 py-2.5"
+                          style={{
+                            background: 'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))',
+                          }}
+                        >
                           <CheckCircle2
-                            class="h-4 w-4 shrink-0"
-                            style={{ color: 'var(--md-sys-color-success)' }}
+                            class="mt-0.5 h-4 w-4 shrink-0"
+                            style={{ color: 'var(--state-good)' }}
                             aria-hidden="true"
                           />
                           <div>
-                            <div class="label-large" style={{ color: 'var(--md-sys-color-success)' }}>
+                            <div class="text-[12.5px] font-semibold" style={{ color: 'var(--state-good)' }}>
                               {tr('Exact', 'Exacto')}
                             </div>
                             <Show when={card().promptNote}>
-                              <p class="body-small on-surface-variant-text mt-0.5" style={{ margin: 0 }}>
+                              <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 m-0">
                                 {card().promptNote}
                               </p>
                             </Show>
                           </div>
                         </div>
 
-                        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                           <button
                             type="button"
                             onClick={() => void submitDrillGrade(1)}
-                            class="style-7 slim rounded error-container on-error-container-text"
+                            class="h-8 rounded-[8px] px-2 text-[12px] font-medium cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
+                            style={{
+                              background: 'color-mix(in oklab, var(--state-danger) 15%, var(--bg-elevated))',
+                              color: 'var(--state-danger)',
+                            }}
                           >
                             {tr('Again', 'Otra vez')}
                           </button>
                           <button
                             type="button"
                             onClick={() => void submitDrillGrade(2)}
-                            class="style-7 slim rounded secondary-container on-secondary-container-text"
+                            class="h-8 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
                           >
                             {tr('Hard', 'Difícil')}
                           </button>
                           <button
                             type="button"
                             onClick={() => void submitDrillGrade(3)}
-                            class="style-7 slim rounded primary-container on-primary-container-text"
+                            class="h-8 rounded-[8px] px-2 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
+                            style={{
+                              background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                              color: 'var(--md-sys-color-on-primary)',
+                            }}
                           >
                             {tr('Good', 'Bien')}
                           </button>
                           <button
                             type="button"
                             onClick={() => void submitDrillGrade(4)}
-                            class="style-7 slim rounded tertiary-container on-tertiary-container-text"
+                            class="h-8 rounded-[8px] px-2 text-[12px] font-medium cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
+                            style={{
+                              background: 'color-mix(in oklab, var(--state-good) 15%, var(--bg-elevated))',
+                              color: 'var(--state-good)',
+                            }}
                           >
                             {tr('Easy', 'Fácil')}
                           </button>
@@ -653,8 +732,8 @@ export function OpeningsModule() {
 
       {/* TAB 3: ECO & EXPLORER */}
       <Show when={tab() === 'explorer'}>
-        <div class="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
-          <div class="space-y-3 xl:col-span-5">
+        <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+          <div class="space-y-2.5 xl:col-span-5">
             <div class="flex justify-center">
               <ChessboardSolid
                 fen={expFen()}
@@ -669,11 +748,11 @@ export function OpeningsModule() {
                 maxWidth={480}
               />
             </div>
-            <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="mx-auto flex w-full max-w-[480px] flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setExpFen(START_FEN)}
-                class="style-7 slim rounded surface-container anim-ripple"
+                class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
               >
                 {tr('Starting position', 'Posición inicial')}
               </button>
@@ -689,16 +768,16 @@ export function OpeningsModule() {
             </div>
           </div>
 
-          <div class="space-y-3.5 xl:col-span-7">
-            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
-              <div class="simple-container justify-between align-center wrap gap-8">
-                <h3 class="label-large on-surface-text flex items-center gap-2" style={{ margin: 0 }}>
-                  <Compass class="h-4 w-4 primary-text" aria-hidden="true" />
+          <div class="space-y-3 xl:col-span-7">
+            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-2 m-0">
+                  <Compass class="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
                   <span>{tr('Opening statistics', 'Estadísticas de apertura')}</span>
                 </h3>
                 <Show when={expData()?.opening}>
                   {(op) => (
-                    <span class="status-chip" data-tone="primary">
+                    <span class="rounded-[7px] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-primary)]">
                       {op().eco} · {op().name}
                     </span>
                   )}
@@ -708,7 +787,7 @@ export function OpeningsModule() {
               <Show
                 when={(expData()?.moves?.length ?? 0) > 0}
                 fallback={
-                  <p class="body-small outline-text" style={{ margin: 0 }}>
+                  <p class="text-[12px] text-[var(--text-muted)] m-0">
                     {tr(
                       'No explorer games for this position. Offline ECO search remains available below.',
                       'Sin estadísticas para esta posición; el buscador ECO offline sigue disponible abajo.'
@@ -716,7 +795,7 @@ export function OpeningsModule() {
                   </p>
                 }
               >
-                <div class="simple-container direction-column gap-4">
+                <div class="space-y-0.5">
                   <For each={(expData()?.moves ?? []).slice(0, 8)}>
                     {(m) => {
                       const tot = Math.max(1, m.white + m.draws + m.black);
@@ -727,19 +806,21 @@ export function OpeningsModule() {
                             const c = new Chess(expFen());
                             if (c.move(m.san)) setExpFen(c.fen());
                           }}
-                          class="style-7 slim clear full-width justify-start anim-ripple"
-                          style={{ padding: '5px 8px' }}
+                          class="flex w-full items-center gap-2.5 rounded-[8px] bg-transparent hover:bg-[var(--bg-hover)] px-2.5 py-1.5 text-left transition-colors cursor-pointer"
                         >
-                          <span class="w-12 text-left label-large on-surface-text">
+                          <span
+                            class="w-12 text-[12.5px] font-semibold text-[var(--text-primary)]"
+                            style={{ 'font-family': 'var(--app-mono-font)' }}
+                          >
                             {formatSan(m.san, notation())}
                           </span>
-                          <span class="w-20 text-right body-small outline-text tabular-nums">
+                          <span class="w-20 text-right text-[11.5px] text-[var(--text-muted)] tabular-nums">
                             {tot.toLocaleString(localeTag())}
                           </span>
                           <div class="flex-1">
                             <WdlBar white={m.white} draws={m.draws} black={m.black} />
                           </div>
-                          <span class="w-12 text-right body-small outline-text tabular-nums">
+                          <span class="w-12 text-right text-[11.5px] text-[var(--text-muted)] tabular-nums">
                             {m.averageRating ?? '—'}
                           </span>
                         </button>
@@ -752,11 +833,11 @@ export function OpeningsModule() {
                   <DuPrettyDetails
                     summary={`${tr('Notable games', 'Partidas notables')} (${expData()?.topGames.length})`}
                   >
-                    <div class="space-y-1.5 pt-1">
+                    <div class="space-y-1 pt-1">
                       <For each={(expData()?.topGames ?? []).slice(0, 5)}>
                         {(g) => (
-                          <div class="flex items-center justify-between gap-2 rounded-lg background border border-[var(--border-hairline)] px-3 py-1.5">
-                            <span class="truncate body-small on-surface-text min-w-0">
+                          <div class="flex items-center justify-between gap-2 rounded-[8px] bg-[var(--bg-elevated)] px-3 py-1.5">
+                            <span class="truncate text-[12px] text-[var(--text-primary)] min-w-0">
                               <strong>{g.white.name}</strong> vs <strong>{g.black.name}</strong>
                               {g.year ? ` (${g.year})` : ''}
                             </span>
@@ -770,8 +851,7 @@ export function OpeningsModule() {
                                   newTab: true,
                                 })
                               }
-                              class="style-7 slim rounded surface-container shrink-0"
-                              style={{ padding: '4px 9px', 'font-size': '11.5px' }}
+                              class="inline-flex h-6 items-center rounded-[6px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] px-2 text-[11px] font-medium text-[var(--text-primary)] shrink-0 transition-colors cursor-pointer"
                             >
                               {tr('Analyze', 'Analizar')}
                             </button>
@@ -784,8 +864,12 @@ export function OpeningsModule() {
               </Show>
             </div>
 
-            <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3">
-              <div class="d2-select-search">
+            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-2.5">
+              <div class="relative">
+                <Search
+                  class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]"
+                  aria-hidden="true"
+                />
                 <input
                   type="search"
                   autocomplete="off"
@@ -796,13 +880,10 @@ export function OpeningsModule() {
                     'Search 3,865 offline ECO openings (e.g. Sicilian, C50)…',
                     'Buscar en 3,865 aperturas ECO offline (ej. Siciliana, C50)…'
                   )}
-                  class="d2-select-search-input"
+                  class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] pl-9 pr-3 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
                 />
-                <span class="d2-select-search-ico" aria-hidden="true">
-                  <Search class="h-4 w-4" />
-                </span>
               </div>
-              <div class="max-h-56 overflow-y-auto space-y-1">
+              <div class="max-h-56 overflow-y-auto space-y-0.5">
                 <For each={ecoResults()}>
                   {(op) => (
                     <button
@@ -816,16 +897,17 @@ export function OpeningsModule() {
                           // ignore
                         }
                       }}
-                      class="flex w-full min-w-0 items-center gap-2.5 rounded-[10px] bg-transparent px-3 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                      style={{ border: 'none' }}
+                      class="flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer border-0"
                     >
-                      <span class="status-chip shrink-0" data-tone="primary">
+                      <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent)] shrink-0 tabular-nums">
                         {op.eco}
                       </span>
-                      <span class="min-w-0 flex-1 truncate text-[13px] font-medium on-surface-text">
+                      <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--text-primary)]">
                         {lang() === 'es' ? op.nameEs || op.name : op.name}
                       </span>
-                      <span class="max-w-[160px] shrink-0 truncate text-[12px] outline-text">{op.pgn}</span>
+                      <span class="max-w-[160px] shrink-0 truncate text-[11.5px] text-[var(--text-muted)]">
+                        {op.pgn}
+                      </span>
                     </button>
                   )}
                 </For>

@@ -64,7 +64,7 @@ import {
   toggleUiTheme,
   updateBoardPrefs,
 } from '../../store/appStore';
-import { DuPrettyTabs, DuTooltip } from '../devand/DevandPrimitives';
+import { DuPrettyTabs, DuTooltip } from '../devand/DuShellPrimitives';
 
 const LazyBoardStudio = lazy(() => import('../board/BoardStudio').then((m) => ({ default: m.BoardStudio })));
 const LazyDuThemeStudio = lazy(() =>
@@ -410,6 +410,8 @@ export function AppShell(props: AppShellProps) {
   });
 
   const notationDisplay = () => (profile()?.notation === 'es' ? 'RDTAC' : 'KQRBN');
+  const kbdShortcutLabel =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
   return (
     <div ref={shellRootEl} class="app-main">
@@ -418,7 +420,7 @@ export function AppShell(props: AppShellProps) {
         <div class="app-view">
           <div class="du-scroll-progress" aria-hidden="true" />
 
-          {/* Calm, sleek 52px single-row header — single title + uniform 32px quiet hairline controls */}
+          {/* Calm, borderless 52px toolbar — ONE tonal search field + quiet ghost controls */}
           <header class="app-header">
             <div class="simple-container align-center gap-2 min-w-0 flex-1">
               <img
@@ -431,8 +433,8 @@ export function AppShell(props: AppShellProps) {
               <h1 class="app-header-title truncate">{t(activeNav().labelKey)}</h1>
             </div>
 
-            <div class="simple-container align-center gap-1.5 shrink-0">
-              <DuTooltip text={tr('Quick jump (Ctrl+K)', 'Ir rápido (Ctrl+K)')}>
+            <div class="simple-container align-center gap-1 shrink-0">
+              <DuTooltip text={tr('Search or jump (Ctrl+K)', 'Buscar o ir a… (Ctrl+K)')}>
                 {(hintId) => (
                   <button
                     type="button"
@@ -441,19 +443,25 @@ export function AppShell(props: AppShellProps) {
                       setCmdTriggerSource('pointer');
                       setCommandOpen(true);
                     }}
-                    class="hidden sm:inline-flex dc-tool-btn"
+                    class="hidden sm:inline-flex dc-tool-btn dc-tool-btn--search"
                     aria-label={tr('Open command palette', 'Abrir paleta de comandos')}
                   >
-                    <Search class="h-3.5 w-3.5 opacity-75" aria-hidden="true" />
-                    <span class="hidden md:inline">{t('shell.jumpTo')}</span>
-                    <kbd class="cmdk-kbd" style={{ padding: '1px 5px', 'font-size': '10px' }}>
-                      Ctrl&nbsp;K
-                    </kbd>
+                    <span class="inline-flex items-center gap-2">
+                      <Search class="h-3.5 w-3.5 opacity-60" aria-hidden="true" />
+                      <span class="text-[12px] opacity-80">{tr('Search…', 'Buscar…')}</span>
+                    </span>
+                    <kbd class="dc-kbd">{kbdShortcutLabel}</kbd>
                   </button>
                 )}
               </DuTooltip>
 
-              {/* Uniform 32px EN | ES Language Switcher */}
+              <span
+                class="hidden sm:block mx-1 h-4 w-px shrink-0"
+                style={{ background: 'var(--border-hairline)' }}
+                aria-hidden="true"
+              />
+
+              {/* Borderless inline EN | ES switcher */}
               <fieldset
                 class="dc-lang-switch"
                 aria-label={tr('Interface language', 'Idioma de la interfaz')}
@@ -492,7 +500,7 @@ export function AppShell(props: AppShellProps) {
                     onClick={() => void toggleNotation()}
                     class="hidden md:inline-flex dc-tool-btn tabular-nums"
                     aria-label={tr('Toggle piece notation', 'Cambiar notación de piezas')}
-                    style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '11.5px' }}
+                    style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '11px' }}
                   >
                     {notationDisplay()}
                   </button>
@@ -519,7 +527,7 @@ export function AppShell(props: AppShellProps) {
                       when={!boardPrefs().soundEnabled}
                       fallback={<Volume2 class="h-3.5 w-3.5" aria-hidden="true" />}
                     >
-                      <VolumeX class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+                      <VolumeX class="h-3.5 w-3.5 opacity-60" aria-hidden="true" />
                     </Show>
                   </button>
                 )}
@@ -550,7 +558,7 @@ export function AppShell(props: AppShellProps) {
                 )}
               </DuTooltip>
 
-              {/* Tasteful demoted ghost swatch button — never competes with the chessboard */}
+              {/* Sleek subtle Theme color-dot trigger */}
               <DuTooltip
                 text={tr(
                   'Quick Customize: presets, piece sets, boards & themes',
@@ -562,7 +570,7 @@ export function AppShell(props: AppShellProps) {
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
                     onClick={(e) => openQuickCustomize(e.currentTarget)}
-                    class="dc-tool-btn dc-tool-btn--swatch"
+                    class="dc-tool-btn dc-tool-btn--icon"
                     aria-label={t('shell.quickCustomize')}
                   >
                     <span
@@ -570,7 +578,6 @@ export function AppShell(props: AppShellProps) {
                       style={{ background: activeThemeSwatch() }}
                       aria-hidden="true"
                     />
-                    <span class="hidden sm:inline">{t('shell.customize')}</span>
                   </button>
                 )}
               </DuTooltip>

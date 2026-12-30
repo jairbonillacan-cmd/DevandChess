@@ -1,31 +1,36 @@
+import type { GameRecord } from '@escaque/shared';
 import { Chess } from 'chess.js';
 import {
   ArrowUpRight,
   CheckCircle2,
+  ChevronRight,
   Circle,
   Compass,
   Microscope,
   Play,
+  Plus,
   Radio,
   RotateCcw,
   Sparkles,
   Swords,
   Target,
 } from 'lucide-solid';
-import { createMemo, createSignal, For, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { ChessboardSolid } from '../../components/board/ChessboardSolid';
 import { SkillRadar } from '../../components/charts/SkillRadar';
 import { DuMatrixThinking, DuPrettyTabs, DuRollingNumber } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
-import { localeTag, tr } from '../../lib/i18n';
+import { lang, localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import {
+  activeAnalysisSnapshot,
   boardPrefs,
+  FEATURED_CLASSIC_GAMES,
   loadProfile,
-  type NavDestination,
   type NavModule,
   openInAnalysis,
   prefetchDestination,
+  refreshActiveAnalysisSnapshot,
   setModule,
   showToast,
   updateProfile,
@@ -141,82 +146,40 @@ interface DiagnosticResult {
   }>;
 }
 
-interface StoredTabPreview {
+interface QuickOpenGameItem {
+  id: string;
   title: string;
-  fen: string;
-  lastMove: [string, string] | null;
-  orientation: 'white' | 'black';
-  moveCount: number;
-  fromSavedTab: boolean;
+  subtitle: string;
+  eco: string;
+  result: string;
+  pgn: string;
+  gameId?: string;
 }
 
-const TABS_STORAGE_KEY = 'devandchess-analysis-tabs-v1';
-const CLASSIC_RUY_FEN = 'r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3';
-
-function readRecentAnalysisPreview(): StoredTabPreview {
-  try {
-    const raw = localStorage.getItem(TABS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as {
-        activeId?: string;
-        tabs?: Array<{
-          id?: string;
-          title?: string;
-          baseFen?: string;
-          currentPly?: number;
-          orientation?: 'white' | 'black';
-          moves?: Array<{ fen?: string; from?: string; to?: string }>;
-        }>;
-      };
-      const list = Array.isArray(parsed.tabs) ? parsed.tabs : [];
-      const active = list.find((item) => item.id === parsed.activeId) ?? list[0];
-      if (active) {
-        const moves = Array.isArray(active.moves) ? active.moves : [];
-        const ply = Math.max(0, Math.min(moves.length, Number(active.currentPly ?? moves.length)));
-        const current = ply > 0 ? moves[ply - 1] : null;
-        const fen = current?.fen || active.baseFen || '';
-        const hasRealPosition =
-          moves.length > 0 ||
-          (Boolean(active.baseFen) &&
-            active.baseFen !== 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
-        if (hasRealPosition && fen) {
-          return {
-            title: active.title || 'Analysis 1',
-            fen,
-            lastMove: current?.from && current?.to ? [current.from, current.to] : null,
-            orientation: active.orientation === 'black' ? 'black' : 'white',
-            moveCount: moves.length,
-            fromSavedTab: true,
-          };
-        }
-      }
-    }
-  } catch {
-    // fallback to classic position
-  }
-
-  return {
-    title: 'Ruy Lopez · C60',
-    fen: CLASSIC_RUY_FEN,
-    lastMove: ['f1', 'b5'],
-    orientation: 'white',
-    moveCount: 5,
-    fromSavedTab: false,
-  };
-}
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
 export function DashboardModule() {
   const [tab, setTab] = createSignal<'overview' | 'plan' | 'diagnostic'>('overview');
   const [dash, setDash] = createSignal<DashboardData | null>(null);
   const [curriculum, setCurriculum] = createSignal<CurriculumData | null>(null);
+  const [savedGames, setSavedGames] = createSignal<GameRecord[]>([]);
   const [selectedStage, setSelectedStage] = createSignal<1 | 2 | 3 | 4>(1);
   const [loadError, setLoadError] = createSignal('');
 
-  const initialPreview = readRecentAnalysisPreview();
-  const [previewInfo] = createSignal<StoredTabPreview>(initialPreview);
-  const [previewFen, setPreviewFen] = createSignal(initialPreview.fen);
-  const [previewLast, setPreviewLast] = createSignal<[string, string] | null>(initialPreview.lastMove);
+  const snapshot = activeAnalysisSnapshot;
+  const [previewFen, setPreviewFen] = createSignal(snapshot().fen);
+  const [previewLast, setPreviewLast] = createSignal<[string, string] | null>(snapshot().lastMove);
+  const [previewLastSan, setPreviewLastSan] = createSignal<string | null>(snapshot().lastMoveSan);
   const [previewDirty, setPreviewDirty] = createSignal(false);
+
+  createEffect(() => {
+    const snap = snapshot();
+    if (!previewDirty()) {
+      setPreviewFen(snap.fen);
+      setPreviewLast(snap.lastMove);
+      setPreviewLastSan(snap.lastMoveSan);
+    }
+  });
 
   const [diagQuestions, setDiagQuestions] = createSignal<DiagnosticQuestion[]>([]);
   const [diagIndex, setDiagIndex] = createSignal(0);
@@ -225,18 +188,23 @@ export function DashboardModule() {
   );
   const [diagResult, setDiagResult] = createSignal<DiagnosticResult | null>(null);
   let diagStartAt = Date.now();
+  let disposed = false;
 
   const refreshAll = async () => {
     try {
       setLoadError('');
-      const [d, c] = await Promise.all([
+      const [d, c, g] = await Promise.all([
         api.get<DashboardData>('/api/dashboard'),
         api.get<CurriculumData>('/api/curriculum'),
+        api.get<{ games?: GameRecord[] }>('/api/games?limit=5').catch(() => ({ games: [] })),
       ]);
+      if (disposed) return;
       setDash(d);
       setCurriculum(c);
+      setSavedGames(Array.isArray(g.games) ? g.games.slice(0, 5) : []);
       setSelectedStage(d.profile.stage);
     } catch (err) {
+      if (disposed) return;
       setLoadError(
         err instanceof Error
           ? err.message
@@ -246,7 +214,11 @@ export function DashboardModule() {
   };
 
   onMount(() => {
+    refreshActiveAnalysisSnapshot();
     void refreshAll();
+    onCleanup(() => {
+      disposed = true;
+    });
   });
 
   const routineList = () => dash()?.routine ?? dash()?.dailyRoutine ?? [];
@@ -269,12 +241,45 @@ export function DashboardModule() {
     );
   };
 
+  const quickOpenGames = createMemo<readonly QuickOpenGameItem[]>(() => {
+    const real = savedGames();
+    if (real.length > 0) {
+      return real.slice(0, 5).map((g) => ({
+        id: g.id,
+        gameId: g.id,
+        title: `${g.white} – ${g.black}`,
+        subtitle: [g.openingName || g.event || tr('Local game', 'Partida local'), g.date]
+          .filter(Boolean)
+          .join(' · '),
+        eco: g.eco || 'PGN',
+        result: g.result || '*',
+        pgn: g.pgn,
+      }));
+    }
+    return FEATURED_CLASSIC_GAMES.map((c) => ({
+      id: c.id,
+      title: c.title,
+      subtitle: lang() === 'es' ? c.openingEs : c.openingEn,
+      eco: c.eco,
+      result: c.result,
+      pgn: c.pgn,
+    }));
+  });
+
+  const showingSavedGames = () => savedGames().length > 0;
+
+  const sideToMoveLabel = createMemo(() => {
+    const turn = previewFen().split(' ')[1];
+    return turn === 'b' ? tr('Black to move', 'Turno de negras') : tr('White to move', 'Turno de blancas');
+  });
+
   const handleMiniBoardMove = (from: string, to: string, promo?: string) => {
     const chess = new Chess(previewFen());
     const mv = chess.move({ from, to, promotion: promo ?? 'q' });
     if (!mv) return;
     setPreviewFen(chess.fen());
     setPreviewLast([mv.from, mv.to]);
+    setPreviewLastSan(mv.san);
     setPreviewDirty(true);
     playChessSound(
       chess.inCheck() ? 'check' : mv.captured ? 'capture' : mv.san.startsWith('O-O') ? 'castle' : 'move',
@@ -283,16 +288,36 @@ export function DashboardModule() {
   };
 
   const resumeInAnalyze = () => {
-    const info = previewInfo();
-    if (previewDirty() || !info.fromSavedTab) {
+    const info = snapshot();
+    if (previewDirty()) {
       openInAnalysis({
         fen: previewFen(),
-        title: previewDirty() ? tr('Quick Exploration', 'Exploración rápida') : info.title,
-        newTab: !info.fromSavedTab || previewDirty(),
+        title: tr('Quick Exploration', 'Exploración rápida'),
+        newTab: true,
+      });
+    } else if (!info.fromSavedTab && info.pgn) {
+      openInAnalysis({
+        pgn: info.pgn,
+        title: info.title,
+        newTab: true,
+      });
+    } else if (!info.fromSavedTab) {
+      openInAnalysis({
+        fen: previewFen(),
+        title: info.title,
+        newTab: true,
       });
     } else {
       setModule('analyze');
     }
+  };
+
+  const startFreshAnalysis = () => {
+    openInAnalysis({
+      fen: START_FEN,
+      title: tr('New Analysis', 'Nuevo Análisis'),
+      newTab: true,
+    });
   };
 
   const startDiagnostic = async () => {
@@ -379,55 +404,10 @@ export function DashboardModule() {
           `Finales (${item.target} ${item.target === 1 ? 'posición' : 'posiciones'})`
         );
       case 'daily-sparring':
-        return tr('Focus game vs Maia-3 + review', 'Partida seria vs Maia-3 + revisión');
+        return tr('Focus game vs Maia-3', 'Partida vs Maia-3');
       default:
         return item.title;
     }
-  };
-
-  const quickActions = createMemo<
-    ReadonlyArray<{
-      id: string;
-      label: string;
-      icon: typeof Microscope;
-      prefetch: NavDestination;
-      onClick: () => void;
-    }>
-  >(() => [
-    {
-      id: 'analyze',
-      label: tr('New Analysis', 'Nuevo Análisis'),
-      icon: Microscope,
-      prefetch: 'analyze',
-      onClick: () => setModule('analyze'),
-    },
-    {
-      id: 'play',
-      label: tr('Play Maia-3', 'Jugar Maia-3'),
-      icon: Swords,
-      prefetch: 'play',
-      onClick: () => setModule('play'),
-    },
-    {
-      id: 'puzzles',
-      label: tr('Solve Puzzles', 'Resolver Puzzles'),
-      icon: Target,
-      prefetch: 'train',
-      onClick: () => setModule('tactics'),
-    },
-    {
-      id: 'broadcasts',
-      label: tr('Live Broadcasts', 'Torneos en Vivo'),
-      icon: Radio,
-      prefetch: 'library',
-      onClick: () => setModule('broadcasts'),
-    },
-  ]);
-
-  const greetingName = () => {
-    const raw = dash()?.profile.displayName?.trim();
-    if (!raw || raw.toLowerCase() === 'jugador' || raw.toLowerCase() === 'player') return '';
-    return `, ${raw}`;
   };
 
   return (
@@ -443,12 +423,8 @@ export function DashboardModule() {
     >
       {(data) => (
         <div class="space-y-4">
-          {/* Compact Greeting + View Switcher (zero marketing subtitle) */}
+          {/* Calm top view switcher + quiet inline level/rating context */}
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <h2 class="title-large on-background-text" style={{ margin: 0, 'font-weight': '600' }}>
-              {tr(`Welcome back${greetingName()}`, `Hola de nuevo${greetingName()}`)}
-            </h2>
-
             <DuPrettyTabs
               size="sm"
               ariaLabel={tr('Home views', 'Vistas de inicio')}
@@ -457,88 +433,285 @@ export function DashboardModule() {
                 next === 'diagnostic' && diagQuestions().length === 0 ? void startDiagnostic() : setTab(next)
               }
               options={[
-                { id: 'overview', label: tr('Overview', 'Resumen') },
+                { id: 'overview', label: tr('Workspace', 'Estudio') },
                 { id: 'plan', label: tr('Daily Plan', 'Plan diario') },
                 { id: 'diagnostic', label: tr('Level Check', 'Evaluación') },
               ]}
             />
+
+            <div class="hidden sm:flex items-center gap-3 text-[12.5px] text-[var(--text-secondary)] tabular-nums">
+              <span>
+                {tr('Stage', 'Etapa')}{' '}
+                <strong class="font-semibold text-[var(--text-primary)]">{data().profile.stage}</strong>
+              </span>
+              <span class="opacity-30" aria-hidden="true">
+                ·
+              </span>
+              <span>
+                {tr('Elo', 'ELO')}{' '}
+                <strong class="font-semibold text-[var(--text-primary)]">
+                  ~{data().profile.estimatedElo.toLocaleString(localeTag())}
+                </strong>
+              </span>
+              <span class="opacity-30" aria-hidden="true">
+                ·
+              </span>
+              <span>
+                {tr('Endgames', 'Finales')}{' '}
+                <strong class="font-semibold text-[var(--text-primary)]">
+                  {data().counts?.completedEndgames ?? 0}/{data().counts?.totalEndgames ?? 32}
+                </strong>
+              </span>
+            </div>
           </div>
 
-          {/* ==================== TAB 1: CALM, AUTHENTIC HOME ==================== */}
+          {/* ==================== TAB 1: FULL-VIEWPORT CHESS WORKSPACE ==================== */}
           <Show when={tab() === 'overview'}>
-            <div class="space-y-4">
-              {/* Quick Launch Strip — 4 crisp hairline action buttons, zero marketing copy */}
-              <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <For each={quickActions()}>
-                  {(act) => {
-                    const Icon = act.icon;
-                    return (
-                      <button
-                        type="button"
-                        class="dc-quick-btn justify-between"
-                        onPointerEnter={() => prefetchDestination(act.prefetch)}
-                        onFocus={() => prefetchDestination(act.prefetch)}
-                        onClick={act.onClick}
-                      >
-                        <span class="inline-flex items-center gap-2 min-w-0">
-                          <Icon class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
-                          <span class="truncate">{act.label}</span>
-                        </span>
-                        <ArrowUpRight class="h-3.5 w-3.5 shrink-0 opacity-45" aria-hidden="true" />
-                      </button>
-                    );
-                  }}
-                </For>
-              </div>
+            <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+              {/* LEFT (7 cols): Continue Analyzing Hero + Recent Games / Curated Classics */}
+              <div class="space-y-4 lg:col-span-7">
+                {/* 1. Continue Analyzing Hero Surface */}
+                <section class="content-box surface-container-low" style={{ padding: '16px', gap: '0' }}>
+                  <div class="grid grid-cols-1 items-center gap-5 sm:grid-cols-[244px_1fr]">
+                    <div class="flex justify-center">
+                      <ChessboardSolid
+                        fen={previewFen()}
+                        orientation={snapshot().orientation}
+                        lastMove={previewLast()}
+                        onMove={handleMiniBoardMove}
+                        maxWidth={244}
+                      />
+                    </div>
 
-              {/* Quiet Inline Stats Bar — factual, single hairline row, tabular-nums */}
-              <div class="dc-stats-bar">
-                <span class="inline-flex items-center gap-1.5">
-                  <span class="outline-text">{tr('Rating', 'Rating')}</span>
-                  <strong class="on-surface-text">
-                    {data().profile.tacticalRating.toLocaleString(localeTag())}
-                  </strong>
-                </span>
-                <span class="opacity-30" aria-hidden="true">
-                  ·
-                </span>
-                <span class="inline-flex items-center gap-1.5">
-                  <span class="outline-text">{tr('Streak', 'Racha')}</span>
-                  <strong class="on-surface-text">{data().profile.streakDays}d</strong>
-                </span>
-                <span class="opacity-30" aria-hidden="true">
-                  ·
-                </span>
-                <span class="inline-flex items-center gap-1.5">
-                  <span class="outline-text">{tr('Today', 'Hoy')}</span>
-                  <strong class="on-surface-text">
-                    {solvedToday()} {tr('puzzles', 'puzzles')}
-                  </strong>
-                </span>
-                <span class="opacity-30" aria-hidden="true">
-                  ·
-                </span>
-                <button
-                  type="button"
-                  onPointerEnter={() => prefetchDestination('train')}
-                  onClick={() => setModule('tactics')}
-                  class="inline-flex items-center gap-1.5 bg-transparent border-0 p-0 cursor-pointer text-inherit hover:underline"
-                >
-                  <span class="outline-text">{tr('Due reviews', 'Repasos pendientes')}</span>
-                  <strong class="primary-text">{dueFsrs().toLocaleString(localeTag())}</strong>
-                </button>
-              </div>
+                    <div class="flex min-w-0 flex-col justify-between gap-4 self-stretch py-0.5">
+                      <div class="space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                          <div class="flex items-center gap-2 min-w-0">
+                            <span class="text-[12px] font-medium text-[var(--text-secondary)]">
+                              {snapshot().fromSavedTab
+                                ? tr('Continue Analyzing', 'Continuar análisis')
+                                : tr('Featured Classic Study', 'Estudio clásico destacado')}
+                            </span>
+                            <Show when={snapshot().eco}>
+                              {(ecoCode) => (
+                                <span
+                                  class="rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-[var(--text-secondary)]"
+                                  style={{
+                                    background: 'var(--bg-elevated)',
+                                    'font-family': 'var(--app-mono-font)',
+                                  }}
+                                >
+                                  {ecoCode()}
+                                </span>
+                              )}
+                            </Show>
+                          </div>
+                          <Show when={previewDirty()}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const info = snapshot();
+                                setPreviewFen(info.fen);
+                                setPreviewLast(info.lastMove);
+                                setPreviewLastSan(info.lastMoveSan);
+                                setPreviewDirty(false);
+                              }}
+                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+                              aria-label={tr('Reset preview position', 'Restaurar posición')}
+                              title={tr('Reset position', 'Restaurar posición')}
+                            >
+                              <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </Show>
+                        </div>
 
-              {/* Two Balanced Workspace Columns: Today's Practice + Jump Back In */}
-              <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-                {/* LEFT: Today's Practice — crisp hairline-divided rows, zero nested cards */}
+                        <h2
+                          class="text-[19px] font-semibold tracking-[-0.02em] leading-snug text-[var(--text-primary)] truncate"
+                          style={{ margin: 0 }}
+                        >
+                          {snapshot().title}
+                        </h2>
+
+                        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-[var(--text-secondary)] tabular-nums">
+                          <span>{sideToMoveLabel()}</span>
+                          <Show when={previewLastSan()}>
+                            {(san) => (
+                              <>
+                                <span class="opacity-35" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span>
+                                  {tr('Last:', 'Última:')}{' '}
+                                  <strong
+                                    class="font-semibold text-[var(--text-primary)]"
+                                    style={{ 'font-family': 'var(--app-mono-font)' }}
+                                  >
+                                    {san()}
+                                  </strong>
+                                </span>
+                              </>
+                            )}
+                          </Show>
+                          <Show when={snapshot().moveCount > 0}>
+                            <span class="opacity-35" aria-hidden="true">
+                              ·
+                            </span>
+                            <span>
+                              {snapshot().moveCount} {tr('ply', 'jug.')}
+                            </span>
+                          </Show>
+                        </div>
+
+                        <p
+                          class="text-[12.5px] text-[var(--text-muted)] leading-relaxed"
+                          style={{ margin: 0 }}
+                        >
+                          {snapshot().openingName
+                            ? `${snapshot().openingName} — ${tr(
+                                'Play a move on the board or open in multi-engine Analyze.',
+                                'Mueve una pieza en el tablero o abre el estudio multi-motor.'
+                              )}`
+                            : tr(
+                                'Play a move directly on the preview board, or jump into the multi-engine studio with Stockfish 19, Lc0 and Maia-3.',
+                                'Mueve piezas directamente en la vista previa o abre el estudio multi-motor con Stockfish 19, Lc0 y Maia-3.'
+                              )}
+                        </p>
+                      </div>
+
+                      <div class="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onPointerEnter={() => prefetchDestination('analyze')}
+                          onFocus={() => prefetchDestination('analyze')}
+                          onClick={resumeInAnalyze}
+                          class="style-7 slim rounded primary-container on-primary-container-text"
+                        >
+                          <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onPointerEnter={() => prefetchDestination('analyze')}
+                          onClick={startFreshAnalysis}
+                          class="dc-tool-btn dc-tool-btn--tonal"
+                        >
+                          <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tr('New Analysis', 'Nuevo Análisis')}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onPointerEnter={() => prefetchDestination('play')}
+                          onClick={() => setModule('play')}
+                          class="dc-tool-btn dc-tool-btn--tonal"
+                        >
+                          <Swords class="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tr('Play Maia-3', 'Jugar Maia-3')}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 2. Recent Games / Curated Classics Quick-Open List */}
                 <section
-                  class="content-box surface-container-low lg:col-span-7"
+                  class="content-box surface-container-low"
+                  style={{ padding: 0, gap: 0, overflow: 'hidden' }}
+                >
+                  <div
+                    class="flex items-center justify-between gap-2 px-4 py-3"
+                    style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
+                  >
+                    <div class="flex items-center gap-2 min-w-0">
+                      <h3 class="title-small on-surface-text truncate" style={{ margin: 0 }}>
+                        {showingSavedGames()
+                          ? tr('Recent Games', 'Partidas recientes')
+                          : tr('Iconic Classics', 'Partidas clásicas')}
+                      </h3>
+                      <span class="text-[11.5px] text-[var(--text-muted)]">
+                        {showingSavedGames()
+                          ? tr('Click to analyze', 'Clic para analizar')
+                          : tr('Ready offline', 'Listas offline')}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onPointerEnter={() => prefetchDestination('library')}
+                      onClick={() => setModule('database')}
+                      class="dc-tool-btn dc-tool-btn--compact"
+                    >
+                      <span>{tr('Library', 'Biblioteca')}</span>
+                      <ArrowUpRight class="h-3.5 w-3.5 opacity-65" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div>
+                    <For each={quickOpenGames()}>
+                      {(item) => (
+                        <button
+                          type="button"
+                          onPointerEnter={() => prefetchDestination('analyze')}
+                          onClick={() =>
+                            openInAnalysis({
+                              pgn: item.pgn,
+                              gameId: item.gameId,
+                              title: item.title,
+                              newTab: true,
+                            })
+                          }
+                          class="dc-list-row w-full cursor-pointer border-0 bg-transparent text-left"
+                        >
+                          <div class="flex min-w-0 flex-1 items-center gap-3">
+                            <span
+                              class="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]"
+                              style={{
+                                background: 'var(--bg-elevated)',
+                                'font-family': 'var(--app-mono-font)',
+                              }}
+                            >
+                              {item.eco}
+                            </span>
+                            <div class="min-w-0 flex-1">
+                              <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                                {item.title}
+                              </div>
+                              <div class="truncate text-[11.5px] text-[var(--text-muted)]">
+                                {item.subtitle}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div class="flex shrink-0 items-center gap-2.5">
+                            <span
+                              class="text-[12px] font-medium tabular-nums text-[var(--text-secondary)]"
+                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                            >
+                              {item.result}
+                            </span>
+                            <ChevronRight
+                              class="h-3.5 w-3.5 text-[var(--text-muted)] opacity-60"
+                              aria-hidden="true"
+                            />
+                          </div>
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </section>
+              </div>
+
+              {/* RIGHT (5 cols): Today's Practice + Quick Jumps & Progress Strip */}
+              <div class="space-y-4 lg:col-span-5">
+                {/* 1. Today's Practice */}
+                <section
+                  class="content-box surface-container-low"
                   style={{ padding: 0, gap: 0, overflow: 'hidden' }}
                 >
                   <div
                     class="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
-                    style={{ 'border-block-end': '1px solid var(--border-hairline)' }}
+                    style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
                   >
                     <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
                       {tr("Today's Practice", 'Práctica de hoy')}
@@ -584,10 +757,10 @@ export function DashboardModule() {
                               </Show>
                               <div class="min-w-0 flex-1 space-y-1.5">
                                 <div class="flex items-center justify-between gap-2">
-                                  <span class="truncate label-medium on-surface-text">
+                                  <span class="truncate text-[13px] font-medium text-[var(--text-primary)]">
                                     {routineTitle(item)}
                                   </span>
-                                  <span class="body-small outline-text tabular-nums shrink-0">
+                                  <span class="text-[11.5px] text-[var(--text-muted)] tabular-nums shrink-0">
                                     {Math.min(item.progress, item.target)}/{item.target} · {item.minutes}m
                                   </span>
                                 </div>
@@ -615,87 +788,158 @@ export function DashboardModule() {
                   </div>
                 </section>
 
-                {/* RIGHT: Jump Back In (real interactive mini board) + subtle Level Check row */}
-                <div class="space-y-3 lg:col-span-5">
-                  <section class="content-box surface-container-low gap-12" style={{ padding: '14px' }}>
-                    <div class="flex items-center justify-between gap-2">
-                      <div class="min-w-0">
-                        <h3 class="title-small on-surface-text truncate" style={{ margin: 0 }}>
-                          {tr('Jump Back In', 'Retomar análisis')}
-                        </h3>
-                        <div class="body-small outline-text truncate tabular-nums">
-                          {previewInfo().title}
-                          {previewInfo().fromSavedTab
-                            ? ` · ${previewInfo().moveCount} ${tr('ply', 'jug.')}`
-                            : ''}
+                {/* 2. Quick Jumps & Inline Progress Strip */}
+                <section
+                  class="content-box surface-container-low"
+                  style={{ padding: 0, gap: 0, overflow: 'hidden' }}
+                >
+                  <div class="px-4 py-2.5" style={{ 'border-block-end': '1px solid var(--border-subtle)' }}>
+                    <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
+                      {tr('Quick Jumps', 'Accesos directos')}
+                    </h3>
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      onPointerEnter={() => prefetchDestination('train')}
+                      onClick={() => setModule('tactics')}
+                      class="dc-list-row w-full cursor-pointer border-0 bg-transparent text-left"
+                    >
+                      <div class="flex min-w-0 items-center gap-3">
+                        <Target class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                        <div class="min-w-0">
+                          <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                            {tr('Daily Puzzles · 50k', 'Puzzles diarios · 50k')}
+                          </div>
+                          <div class="truncate text-[11.5px] text-[var(--text-muted)]">
+                            {tr('Offline tactics, Woodpecker & Storm', 'Táctica offline, Woodpecker y Storm')}
+                          </div>
                         </div>
                       </div>
+                      <ChevronRight
+                        class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-60"
+                        aria-hidden="true"
+                      />
+                    </button>
 
-                      <div class="flex items-center gap-1.5 shrink-0">
-                        <Show when={previewDirty()}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPreviewFen(previewInfo().fen);
-                              setPreviewLast(previewInfo().lastMove);
-                              setPreviewDirty(false);
-                            }}
-                            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
-                            aria-label={tr('Reset mini board', 'Restaurar tablero')}
-                            title={tr('Reset position', 'Restaurar posición')}
-                          >
-                            <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                        </Show>
+                    <button
+                      type="button"
+                      onPointerEnter={() => prefetchDestination('library')}
+                      onClick={() => setModule('broadcasts')}
+                      class="dc-list-row w-full cursor-pointer border-0 bg-transparent text-left"
+                    >
+                      <div class="flex min-w-0 items-center gap-3">
+                        <Radio class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                        <div class="min-w-0">
+                          <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                            {tr('Live GM Broadcasts', 'Torneos GM en vivo')}
+                          </div>
+                          <div class="truncate text-[11.5px] text-[var(--text-muted)]">
+                            {tr(
+                              'Follow elite rounds & open in Analyze',
+                              'Sigue rondas y ábrelas en Analizar'
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronRight
+                        class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-60"
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    <Show
+                      when={!data().profile.diagnosticCompleted}
+                      fallback={
                         <button
                           type="button"
-                          onPointerEnter={() => prefetchDestination('analyze')}
-                          onClick={resumeInAnalyze}
-                          class="style-7 slim rounded primary-container on-primary-container-text"
+                          onPointerEnter={() => prefetchDestination('train')}
+                          onClick={() => setModule('openings')}
+                          class="dc-list-row w-full cursor-pointer border-0 bg-transparent text-left"
                         >
-                          <span>{tr('Resume in Analyze', 'Abrir en Analizar')}</span>
-                          <ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" />
+                          <div class="flex min-w-0 items-center gap-3">
+                            <Compass class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                            <div class="min-w-0">
+                              <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                                {tr('Opening Repertoire', 'Repertorio de aperturas')}
+                              </div>
+                              <div class="truncate text-[11.5px] text-[var(--text-muted)]">
+                                {tr('3,865 ECO lines & FSRS drills', '3,865 líneas ECO y práctica FSRS')}
+                              </div>
+                            </div>
+                          </div>
+                          <ChevronRight
+                            class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-60"
+                            aria-hidden="true"
+                          />
                         </button>
-                      </div>
-                    </div>
-
-                    <div class="flex justify-center">
-                      <ChessboardSolid
-                        fen={previewFen()}
-                        orientation={previewInfo().orientation}
-                        lastMove={previewLast()}
-                        onMove={handleMiniBoardMove}
-                        maxWidth={300}
-                      />
-                    </div>
-                  </section>
-
-                  <Show when={!data().profile.diagnosticCompleted}>
-                    <div
-                      class="content-box surface-container-low flex-row items-center justify-between gap-3"
-                      style={{ padding: '10px 14px' }}
+                      }
                     >
-                      <div class="flex items-center gap-2.5 min-w-0">
-                        <Sparkles class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
-                        <div class="min-w-0">
-                          <div class="label-medium on-surface-text truncate">
-                            {tr('Level Check', 'Evaluación de nivel')}
-                          </div>
-                          <div class="body-small outline-text truncate">
-                            {tr('12 positions · ~3 min', '12 posiciones · ~3 min')}
-                          </div>
-                        </div>
-                      </div>
                       <button
                         type="button"
                         onClick={() => void startDiagnostic()}
-                        class="dc-tool-btn dc-tool-btn--compact shrink-0"
+                        class="dc-list-row w-full cursor-pointer border-0 bg-transparent text-left"
                       >
-                        {tr('Start', 'Iniciar')}
+                        <div class="flex min-w-0 items-center gap-3">
+                          <Sparkles class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                          <div class="min-w-0">
+                            <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                              {tr('Level Check', 'Evaluación de nivel')}
+                            </div>
+                            <div class="truncate text-[11.5px] text-[var(--text-muted)]">
+                              {tr(
+                                '12 positions · calibrate rating & plan',
+                                '12 posiciones · calibrar nivel y plan'
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronRight
+                          class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-60"
+                          aria-hidden="true"
+                        />
                       </button>
-                    </div>
-                  </Show>
-                </div>
+                    </Show>
+                  </div>
+
+                  {/* Quiet inline tabular-nums progress strip */}
+                  <div
+                    class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-2.5 text-[12px] text-[var(--text-secondary)] tabular-nums"
+                    style={{
+                      background: 'var(--bg-elevated)',
+                      'border-block-start': '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <span>
+                      {tr('Rating', 'Rating')}{' '}
+                      <strong class="font-semibold text-[var(--text-primary)]">
+                        {data().profile.tacticalRating.toLocaleString(localeTag())}
+                      </strong>
+                    </span>
+                    <span>
+                      {tr('Streak', 'Racha')}{' '}
+                      <strong class="font-semibold text-[var(--text-primary)]">
+                        {data().profile.streakDays}d
+                      </strong>
+                    </span>
+                    <span>
+                      {tr('Today', 'Hoy')}{' '}
+                      <strong class="font-semibold text-[var(--text-primary)]">{solvedToday()}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onPointerEnter={() => prefetchDestination('train')}
+                      onClick={() => setModule('tactics')}
+                      class="cursor-pointer border-0 bg-transparent p-0 text-inherit hover:underline"
+                    >
+                      {tr('Due', 'Pend.')}{' '}
+                      <strong class="font-semibold primary-text">
+                        {dueFsrs().toLocaleString(localeTag())}
+                      </strong>
+                    </button>
+                  </div>
+                </section>
               </div>
             </div>
           </Show>
@@ -774,7 +1018,6 @@ export function DashboardModule() {
                                   type="button"
                                   onClick={() => void toggleLesson(lesson.id)}
                                   class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
-                                  style={{ border: 'none' }}
                                   aria-label={tr('Toggle lesson completed', 'Marcar lección completada')}
                                 >
                                   <Show
@@ -909,7 +1152,11 @@ export function DashboardModule() {
                           >
                             {tr('Back to Home', 'Volver al inicio')}
                           </button>
-                          <button type="button" onClick={() => void startDiagnostic()} class="dc-tool-btn">
+                          <button
+                            type="button"
+                            onClick={() => void startDiagnostic()}
+                            class="dc-tool-btn dc-tool-btn--tonal"
+                          >
                             {tr('Retake', 'Repetir')}
                           </button>
                         </div>

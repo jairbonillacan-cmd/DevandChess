@@ -199,7 +199,7 @@ export function BoardStudio(props: BoardStudioProps) {
           class={
             props.compact
               ? 'grid grid-cols-1 items-start gap-3 md:grid-cols-2'
-              : 'space-y-3 lg:col-span-5 lg:sticky lg:top-[68px]'
+              : 'space-y-3 lg:col-span-5 lg:sticky lg:top-[64px]'
           }
         >
           <div class="content-box surface-container-low gap-10 items-center" style={{ padding: '14px' }}>
@@ -379,10 +379,10 @@ export function BoardStudio(props: BoardStudioProps) {
                       class="dc-swatch-card dc-cv-item"
                     >
                       <div
-                        class="grid grid-cols-4 items-center justify-items-center rounded-lg p-1"
+                        class="grid grid-cols-4 items-center justify-items-center rounded-[8px] p-1"
                         style={{
                           background:
-                            'linear-gradient(135deg, rgba(226,231,236,0.95) 50%, rgba(142,162,175,0.95) 50%)',
+                            'linear-gradient(135deg, rgba(226,231,236,0.92) 50%, rgba(142,162,175,0.92) 50%)',
                         }}
                       >
                         <img

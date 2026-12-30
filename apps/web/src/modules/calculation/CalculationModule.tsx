@@ -21,7 +21,7 @@ import {
   DuSlotText,
   DuSwitch,
 } from '../../components/devand/DevandPrimitives';
-import { api } from '../../lib/api';
+import { api, apiRequest, isAbortError } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, profile, showToast } from '../../store/appStore';
@@ -44,6 +44,9 @@ export function CalculationModule() {
   const soundOn = () => boardPrefs().soundEnabled;
 
   let disposed = false;
+  let hangingAbort: AbortController | null = null;
+  let candAbort: AbortController | null = null;
+  let evalAbort: AbortController | null = null;
 
   const [tab, setTab] = createSignal<'coordinates' | 'colors' | 'hanging' | 'candidates'>('coordinates');
 
@@ -131,6 +134,9 @@ export function CalculationModule() {
     onCleanup(() => {
       disposed = true;
       window.removeEventListener('keydown', onKeyDown);
+      hangingAbort?.abort();
+      candAbort?.abort();
+      evalAbort?.abort();
     });
   });
 
@@ -156,13 +162,16 @@ export function CalculationModule() {
   });
 
   const loadHangingPosition = async () => {
+    hangingAbort?.abort();
+    const ac = new AbortController();
+    hangingAbort = ac;
     try {
-      const res = await api.get<{
+      const res = await apiRequest<{
         fen: string;
         inspection: BloodInspectFenData;
         undefendedSquares: string[];
-      }>('/api/calculation/hanging-position?minRating=900&maxRating=1750');
-      if (disposed) return;
+      }>('/api/calculation/hanging-position?minRating=900&maxRating=1750', { signal: ac.signal });
+      if (disposed || ac.signal.aborted) return;
       const undef =
         res.undefendedSquares?.length > 0
           ? res.undefendedSquares
@@ -173,8 +182,8 @@ export function CalculationModule() {
       setFoundSquares([]);
       setScanDone(false);
       return;
-    } catch {
-      if (disposed) return;
+    } catch (err) {
+      if (isAbortError(err) || disposed) return;
       const fallback = 'r1bqk2r/pppp1ppp/2n5/4n3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 5';
       const localFound = findHangingPieces(fallback).map((h) => h.square);
       setScanFen(fallback);
@@ -186,11 +195,17 @@ export function CalculationModule() {
   };
 
   const loadCandidatePosition = async () => {
+    candAbort?.abort();
+    evalAbort?.abort();
+    const ac = new AbortController();
+    candAbort = ac;
+    setCandLoading(false);
     try {
-      const res = await api.get<{ puzzle?: PuzzleRecord | null; puzzles?: PuzzleRecord[] }>(
-        '/api/puzzles/next?mode=theme&theme=middlegame&minRating=1200&maxRating=1850&limit=1'
+      const res = await apiRequest<{ puzzle?: PuzzleRecord | null; puzzles?: PuzzleRecord[] }>(
+        '/api/puzzles/next?mode=theme&theme=middlegame&minRating=1200&maxRating=1850&limit=1',
+        { signal: ac.signal }
       );
-      if (disposed) return;
+      if (disposed || ac.signal.aborted) return;
       const picked = res.puzzles?.[0] ?? res.puzzle;
       if (picked) {
         const c = new Chess(picked.fen);
@@ -200,7 +215,8 @@ export function CalculationModule() {
         }
         setCandFen(c.fen());
       }
-    } catch {
+    } catch (err) {
+      if (isAbortError(err)) return;
       // keep default
     }
     if (disposed) return;
@@ -260,14 +276,21 @@ export function CalculationModule() {
   };
 
   const revealCandidates = async () => {
+    evalAbort?.abort();
+    const ac = new AbortController();
+    evalAbort = ac;
     setCandLoading(true);
     try {
-      const ev = await api.post<EngineEvaluation>('/api/engines/evaluate', {
-        fen: candFen(),
-        depth: 16,
-        multiPv: 3,
+      const ev = await apiRequest<EngineEvaluation>('/api/engines/evaluate', {
+        method: 'POST',
+        signal: ac.signal,
+        body: JSON.stringify({
+          fen: candFen(),
+          depth: 16,
+          multiPv: 3,
+        }),
       });
-      if (disposed) return;
+      if (disposed || ac.signal.aborted) return;
       setCandEval(ev);
       await api.post('/api/calculation/log', {
         drillType: 'candidates',
@@ -275,8 +298,12 @@ export function CalculationModule() {
         total: 1,
         durationSec: 60,
       });
+    } catch (err) {
+      if (!isAbortError(err)) {
+        showToast(tr('Engine evaluation failed.', 'Error al evaluar con el motor.'), 'err');
+      }
     } finally {
-      if (!disposed) setCandLoading(false);
+      if (!disposed && !ac.signal.aborted) setCandLoading(false);
     }
   };
 
@@ -291,7 +318,7 @@ export function CalculationModule() {
   });
 
   return (
-    <div class="space-y-3.5">
+    <div class="space-y-3">
       <DuPrettyTabs
         size="sm"
         ariaLabel={tr('Board vision and calculation drills', 'Ejercicios de visualización y cálculo')}
@@ -306,7 +333,7 @@ export function CalculationModule() {
       />
 
       <Show when={tab() === 'coordinates'}>
-        <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
             <ChessboardSolid
               fen="8/8/8/8/8/8/8/8 w - - 0 1"
@@ -317,24 +344,26 @@ export function CalculationModule() {
               maxWidth={510}
             />
           </div>
-          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-5 gap-4 lg:col-span-6">
-            <div class="simple-container justify-between align-center">
-              <span class="title-small on-surface-text">{tr('Find the square', 'Encuentra la casilla')}</span>
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-5 space-y-4 lg:col-span-6">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+                {tr('Find the square', 'Encuentra la casilla')}
+              </span>
               <span
-                class="headline-small primary-text tabular-nums"
+                class="text-[20px] font-semibold text-[var(--accent)] tabular-nums"
                 style={{ 'font-family': 'var(--app-mono-font)' }}
               >
                 <DuRollingNumber value={coordSeconds()} />s
               </span>
             </div>
 
-            <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-6 align-center justify-center gap-2">
-              <div class="display-large on-surface-text">
+            <div class="flex flex-col items-center justify-center gap-1.5 rounded-[12px] bg-[var(--bg-elevated)] py-6 px-4">
+              <div class="display-large text-[var(--text-primary)] leading-none">
                 <DuSlotText text={coordTarget()} />
               </div>
-              <div class="body-small on-surface-variant-text tabular-nums">
+              <div class="text-[12.5px] text-[var(--text-secondary)] tabular-nums">
                 {tr('Hits:', 'Aciertos:')}{' '}
-                <strong class="on-surface-text">
+                <strong class="text-[var(--text-primary)]">
                   <DuRollingNumber value={coordScore()} />
                 </strong>{' '}
                 / {coordTotal()}
@@ -347,16 +376,36 @@ export function CalculationModule() {
                 onChange={setHideCoords}
                 label={tr('Hide board coordinates', 'Ocultar coordenadas')}
               />
-              <select
-                value={coordOrient()}
+
+              <fieldset
                 aria-label={tr('Board orientation', 'Orientación del tablero')}
-                onChange={(e) => setCoordOrient(e.currentTarget.value as 'white' | 'black')}
-                class="du-custom-select"
-                style={{ 'min-inline-size': '145px' }}
+                class="inline-flex items-center gap-0.5 rounded-[8px] bg-[var(--bg-elevated)] p-0.5 border-0 m-0 min-w-0"
               >
-                <option value="white">{tr('White side', 'Vista Blancas')}</option>
-                <option value="black">{tr('Black side', 'Vista Negras')}</option>
-              </select>
+                <For each={['white', 'black'] as const}>
+                  {(side) => {
+                    const selected = () => coordOrient() === side;
+                    return (
+                      <button
+                        type="button"
+                        aria-pressed={selected() ? 'true' : 'false'}
+                        onClick={() => setCoordOrient(side)}
+                        class={`inline-flex h-7 items-center gap-1.5 rounded-[6px] px-2.5 text-[12px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
+                          selected()
+                            ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                            : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <span
+                          class="inline-block h-2 w-2 rounded-full ring-1 ring-[var(--border-strong)]"
+                          style={{ background: side === 'white' ? '#f4f2ec' : '#1f2329' }}
+                          aria-hidden="true"
+                        />
+                        <span>{side === 'white' ? tr('White', 'Blancas') : tr('Black', 'Negras')}</span>
+                      </button>
+                    );
+                  }}
+                </For>
+              </fieldset>
             </div>
 
             <button
@@ -368,9 +417,13 @@ export function CalculationModule() {
                 setCoordTarget(randomSquare());
                 setCoordActive(true);
               }}
-              class="style-7 rounded primary-container on-primary-container-text variant-bright anim-ripple"
+              class="inline-flex h-9 items-center justify-center gap-1.5 rounded-[9px] px-4 text-[13px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
+              style={{
+                background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                color: 'var(--md-sys-color-on-primary)',
+              }}
             >
-              <Play class="h-4 w-4" aria-hidden="true" />
+              <Play class="h-3.5 w-3.5" aria-hidden="true" />
               <span>
                 {coordActive()
                   ? tr('Restart 30s round', 'Reiniciar ronda 30s')
@@ -382,45 +435,47 @@ export function CalculationModule() {
       </Show>
 
       <Show when={tab() === 'colors'}>
-        <div class="mx-auto max-w-md content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-5 align-center text-center gap-4">
-          <div class="simple-container justify-between align-center full-width">
-            <span class="title-small on-surface-text">{tr('Square color', 'Color de casilla')}</span>
-            <span class="body-small on-surface-variant-text tabular-nums">
-              <strong class="on-surface-text">
+        <div class="mx-auto max-w-md rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-5 text-center space-y-4">
+          <div class="flex items-center justify-between">
+            <span class="text-[14px] font-semibold text-[var(--text-primary)]">
+              {tr('Square color', 'Color de casilla')}
+            </span>
+            <span class="text-[12.5px] text-[var(--text-secondary)] tabular-nums">
+              <strong class="text-[var(--text-primary)]">
                 <DuRollingNumber value={colorScore()} />
               </strong>{' '}
               / {colorTotal()}
             </span>
           </div>
 
-          <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-6 full-width align-center justify-center">
-            <div class="display-large on-surface-text">
+          <div class="flex items-center justify-center rounded-[12px] bg-[var(--bg-elevated)] py-7 px-4">
+            <div class="display-large text-[var(--text-primary)] leading-none">
               <DuSlotText text={colorTarget()} />
             </div>
           </div>
 
-          <div class="grid w-full grid-cols-2 gap-3">
+          <div class="grid w-full grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={() => handleColorGuess(true)}
-              class="style-3 rounded-xl border border-[var(--border-hairline)]"
-              style={{ background: '#ede9e0', color: '#181a1e' }}
+              class="flex h-11 items-center justify-center gap-2 rounded-[10px] text-[13.5px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-95 active:scale-[0.97]"
+              style={{ background: '#ece8df', color: '#181a1e' }}
             >
               <span>{tr('Light', 'Clara')}</span>
-              <kbd class="ml-2 text-xs opacity-60">L</kbd>
+              <kbd class="rounded bg-black/10 px-1.5 py-0.5 text-[11px] font-mono">L</kbd>
             </button>
             <button
               type="button"
               onClick={() => handleColorGuess(false)}
-              class="style-3 rounded-xl border border-[var(--border-hairline)]"
-              style={{ background: '#23262c', color: '#f4f1ea' }}
+              class="flex h-11 items-center justify-center gap-2 rounded-[10px] text-[13.5px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-115 active:scale-[0.97]"
+              style={{ background: '#262930', color: '#f4f1ea' }}
             >
               <span>{tr('Dark', 'Oscura')}</span>
-              <kbd class="ml-2 text-xs opacity-60">D</kbd>
+              <kbd class="rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-mono">D</kbd>
             </button>
           </div>
 
-          <div class="min-h-[20px] body-small on-surface-variant-text" aria-live="polite">
+          <div class="min-h-[20px] text-[12px] text-[var(--text-secondary)]" aria-live="polite">
             {colorFeedback() ||
               tr('Use L / D or arrow keys for instant drills.', 'Usa L / D o flechas para entrenar rápido.')}
           </div>
@@ -428,7 +483,7 @@ export function CalculationModule() {
       </Show>
 
       <Show when={tab() === 'hanging'}>
-        <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
             <ChessboardSolid
               fen={scanFen()}
@@ -438,18 +493,18 @@ export function CalculationModule() {
               maxWidth={510}
             />
           </div>
-          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5 lg:col-span-6">
-            <div class="simple-container justify-between align-center gap-8">
-              <div class="simple-container align-center gap-8 title-small on-surface-text">
-                <ShieldAlert class="h-4 w-4 primary-text" aria-hidden="true" />
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 lg:col-span-6">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 text-[14px] font-semibold text-[var(--text-primary)]">
+                <ShieldAlert class="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
                 <span>{tr('Undefended Pieces', 'Piezas sin defensa')}</span>
               </div>
-              <span class="status-chip tabular-nums" data-tone="primary">
+              <span class="rounded-[7px] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--accent)] tabular-nums">
                 <DuRollingNumber value={foundSquares().length} /> / {targetHangingSquares().length}
               </span>
             </div>
 
-            <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
+            <p class="text-[12.5px] text-[var(--text-secondary)] m-0 leading-relaxed">
               {tr(
                 'Click every attacked piece (White or Black) with zero defenders.',
                 'Haz clic sobre cada pieza atacada (blanca o negra) con cero defensores.'
@@ -458,10 +513,10 @@ export function CalculationModule() {
 
             <Show when={bloodInspection()}>
               {(ins) => (
-                <div class="content-box background rounded-xl border border-[var(--border-hairline)] p-3 body-small on-surface-variant-text tabular-nums">
-                  {tr('Phase:', 'Fase:')} <strong class="on-surface-text">{ins().phase}</strong> ·{' '}
+                <div class="rounded-[10px] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
+                  {tr('Phase:', 'Fase:')} <strong class="text-[var(--text-primary)]">{ins().phase}</strong> ·{' '}
                   {tr('Material:', 'Material:')}{' '}
-                  <strong class="on-surface-text">
+                  <strong class="text-[var(--text-primary)]">
                     {ins().material.white} vs {ins().material.black}
                   </strong>
                 </div>
@@ -470,13 +525,16 @@ export function CalculationModule() {
 
             <div aria-live="polite">
               <Show when={scanDone()}>
-                <div class="du-banner">
+                <div
+                  class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px] text-[var(--text-primary)]"
+                  style={{ background: 'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))' }}
+                >
                   <CheckCircle2
                     class="h-4 w-4 shrink-0"
-                    style={{ color: 'var(--md-sys-color-success)' }}
+                    style={{ color: 'var(--state-good)' }}
                     aria-hidden="true"
                   />
-                  <span class="body-small on-surface-text">
+                  <span>
                     {tr('Scan complete', 'Escaneo completo')} ({targetHangingSquares().join(', ')}).
                   </span>
                 </div>
@@ -486,7 +544,11 @@ export function CalculationModule() {
             <button
               type="button"
               onClick={() => void loadHangingPosition()}
-              class="style-7 rounded primary-container on-primary-container-text variant-bright anim-ripple"
+              class="inline-flex h-9 items-center justify-center gap-1.5 rounded-[9px] px-4 text-[13px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
+              style={{
+                background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                color: 'var(--md-sys-color-on-primary)',
+              }}
             >
               <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
               <span>{tr('Next Position', 'Nueva posición')}</span>
@@ -496,7 +558,7 @@ export function CalculationModule() {
       </Show>
 
       <Show when={tab() === 'candidates'}>
-        <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+        <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div class="flex justify-center lg:col-span-6">
             <ChessboardSolid
               fen={candFen()}
@@ -506,20 +568,20 @@ export function CalculationModule() {
               maxWidth={510}
             />
           </div>
-          <div class="content-box surface-container-low rounded-[14px] border border-[var(--border-hairline)] p-4 gap-3.5 lg:col-span-6">
-            <div class="simple-container justify-between align-center gap-8">
-              <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 lg:col-span-6">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
                 {tr('Candidate Moves', 'Jugadas candidatas')}
               </h3>
-              <span class="status-chip" data-tone="primary">
+              <span class="rounded-[7px] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)]">
                 {candFen().split(' ')[1] === 'b'
                   ? tr('Black to move', 'Juegan Negras')
                   : tr('White to move', 'Juegan Blancas')}
               </span>
             </div>
 
-            <div class="du-field-group">
-              <label class="du-field-label" for="cand-moves">
+            <div class="space-y-1.5">
+              <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="cand-moves">
                 {tr('Your 2–3 candidate moves', 'Tus 2–3 jugadas candidatas')}
               </label>
               <input
@@ -530,12 +592,12 @@ export function CalculationModule() {
                 value={candInput()}
                 onInput={(e) => setCandInput(e.currentTarget.value)}
                 placeholder={tr('e.g. 1) Nd5  2) Bxf6  3) Re1…', 'Ej. 1) Cd5  2) Axf6  3) Te1…')}
-                class="style-2 full-width"
+                class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
               />
             </div>
 
-            <div class="du-field-group">
-              <label class="du-field-label" for="cand-plan">
+            <div class="space-y-1.5">
+              <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="cand-plan">
                 {tr('Calculated line & assessment', 'Línea calculada y valoración')}
               </label>
               <textarea
@@ -544,18 +606,22 @@ export function CalculationModule() {
                 value={candPlan()}
                 onInput={(e) => setCandPlan(e.currentTarget.value)}
                 placeholder={tr('If I play…, opponent replies…', 'Si juego…, el rival responde…')}
-                class="style-2 du-autogrow full-width"
+                class="w-full rounded-[9px] bg-[var(--bg-elevated)] p-3 text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none resize-y"
               />
             </div>
 
-            <div class="simple-container wrap gap-8">
+            <div class="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={candLoading()}
                 onClick={() => void revealCandidates()}
-                class={`style-7 slim rounded primary-container on-primary-container-text variant-bright anim-ripple ${
+                class={`inline-flex h-9 items-center gap-1.5 rounded-[9px] px-3.5 text-[12.5px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98] disabled:opacity-50 ${
                   candLoading() ? 'anim-shimmer-sweep' : ''
                 }`}
+                style={{
+                  background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                  color: 'var(--md-sys-color-on-primary)',
+                }}
               >
                 <Cpu class="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
@@ -567,7 +633,7 @@ export function CalculationModule() {
               <button
                 type="button"
                 onClick={() => void loadCandidatePosition()}
-                class="style-7 slim rounded surface-container anim-ripple"
+                class="inline-flex h-9 items-center rounded-[9px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
               >
                 {tr('Another position', 'Otra posición')}
               </button>
@@ -579,11 +645,8 @@ export function CalculationModule() {
 
             <Show when={candEval()}>
               {(ev) => (
-                <div
-                  class="content-box background rounded-xl border border-[var(--border-hairline)] p-3.5 gap-2"
-                  aria-live="polite"
-                >
-                  <div class="label-medium" style={{ color: 'var(--engine-sf)' }}>
+                <div class="rounded-[10px] bg-[var(--bg-elevated)] p-3.5 space-y-2" aria-live="polite">
+                  <div class="text-[12px] font-semibold" style={{ color: 'var(--engine-sf)' }}>
                     {tr(
                       `Stockfish 19 Top 3 (Depth ${ev().depth})`,
                       `Top 3 Stockfish 19 (Prof. ${ev().depth})`
@@ -593,12 +656,15 @@ export function CalculationModule() {
                     {(line) => (
                       <div class="flex items-baseline gap-2.5">
                         <span
-                          class="w-12 text-right label-medium primary-text tabular-nums shrink-0"
+                          class="w-12 text-right text-[12px] font-semibold text-[var(--accent)] tabular-nums shrink-0"
                           style={{ 'font-family': 'var(--app-mono-font)' }}
                         >
                           {formatEvalScore(line.scoreCp, line.scoreMate)}
                         </span>
-                        <span class="body-small on-surface-text">
+                        <span
+                          class="text-[12.5px] text-[var(--text-primary)]"
+                          style={{ 'font-family': 'var(--app-mono-font)' }}
+                        >
                           {line.pvSan
                             .slice(0, 6)
                             .map((s) => formatSan(s, notation()))

@@ -172,10 +172,10 @@ function detectApiCommand(repoRoot: string): string[] {
 
   const bunExe = resolveBunExecutable();
   if (existsSync(distEntry)) {
-    return [bunExe, 'run', distEntry];
+    return [bunExe, distEntry];
   }
   if (existsSync(srcEntry)) {
-    return [bunExe, 'run', srcEntry];
+    return [bunExe, srcEntry];
   }
 
   throw new Error(
@@ -723,7 +723,10 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Cold-start path: open dark obsidian splash immediately (zero white flash)
+  // Cold-start path: spawn API concurrently while Edge WebView2 initializes the dark splash
+  const apiReadyPromise = webDistPresent ? ensureApiServer(repoRoot, true) : null;
+  // Prevent premature unhandledRejection if detectApiCommand fails before try/await
+  apiReadyPromise?.catch(() => {});
   const splashShownAt = Date.now();
   const mainWindow = new BrowserWindow({
     title: WINDOW_TITLE,
@@ -743,13 +746,13 @@ async function main(): Promise<void> {
   registerShutdownHooks(mainWindow.id);
 
   try {
-    if (!webDistPresent) {
+    if (!webDistPresent || !apiReadyPromise) {
       throw new Error(
         `Built frontend bundle was not found at ${join(repoRoot, 'apps', 'web', 'dist', 'index.html')}.`
       );
     }
 
-    await ensureApiServer(repoRoot, true);
+    await apiReadyPromise;
 
     // Ensure Electrobun's initial 100ms loadHTML constructor timer has settled before navigating
     const elapsed = Date.now() - splashShownAt;

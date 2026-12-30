@@ -277,8 +277,11 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
           <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
             <div class="flex flex-col items-center gap-2.5 lg:col-span-6">
               <div
-                class="grid aspect-square w-full max-w-[340px] grid-cols-8 overflow-hidden rounded-2xl shadow-md select-none"
-                style={{ 'box-shadow': '0 0 0 1px var(--md-sys-color-outline-variant)' }}
+                class="grid aspect-square w-full max-w-[340px] grid-cols-8 overflow-hidden rounded-[10px] select-none"
+                style={{
+                  'box-shadow':
+                    '0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 8%, transparent), 0 12px 32px -12px rgba(0, 0, 0, 0.45)',
+                }}
               >
                 <For each={displayRanks()}>
                   {(rank) => (

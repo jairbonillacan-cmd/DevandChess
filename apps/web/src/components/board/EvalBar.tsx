@@ -8,6 +8,18 @@ export interface EvalBarProps {
   orientation?: 'white' | 'black';
 }
 
+function formatCompactBarLabel(scoreCp?: number, scoreMate?: number): string {
+  if (scoreMate !== undefined && scoreMate !== null) {
+    return `M${Math.abs(scoreMate)}`;
+  }
+  if (scoreCp !== undefined && scoreCp !== null) {
+    const absPawns = Math.abs(scoreCp) / 100;
+    if (absPawns >= 10) return String(Math.round(absPawns));
+    return absPawns.toFixed(1);
+  }
+  return '0.0';
+}
+
 export function EvalBar(props: EvalBarProps) {
   const whitePct = createMemo(() => {
     if (props.scoreMate !== undefined && props.scoreMate !== null) {
@@ -19,7 +31,8 @@ export function EvalBar(props: EvalBarProps) {
     return 50;
   });
 
-  const label = createMemo(() => formatEvalScore(props.scoreCp, props.scoreMate));
+  const fullLabel = createMemo(() => formatEvalScore(props.scoreCp, props.scoreMate));
+  const compactLabel = createMemo(() => formatCompactBarLabel(props.scoreCp, props.scoreMate));
 
   const whiteAdvantage = createMemo(() =>
     props.scoreMate !== undefined && props.scoreMate !== null
@@ -32,17 +45,16 @@ export function EvalBar(props: EvalBarProps) {
     const pct = whiteAtBottom() ? 100 - whitePct() : whitePct();
     return Math.max(0.02, Math.min(0.98, pct / 100));
   });
-  const ariaText = () => `${tr('Engine evaluation', 'Evaluación del motor')}: ${label()}`;
+  const ariaText = () => `${tr('Engine evaluation', 'Evaluación del motor')}: ${fullLabel()}`;
 
   return (
     <div
       role="img"
       aria-label={ariaText()}
-      class="relative flex w-7 shrink-0 overflow-hidden select-none"
+      class="relative flex w-[18px] shrink-0 overflow-hidden rounded-[6px] select-none"
       style={{
-        'border-radius': '8px',
-        'box-shadow': '0 0 0 1px var(--border-strong)',
-        background: whiteAtBottom() ? '#f1eee8' : '#1b1d22',
+        'box-shadow': '0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 10%, transparent)',
+        background: whiteAtBottom() ? '#f4f3ef' : '#22242a',
       }}
       title={ariaText()}
     >
@@ -50,20 +62,26 @@ export function EvalBar(props: EvalBarProps) {
       <div
         class="absolute inset-0 w-full"
         style={{
-          'background-color': whiteAtBottom() ? '#1b1d22' : '#f1eee8',
+          'background-color': whiteAtBottom() ? '#22242a' : '#f4f3ef',
           'transform-origin': 'top center',
           transform: `scaleY(${topScale().toFixed(4)})`,
-          transition: 'transform calc(240ms * var(--motion-scale, 1)) var(--ease-crisp)',
+          transition: 'transform calc(220ms * var(--motion-scale, 1)) var(--ease-crisp)',
           'will-change': 'transform',
         }}
       />
+      {/* Precision 0.0 center hairline tick */}
       <div
-        class={`pointer-events-none absolute inset-x-0 z-10 px-0.5 text-center text-[9.5px] font-bold tabular-nums leading-tight tracking-tight ${
-          whiteAdvantage() === whiteAtBottom() ? 'bottom-1.5 text-[#171a1f]' : 'top-1.5 text-[#f4f1ea]'
+        aria-hidden="true"
+        class="pointer-events-none absolute inset-x-0 top-1/2 z-10 h-px -translate-y-px"
+        style={{ background: 'rgba(130, 134, 144, 0.5)' }}
+      />
+      <div
+        class={`pointer-events-none absolute inset-x-0 z-10 text-center text-[8.5px] font-bold tabular-nums leading-none tracking-tighter ${
+          whiteAdvantage() === whiteAtBottom() ? 'bottom-1.5 text-[#1b1d22]' : 'top-1.5 text-[#f4f3ef]'
         }`}
         style={{ 'font-family': 'var(--app-mono-font)' }}
       >
-        {label()}
+        {compactLabel()}
       </div>
     </div>
   );

@@ -42,12 +42,24 @@ function mapEcoRow(row: Record<string, unknown>): EcoOpening {
   };
 }
 
+interface EcoCatalogEntry {
+  opening: EcoOpening;
+  nameLc: string;
+  nameEsLc: string;
+  ecoLc: string;
+  ecoUc: string;
+}
+
 class DuckDbAnalytics {
   private instance: DuckDBInstance | null = null;
   private conn: DuckDBConnection | null = null;
   private initPromise: Promise<void> | null = null;
+  private prewarmPromise: Promise<void> | null = null;
   private puzzlesReady = false;
   private ecoReady = false;
+  private warmed = false;
+  private initMs = 0;
+
   private cachedThemes: Array<{ id: string; labelEs: string; count: number }> | null = null;
   private cachedPuzzleMeta: {
     totalInParquet: number;
@@ -56,6 +68,9 @@ class DuckDbAnalytics {
     ratingBuckets: Array<{ band: string; min: number; max: number; count: number }>;
   } | null = null;
   private cachedEcoCount: number | null = null;
+
+  private ecoByEpd = new Map<string, EcoOpening>();
+  private ecoCatalog: EcoCatalogEntry[] = [];
   private ecoLookupCache = new Map<string, EcoOpening | null>();
   private ecoSearchCache = new Map<string, { openings: EcoOpening[]; totalCount: number }>();
 
@@ -65,30 +80,135 @@ class DuckDbAnalytics {
   async ensureReady(): Promise<DuckDBConnection> {
     if (this.conn) return this.conn;
     if (!this.initPromise) {
-      this.initPromise = this.initialize();
+      this.initPromise = this.initialize().catch((err) => {
+        this.initPromise = null;
+        throw err;
+      });
     }
     await this.initPromise;
     return this.conn!;
   }
 
   private async initialize(): Promise<void> {
+    const t0 = performance.now();
+    // Single-threaded in-memory DuckDB minimizes thread-sync latency on 50k-row tables
+    // and leaves CPU cores free for Stockfish 19 / Maia-3 inference.
     this.instance = await DuckDBInstance.create(':memory:', {
-      memory_limit: '1GB',
-      threads: '4',
+      memory_limit: '512MB',
+      threads: '1',
     });
     this.conn = await this.instance.connect();
 
     if (fs.existsSync(PUZZLES_PARQUET_PATH)) {
       const pPath = escapeSqlLiteralPath(PUZZLES_PARQUET_PATH);
-      await this.conn.run(`CREATE OR REPLACE VIEW puzzles_v AS SELECT * FROM read_parquet('${pPath}')`);
+      await this.conn.run(`
+        CREATE OR REPLACE TABLE puzzles_v AS
+        WITH raw AS (
+          SELECT
+            id,
+            fen,
+            moves_uci,
+            rating,
+            rating_deviation,
+            popularity,
+            nb_plays,
+            themes,
+            game_url,
+            opening_tags,
+            string_split(COALESCE(themes, ''), ' ') AS themes_list
+          FROM read_parquet('${pPath}')
+        )
+        SELECT
+          *,
+          (
+            list_contains(themes_list, 'short')
+            OR list_contains(themes_list, 'oneMove')
+            OR list_contains(themes_list, 'mateIn1')
+            OR list_contains(themes_list, 'mateIn2')
+          ) AS is_blindfold
+        FROM raw
+        ORDER BY rating ASC
+      `);
+      await this.conn.run('CREATE INDEX idx_puzzles_id ON puzzles_v(id)');
       this.puzzlesReady = true;
     }
 
     if (fs.existsSync(ECO_PARQUET_PATH)) {
       const ePath = escapeSqlLiteralPath(ECO_PARQUET_PATH);
-      await this.conn.run(`CREATE OR REPLACE VIEW eco_v AS SELECT * FROM read_parquet('${ePath}')`);
+      await this.conn.run(`
+        CREATE OR REPLACE TABLE eco_v AS
+        SELECT
+          eco,
+          name,
+          name_es,
+          pgn,
+          uci,
+          epd,
+          LOWER(name) AS name_lc,
+          LOWER(name_es) AS name_es_lc,
+          LOWER(eco) AS eco_lc,
+          UPPER(eco) AS eco_uc,
+          LENGTH(uci) AS uci_len
+        FROM read_parquet('${ePath}')
+        ORDER BY eco ASC, LENGTH(uci) ASC
+      `);
+      await this.conn.run('CREATE INDEX idx_eco_epd ON eco_v(epd)');
+
+      // Build O(1) EPD hash map & sorted in-memory catalog directly from the materialized RAM table
+      const ecoReader = await this.conn.runAndReadAll(
+        'SELECT eco, name, name_es, pgn, uci, epd, name_lc, name_es_lc, eco_lc, eco_uc FROM eco_v'
+      );
+      const rows = ecoReader.getRowObjects() as Array<Record<string, unknown>>;
+      const byEpd = new Map<string, EcoOpening>();
+      const catalog: EcoCatalogEntry[] = new Array(rows.length);
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const opening = mapEcoRow(row);
+        if (!byEpd.has(opening.epd)) {
+          byEpd.set(opening.epd, opening);
+        }
+        catalog[i] = {
+          opening,
+          nameLc: String(row.name_lc ?? ''),
+          nameEsLc: String(row.name_es_lc ?? ''),
+          ecoLc: String(row.eco_lc ?? ''),
+          ecoUc: String(row.eco_uc ?? ''),
+        };
+      }
+      this.ecoByEpd = byEpd;
+      this.ecoCatalog = catalog;
+      this.cachedEcoCount = catalog.length;
       this.ecoReady = true;
     }
+
+    this.initMs = Number((performance.now() - t0).toFixed(2));
+  }
+
+  /**
+   * Background pre-warmer: materializes DuckDB RAM tables and primes puzzle metadata,
+   * theme aggregates, and ECO indexes so even the VERY FIRST request is sub-millisecond.
+   */
+  prewarm(): Promise<void> {
+    if (this.warmed) return Promise.resolve();
+    if (!this.prewarmPromise) {
+      this.prewarmPromise = (async () => {
+        try {
+          await this.ensureReady();
+          if (!this.conn) return;
+          await Promise.all([
+            this.puzzlesReady ? this.getPuzzleMetadata() : Promise.resolve(),
+            this.puzzlesReady ? this.getPuzzleThemes() : Promise.resolve(),
+            this.ecoReady ? this.getEcoCount() : Promise.resolve(),
+          ]);
+          this.warmed = true;
+        } catch {
+          // Safe during rapid shutdown in tests or missing optional datasets
+        } finally {
+          this.prewarmPromise = null;
+        }
+      })();
+    }
+    return this.prewarmPromise;
   }
 
   isReady(): boolean {
@@ -98,11 +218,25 @@ class DuckDbAnalytics {
   getStatus() {
     return {
       ready: this.puzzlesReady && this.ecoReady,
+      materialized: this.puzzlesReady || this.ecoReady,
+      warmed: this.warmed,
+      initMs: this.initMs,
       puzzlesReady: this.puzzlesReady,
       ecoReady: this.ecoReady,
       puzzlesPath: PUZZLES_PARQUET_PATH,
       ecoPath: ECO_PARQUET_PATH,
     };
+  }
+
+  async inspectTables(): Promise<Array<{ tableName: string; tableType: string }>> {
+    await this.ensureReady();
+    const rows = await this.queryAll(
+      "SELECT table_name, table_type FROM information_schema.tables WHERE table_name IN ('puzzles_v', 'eco_v') ORDER BY table_name"
+    );
+    return rows.map((r) => ({
+      tableName: String(r.table_name),
+      tableType: String(r.table_type),
+    }));
   }
 
   private async queryAll(
@@ -176,7 +310,7 @@ class DuckDbAnalytics {
     const rows = await this.queryAll(`
       SELECT theme, COUNT(*)::INTEGER AS cnt
       FROM (
-        SELECT unnest(string_split(themes, ' ')) AS theme
+        SELECT unnest(themes_list) AS theme
         FROM puzzles_v
         WHERE themes IS NOT NULL AND themes <> ''
       )
@@ -211,21 +345,19 @@ class DuckDbAnalytics {
       return { puzzles: [], queryMs: 0 };
     }
 
-    const limit = Math.max(1, Math.min(50, params.limit ?? 1));
+    const limit = Math.max(1, Math.min(50, Math.trunc(params.limit ?? 1)));
     const where: string[] = ['rating >= $1', 'rating <= $2'];
     const values: Array<string | number> = [params.minRating, params.maxRating];
     let idx = 3;
 
     if (params.theme && params.theme.trim().length > 0) {
-      where.push(`list_contains(string_split(themes, ' '), $${idx})`);
+      where.push(`list_contains(themes_list, $${idx})`);
       values.push(params.theme.trim());
       idx++;
     }
 
     if (params.mode === 'blindfold') {
-      where.push(
-        "(list_contains(string_split(themes, ' '), 'short') OR list_contains(string_split(themes, ' '), 'oneMove') OR list_contains(string_split(themes, ' '), 'mateIn1') OR list_contains(string_split(themes, ' '), 'mateIn2'))"
-      );
+      where.push('is_blindfold');
     }
 
     const cleanExcludes = (params.excludeIds ?? []).filter(Boolean).slice(0, 100);
@@ -277,7 +409,7 @@ class DuckDbAnalytics {
     await this.ensureReady();
     if (!this.puzzlesReady) return [];
 
-    const count = Math.max(5, Math.min(300, params.count));
+    const count = Math.max(5, Math.min(300, Math.trunc(params.count)));
     const where: string[] = ['rating >= $1', 'rating <= $2'];
     const values: Array<string | number> = [params.minRating, params.maxRating];
     let idx = 3;
@@ -287,7 +419,7 @@ class DuckDbAnalytics {
       .filter(Boolean)
       .slice(0, 12);
     if (cleanThemes.length > 0) {
-      const checks = cleanThemes.map(() => `list_contains(string_split(themes, ' '), $${idx++})`);
+      const checks = cleanThemes.map(() => `list_contains(themes_list, $${idx++})`);
       where.push(`(${checks.join(' OR ')})`);
       values.push(...cleanThemes);
     }
@@ -353,11 +485,8 @@ class DuckDbAnalytics {
     if (!this.ecoReady) {
       return { opening: null, queryMs: 0 };
     }
-    const rows = await this.queryAll(
-      'SELECT eco, name, name_es, pgn, uci, epd FROM eco_v WHERE epd = $1 LIMIT 1',
-      [key]
-    );
-    const opening = rows[0] ? mapEcoRow(rows[0]) : null;
+
+    const opening = this.ecoByEpd.get(key) ?? null;
     if (this.ecoLookupCache.size >= DuckDbAnalytics.ECO_LOOKUP_CACHE_MAX) {
       const oldest = this.ecoLookupCache.keys().next().value;
       if (oldest !== undefined) this.ecoLookupCache.delete(oldest);
@@ -375,15 +504,10 @@ class DuckDbAnalytics {
     if (!this.ecoReady || epds.length === 0) return map;
 
     const unique = [...new Set(epds)].slice(0, 60);
-    const placeholders = unique.map((_, i) => `$${i + 1}`).join(', ');
-    const rows = await this.queryAll(
-      `SELECT eco, name, name_es, pgn, uci, epd FROM eco_v WHERE epd IN (${placeholders})`,
-      unique
-    );
-    for (const r of rows) {
-      const opening = mapEcoRow(r);
-      if (!map.has(opening.epd)) {
-        map.set(opening.epd, opening);
+    for (const epd of unique) {
+      const match = this.ecoByEpd.get(epd);
+      if (match) {
+        map.set(epd, match);
       }
     }
     return map;
@@ -395,7 +519,7 @@ class DuckDbAnalytics {
     limit?: number;
   }): Promise<{ openings: EcoOpening[]; totalCount: number; queryMs: number }> {
     const t0 = performance.now();
-    const limit = Math.max(1, Math.min(100, params.limit ?? 30));
+    const limit = Math.max(1, Math.min(100, Math.trunc(params.limit ?? 30)));
     const qNorm = (params.q ?? '').trim().toLowerCase();
     const ecoNorm = (params.eco ?? '').trim().toUpperCase();
     const cacheKey = `${qNorm}|${ecoNorm}|${limit}`;
@@ -416,38 +540,28 @@ class DuckDbAnalytics {
       return { openings: [], totalCount: 0, queryMs: 0 };
     }
 
-    const where: string[] = [];
-    const values: Array<string | number> = [];
-    let idx = 1;
+    const openings: EcoOpening[] = [];
+    let totalCount = 0;
 
-    if (qNorm.length > 0) {
-      const term = `%${qNorm}%`;
-      where.push(
-        `(LOWER(name_es) LIKE $${idx} OR LOWER(name) LIKE $${idx + 1} OR LOWER(eco) LIKE $${idx + 2})`
-      );
-      values.push(term, term, term);
-      idx += 3;
+    for (let i = 0; i < this.ecoCatalog.length; i++) {
+      const entry = this.ecoCatalog[i];
+      if (ecoNorm.length > 0 && !entry.ecoUc.startsWith(ecoNorm)) {
+        continue;
+      }
+      if (
+        qNorm.length > 0 &&
+        !entry.nameEsLc.includes(qNorm) &&
+        !entry.nameLc.includes(qNorm) &&
+        !entry.ecoLc.includes(qNorm)
+      ) {
+        continue;
+      }
+      totalCount++;
+      if (openings.length < limit) {
+        openings.push(entry.opening);
+      }
     }
 
-    if (ecoNorm.length > 0) {
-      where.push(`UPPER(eco) LIKE $${idx}`);
-      values.push(`${ecoNorm}%`);
-      idx++;
-    }
-
-    const whereClause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-    const countRows = await this.queryAll(
-      `SELECT COUNT(*)::INTEGER AS cnt FROM eco_v ${whereClause}`,
-      values
-    );
-    const totalCount = Number(countRows[0]?.cnt ?? 0);
-
-    const rows = await this.queryAll(
-      `SELECT eco, name, name_es, pgn, uci, epd FROM eco_v ${whereClause} ORDER BY eco ASC, LENGTH(uci) ASC LIMIT $${idx}`,
-      [...values, limit]
-    );
-
-    const openings = rows.map(mapEcoRow);
     if (this.ecoSearchCache.size >= DuckDbAnalytics.ECO_SEARCH_CACHE_MAX) {
       const oldest = this.ecoSearchCache.keys().next().value;
       if (oldest !== undefined) this.ecoSearchCache.delete(oldest);
@@ -464,6 +578,15 @@ class DuckDbAnalytics {
   async close(): Promise<void> {
     this.ecoLookupCache.clear();
     this.ecoSearchCache.clear();
+    this.ecoByEpd.clear();
+    this.ecoCatalog = [];
+    this.cachedThemes = null;
+    this.cachedPuzzleMeta = null;
+    this.cachedEcoCount = null;
+    this.puzzlesReady = false;
+    this.ecoReady = false;
+    this.warmed = false;
+    this.initMs = 0;
     if (this.conn) {
       this.conn.closeSync();
       this.conn = null;
@@ -473,7 +596,9 @@ class DuckDbAnalytics {
       this.instance = null;
     }
     this.initPromise = null;
+    this.prewarmPromise = null;
   }
 }
 
 export const duckdb = new DuckDbAnalytics();
+export const analyticsDb = duckdb;

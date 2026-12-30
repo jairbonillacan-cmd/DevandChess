@@ -11,6 +11,7 @@ import { bloodBridge } from '../bridge/blood-bridge.js';
 import { getDb, touchDailyActivity } from '../db/sqlite.js';
 import { maiaService } from '../engines/maia-service.js';
 import { UciSession } from '../engines/uci-session.js';
+import { invalidateGamesCache } from '../utils/cache.js';
 import { sendApiError } from '../utils/http.js';
 
 function mapTournament(row: Record<string, unknown>): TournamentRecord {
@@ -379,6 +380,7 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
         body.pgn,
         JSON.stringify(['torneo', id])
       );
+      invalidateGamesCache();
     }
 
     target.result = body.result;

@@ -31,6 +31,8 @@ export interface UciSearchOptions {
   elo?: number;
   skillLevel?: number;
   onUpdate?: (ev: EngineEvaluation) => void;
+  /** Returns true if a newer request already superseded this queued search. */
+  shouldCancel?: () => boolean;
 }
 
 type RawMultiPVLine = Omit<MultiPVLine, 'pvSan'>;
@@ -297,11 +299,30 @@ export class UciSession {
   }
 
   async evaluate(fen: string, opts: UciSearchOptions = {}): Promise<EngineEvaluation> {
+    const makeEmptyEval = (): EngineEvaluation => ({
+      fen,
+      depth: 0,
+      lines: [],
+      engineName: this.engineName,
+      engineKind: this.kind,
+      backend: this.backend,
+    });
+
+    if (opts.shouldCancel?.()) {
+      return makeEmptyEval();
+    }
+
     // Cancel any in-flight search immediately so rapid arrow-key navigation stays instant
     this.stop();
 
     return this.runSerialized(async () => {
+      if (opts.shouldCancel?.()) {
+        return makeEmptyEval();
+      }
       await this.start();
+      if (opts.shouldCancel?.()) {
+        return makeEmptyEval();
+      }
 
       const targetMultiPv = Math.max(1, Math.min(5, opts.multiPv ?? this.multiPv));
       if (targetMultiPv !== this.multiPv) {
@@ -328,6 +349,9 @@ export class UciSession {
       const ready = this.waitForToken((l) => l === 'readyok', 10000);
       this.send('isready');
       await ready;
+      if (opts.shouldCancel?.()) {
+        return makeEmptyEval();
+      }
 
       const isBlackToMove = fen.split(' ')[1] === 'b';
       const lineMap = new Map<number, RawMultiPVLine>();

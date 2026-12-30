@@ -36,7 +36,15 @@
     <link
       href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..600&family=Geist+Mono:wght@400;500&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..600&family=Geist+Mono:wght@400;500&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
 
     <script>
       (function () {
@@ -61,7 +69,7 @@
           }
           var themeColor = document.querySelector('meta[name="theme-color"]');
           if (themeColor) {
-            themeColor.setAttribute('content', resolved === 'light' ? '#ffffff' : '#090b10');
+            themeColor.setAttribute('content', resolved === 'light' ? '#fbf9fc' : '#000000');
           }
           var savedLang = localStorage.getItem('devandchess-landing-lang');
           if (savedLang === 'en' || savedLang === 'es') {
@@ -75,11 +83,12 @@
         var heroPreload = document.createElement('link');
         heroPreload.rel = 'preload';
         heroPreload.as = 'image';
+        heroPreload.type = 'image/webp';
         heroPreload.setAttribute('fetchpriority', 'high');
         heroPreload.href =
           resolved === 'light'
-            ? '/media/captures/analysis-triple-engine-light.png'
-            : '/media/captures/analysis-triple-engine.png';
+            ? '/media/captures/analysis-triple-engine-light.webp'
+            : '/media/captures/analysis-triple-engine.webp';
         document.head.appendChild(heroPreload);
       })();
     </script>

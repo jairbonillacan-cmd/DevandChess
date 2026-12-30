@@ -6,7 +6,7 @@ import {
   type OpeningExplorerResult,
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { duckdb } from '../db/duckdb.js';
 import { getMasterTheoryFallback, normalizeExplorerFenKey } from '../db/seeds/explorer-fallback.js';
 import { getDb } from '../db/sqlite.js';
@@ -89,7 +89,10 @@ function normalizeExplorerTopGames(rawGames: unknown): ExplorerTopGame[] {
   return games;
 }
 
-async function handleExplorerRequest(req: FastifyRequest): Promise<OpeningExplorerResult> {
+async function handleExplorerRequest(
+  req: FastifyRequest,
+  reply: FastifyReply
+): Promise<OpeningExplorerResult> {
   const q = (req.query ?? {}) as {
     fen?: string;
     source?: string;
@@ -105,6 +108,7 @@ async function handleExplorerRequest(req: FastifyRequest): Promise<OpeningExplor
   const now = Date.now();
   const cached = explorerCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
+    reply.header('Cache-Control', 'public, max-age=300');
     return cached.value;
   }
 
@@ -121,6 +125,7 @@ async function handleExplorerRequest(req: FastifyRequest): Promise<OpeningExplor
       signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) {
+      reply.header('Cache-Control', 'public, max-age=30');
       return getMasterTheoryFallback(fen, source);
     }
     const data = (await res.json()) as Record<string, unknown>;
@@ -139,22 +144,26 @@ async function handleExplorerRequest(req: FastifyRequest): Promise<OpeningExplor
       if (oldestKey) explorerCache.delete(oldestKey);
     }
     explorerCache.set(cacheKey, { value: result, expiresAt: now + EXPLORER_CACHE_TTL_MS });
+    reply.header('Cache-Control', 'public, max-age=300');
     return result;
   } catch {
+    reply.header('Cache-Control', 'public, max-age=30');
     return getMasterTheoryFallback(fen, source);
   }
 }
 
 export async function registerOpeningRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/openings/eco/lookup', async (req) => {
+  app.get('/api/openings/eco/lookup', async (req, reply) => {
     const q = (req.query ?? {}) as { epd?: string; fen?: string };
     const epd = q.epd?.trim() || (q.fen ? fenToEpd(q.fen) : '');
+    reply.header('Cache-Control', 'public, max-age=3600');
     if (!epd) return { opening: null, queryMs: 0 };
     return duckdb.lookupEcoByEpd(epd);
   });
 
-  app.get('/api/openings/eco/search', async (req) => {
+  app.get('/api/openings/eco/search', async (req, reply) => {
     const q = (req.query ?? {}) as { q?: string; eco?: string; limit?: string };
+    reply.header('Cache-Control', 'public, max-age=3600');
     return duckdb.searchEco({
       q: q.q,
       eco: q.eco,

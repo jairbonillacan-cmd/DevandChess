@@ -66,6 +66,221 @@ export interface BloodStatusSummary {
   commands?: string[];
 }
 
+export interface ActiveAnalysisSnapshot {
+  tabId: string | null;
+  title: string;
+  fen: string;
+  eco: string | null;
+  openingName: string | null;
+  lastMove: [string, string] | null;
+  lastMoveSan: string | null;
+  orientation: 'white' | 'black';
+  currentPly: number;
+  moveCount: number;
+  fromSavedTab: boolean;
+  updatedAt: number | null;
+  pgn?: string;
+}
+
+export interface FeaturedClassicGame {
+  id: string;
+  title: string;
+  white: string;
+  black: string;
+  year: number;
+  eco: string;
+  openingEn: string;
+  openingEs: string;
+  result: string;
+  pgn: string;
+  previewFen: string;
+  lastMove: [string, string];
+  lastMoveSan: string;
+  previewPly: number;
+}
+
+export const ANALYSIS_TABS_STORAGE_KEY = 'devandchess-analysis-tabs-v1';
+const ANALYSIS_META_STORAGE_KEY = 'devandchess-analysis-meta-v1';
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+export const FEATURED_CLASSIC_GAMES: readonly FeaturedClassicGame[] = [
+  {
+    id: 'kasparov-topalov-1999',
+    title: 'Kasparov – Topalov · 1999',
+    white: 'Garry Kasparov',
+    black: 'Veselin Topalov',
+    year: 1999,
+    eco: 'B07',
+    openingEn: "Pirc Defense · Kasparov's Immortal",
+    openingEs: 'Defensa Pirc · Inmortal de Kasparov',
+    result: '1-0',
+    pgn: '[Event "Hoogovens Group A"]\n[Site "Wijk aan Zee"]\n[Date "1999.01.20"]\n[White "Kasparov, Garry"]\n[Black "Topalov, Veselin"]\n[Result "1-0"]\n[ECO "B07"]\n\n1. e4 d6 2. d4 Nf6 3. Nc3 g6 4. Be3 Bg7 5. Qd2 c6 6. f3 b5 7. Nge2 Nbd7 8. Bh6 Bxh6 9. Qxh6 Bb7 10. a3 e5 11. O-O-O Qe7 12. Kb1 a6 13. Nc1 O-O-O 14. Nb3 exd4 15. Rxd4 c5 16. Rd1 Nb6 17. g3 Kb8 18. Na5 Ba8 19. Bh3 d5 20. Qf4+ Ka7 21. Rhe1 d4 22. Nd5 Nbxd5 23. exd5 Qd6 24. Rxd4 cxd4 25. Re7+ Kb6 26. Qxd4+ Kxa5 27. b4+ Ka4 28. Qc3 Qxd5 29. Ra7 Bb7 30. Rxb7 Qc4 31. Qxf6 Kxa3 32. Qxa6+ Kxb4 33. c3+ Kxc3 34. Qa1+ Kd2 35. Qb2+ Kd1 36. Bf1 Rd2 37. Rd7 Rxd7 38. Bxc4 bxc4 39. Qxh8 Rd3 40. Qa8 c3 41. Qa4+ Ke1 42. f4 f5 43. Kc1 Rd2 44. Qa7 1-0',
+    previewFen: 'b2r3r/k4p1p/p2q1np1/NppP4/3R1Q2/P4PPB/1PP4P/1K2R3 b - - 0 24',
+    lastMove: ['d1', 'd4'],
+    lastMoveSan: 'Rxd4',
+    previewPly: 47,
+  },
+  {
+    id: 'torre-lasker-1925',
+    title: 'Torre Repetto – Lasker · 1925',
+    white: 'Carlos Torre Repetto',
+    black: 'Emanuel Lasker',
+    year: 1925,
+    eco: 'A46',
+    openingEn: 'Torre Attack · The Immortal Windmill',
+    openingEs: 'Ataque Torre · El Molino Inmortal',
+    result: '1-0',
+    pgn: '[Event "Moscow International"]\n[Site "Moscow"]\n[Date "1925.11.21"]\n[White "Torre Repetto, Carlos"]\n[Black "Lasker, Emanuel"]\n[Result "1-0"]\n[ECO "A46"]\n\n1. d4 Nf6 2. Nf3 e6 3. Bg5 c5 4. e3 cxd4 5. exd4 Be7 6. Nbd2 d6 7. c3 Nbd7 8. Bd3 b6 9. Nc4 Bb7 10. Qe2 Qc7 11. O-O O-O 12. Rfe1 Rfe8 13. Rad1 Nf8 14. Bc1 Nd5 15. Ng5 b5 16. Na3 b4 17. cxb4 Nxb4 18. Qh5 Bxg5 19. Bxg5 Nxd3 20. Rxd3 Qa5 21. b4 Qf5 22. Rg3 h6 23. Nc4 Qd5 24. Ne3 Qb5 25. Bf6 Qxh5 26. Rxg7+ Kh8 27. Rxf7+ Kg8 28. Rg7+ Kh8 29. Rxb7+ Kg8 30. Rg7+ Kh8 31. Rg5+ Kh7 32. Rxh5 Kg6 33. Rh3 Kxf6 34. Rxh6+ 1-0',
+    previewFen: 'r3rnk1/pb3pp1/3ppB1p/1q5Q/1P1P4/4N1R1/P4PPP/4R1K1 b - - 5 25',
+    lastMove: ['g5', 'f6'],
+    lastMoveSan: 'Bf6',
+    previewPly: 49,
+  },
+  {
+    id: 'fischer-spassky-1972-g6',
+    title: 'Fischer – Spassky · 1972 (G6)',
+    white: 'Bobby Fischer',
+    black: 'Boris Spassky',
+    year: 1972,
+    eco: 'D59',
+    openingEn: "Queen's Gambit Declined · Tartakower",
+    openingEs: 'Gambito de Dama Rehusado · Tartakower',
+    result: '1-0',
+    pgn: '[Event "World Championship Match"]\n[Site "Reykjavik"]\n[Date "1972.07.23"]\n[Round "6"]\n[White "Fischer, Robert James"]\n[Black "Spassky, Boris V"]\n[Result "1-0"]\n[ECO "D59"]\n\n1. c4 e6 2. Nf3 d5 3. d4 Nf6 4. Nc3 Be7 5. Bg5 O-O 6. e3 h6 7. Bh4 b6 8. cxd5 Nxd5 9. Bxe7 Qxe7 10. Nxd5 exd5 11. Rc1 Be6 12. Qa4 c5 13. Qa3 Rc8 14. Bb5 a6 15. dxc5 bxc5 16. O-O Ra7 17. Be2 Nd7 18. Nd4 Qf8 19. Nxe6 fxe6 20. e4 d4 21. f4 Qe7 22. e5 Rb8 23. Bc4 Kh8 24. Qh3 Nf8 25. b3 a5 26. f5 exf5 27. Rxf5 Nh7 28. Rcf1 Qd8 29. Qg3 Re7 30. h4 Rbb7 31. e6 Rbc7 32. Qe5 Qe8 33. a4 Qd8 34. R1f2 Qe8 35. R2f3 Qd8 36. Bd3 Qe8 37. Qe4 Nf6 38. Rxf6 gxf6 39. Rxf6 Kg8 40. Bc4 Kh8 41. Qf4 1-0',
+    previewFen: '4q2k/2r1r1p1/4PR1p/p1p5/P2pQ2P/1P1B1R2/6P1/6K1 b - - 0 38',
+    lastMove: ['f5', 'f6'],
+    lastMoveSan: 'Rxf6',
+    previewPly: 75,
+  },
+  {
+    id: 'morphy-opera-1858',
+    title: 'Morphy – Allies · Paris 1858',
+    white: 'Paul Morphy',
+    black: 'Duke Karl / Count Isouard',
+    year: 1858,
+    eco: 'C41',
+    openingEn: 'Philidor Defense · The Opera Game',
+    openingEs: 'Defensa Philidor · La Partida de la Ópera',
+    result: '1-0',
+    pgn: '[Event "Paris Opera Game"]\n[Site "Paris"]\n[Date "1858.11.02"]\n[White "Morphy, Paul"]\n[Black "Duke Karl / Count Isouard"]\n[Result "1-0"]\n[ECO "C41"]\n\n1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0',
+    previewFen: '1Q2kb1r/p2n1ppp/4q3/4p1B1/4P3/8/PPP2PPP/2KR4 b k - 1 16',
+    lastMove: ['b3', 'b8'],
+    lastMoveSan: 'Qb8+',
+    previewPly: 31,
+  },
+] as const;
+
+interface StoredAnalysisTabLike {
+  id?: string;
+  title?: string;
+  baseFen?: string;
+  currentPly?: number;
+  orientation?: 'white' | 'black';
+  eco?: string | null;
+  openingName?: string | null;
+  createdAt?: number;
+  moves?: Array<{ fen?: string; from?: string; to?: string; san?: string }>;
+}
+
+interface StoredAnalysisEcoMeta {
+  tabId?: string;
+  eco?: string | null;
+  openingName?: string | null;
+  updatedAt?: number;
+}
+
+function defaultAnalysisSnapshot(): ActiveAnalysisSnapshot {
+  const kasparov = FEATURED_CLASSIC_GAMES[0];
+  return {
+    tabId: null,
+    title: kasparov.title,
+    fen: kasparov.previewFen,
+    eco: kasparov.eco,
+    openingName: lang() === 'es' ? kasparov.openingEs : kasparov.openingEn,
+    lastMove: kasparov.lastMove,
+    lastMoveSan: kasparov.lastMoveSan,
+    orientation: 'white',
+    currentPly: kasparov.previewPly,
+    moveCount: 87,
+    fromSavedTab: false,
+    updatedAt: null,
+    pgn: kasparov.pgn,
+  };
+}
+
+/**
+ * Reads the currently active (or most recent non-empty) persisted Analysis tab snapshot
+ * cleanly from `localStorage`, falling back to Kasparov–Topalov 1999 (`24. Rxd4!!`) when
+ * no saved tab has moves yet.
+ */
+export function readActiveAnalysisSnapshot(): ActiveAnalysisSnapshot {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return defaultAnalysisSnapshot();
+    }
+    const raw = localStorage.getItem(ANALYSIS_TABS_STORAGE_KEY);
+    if (!raw) return defaultAnalysisSnapshot();
+
+    const parsed = JSON.parse(raw) as {
+      activeId?: string;
+      tabs?: StoredAnalysisTabLike[];
+    };
+    const list = Array.isArray(parsed.tabs) ? parsed.tabs : [];
+    const active = list.find((item) => item.id === parsed.activeId) ?? list[0];
+
+    const hasRealPosition = (tab: StoredAnalysisTabLike | undefined): tab is StoredAnalysisTabLike => {
+      if (!tab) return false;
+      const moves = Array.isArray(tab.moves) ? tab.moves : [];
+      return moves.length > 0 || (Boolean(tab.baseFen) && tab.baseFen !== START_FEN);
+    };
+
+    const chosen = hasRealPosition(active) ? active : list.find(hasRealPosition);
+    if (!chosen) return defaultAnalysisSnapshot();
+
+    const moves = Array.isArray(chosen.moves) ? chosen.moves : [];
+    const ply = Math.max(0, Math.min(moves.length, Number(chosen.currentPly ?? moves.length)));
+    const current = ply > 0 ? moves[ply - 1] : null;
+    const fen = current?.fen || chosen.baseFen || START_FEN;
+
+    let eco = chosen.eco ?? null;
+    let openingName = chosen.openingName ?? null;
+    let updatedAt = typeof chosen.createdAt === 'number' ? chosen.createdAt : null;
+
+    if (!eco || !openingName) {
+      try {
+        const metaRaw = localStorage.getItem(ANALYSIS_META_STORAGE_KEY);
+        if (metaRaw) {
+          const meta = JSON.parse(metaRaw) as StoredAnalysisEcoMeta;
+          if (!meta.tabId || meta.tabId === chosen.id) {
+            eco = eco ?? meta.eco ?? null;
+            openingName = openingName ?? meta.openingName ?? null;
+            updatedAt = meta.updatedAt ?? updatedAt;
+          }
+        }
+      } catch {
+        // ignore meta parse error
+      }
+    }
+
+    return {
+      tabId: chosen.id ?? null,
+      title: chosen.title?.trim() || tr('Analysis 1', 'Análisis 1'),
+      fen,
+      eco,
+      openingName,
+      lastMove: current?.from && current?.to ? [current.from, current.to] : null,
+      lastMoveSan: current?.san ?? null,
+      orientation: chosen.orientation === 'black' ? 'black' : 'white',
+      currentPly: ply,
+      moveCount: moves.length,
+      fromSavedTab: true,
+      updatedAt,
+    };
+  } catch {
+    return defaultAnalysisSnapshot();
+  }
+}
+
 const VALID_NAV_IDS = new Set<string>(NAV_STYLES.map((n) => n.id));
 const THEME_STORAGE_KEY = 'escaque-devand-theme';
 const NAV_STORAGE_KEY = 'escaque-devand-nav';
@@ -101,6 +316,9 @@ const [boardPrefs, setBoardPrefsSignal] = createSignal<BoardPreferences>(readSto
 const [bloodStatus, setBloodStatus] = createSignal<BloodStatusSummary | null>(null);
 const [commandOpen, setCommandOpen] = createSignal(false);
 const [analysisTransfer, setAnalysisTransfer] = createSignal<AnalysisTransfer | null>(null);
+const [activeAnalysisSnapshot, setActiveAnalysisSnapshotSignal] = createSignal<ActiveAnalysisSnapshot>(
+  readActiveAnalysisSnapshot()
+);
 
 // Native devand-ui runtime state (19 themes, light/dark/system, 7 nav styles, motion scale)
 const [devandTheme, setDevandThemeSignal] = createSignal<ThemeId>('obsidian');
@@ -112,6 +330,36 @@ const [reducedMotionOverride, setReducedMotionOverrideSignal] = createSignal<boo
 
 let themeController: ThemeController | null = null;
 let toastHost: ToastHost | null = null;
+
+/** Re-reads the latest Analysis tab state from `localStorage` into the reactive Home signal. */
+export function refreshActiveAnalysisSnapshot(): ActiveAnalysisSnapshot {
+  const next = readActiveAnalysisSnapshot();
+  setActiveAnalysisSnapshotSignal(next);
+  return next;
+}
+
+/**
+ * Allows `AnalysisModule` to publish live ECO / FEN / title metadata into the shared snapshot
+ * so returning to `Home` renders the exact latest board and opening badge in 0ms.
+ */
+export function syncActiveAnalysisSnapshot(
+  patch: Partial<ActiveAnalysisSnapshot> & { tabId?: string | null }
+): void {
+  setActiveAnalysisSnapshotSignal((prev) => ({ ...prev, ...patch }));
+  try {
+    if (typeof localStorage !== 'undefined' && (patch.eco !== undefined || patch.openingName !== undefined)) {
+      const meta: StoredAnalysisEcoMeta = {
+        tabId: patch.tabId ?? undefined,
+        eco: patch.eco ?? null,
+        openingName: patch.openingName ?? null,
+        updatedAt: Date.now(),
+      };
+      localStorage.setItem(ANALYSIS_META_STORAGE_KEY, JSON.stringify(meta));
+    }
+  } catch {
+    // ignore storage quota
+  }
+}
 
 export function initDevandRuntime(): () => void {
   if (typeof document === 'undefined') return () => {};
@@ -248,6 +496,7 @@ export function setModule(target: NavModule): void {
   switch (target) {
     case 'home':
     case 'dashboard':
+      refreshActiveAnalysisSnapshot();
       prefetchDestination('home');
       setActiveDestinationSignal('home');
       break;
@@ -399,6 +648,7 @@ export async function switchLanguage(next: AppLanguage): Promise<void> {
   const normalized = normalizeLanguage(next);
   if (normalized === lang()) return;
   setLangLocal(normalized);
+  refreshActiveAnalysisSnapshot();
   const nextPrefs = normalizeBoardPreferences({ ...boardPrefs(), language: normalized });
   setBoardPrefsSignal(nextPrefs);
   writeStoredBoardPrefs(nextPrefs);
@@ -489,6 +739,7 @@ export async function toggleUiTheme(): Promise<void> {
 }
 
 export {
+  activeAnalysisSnapshot,
   activeDestination,
   bloodStatus,
   boardPrefs,

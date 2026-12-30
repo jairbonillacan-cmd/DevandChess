@@ -9,11 +9,14 @@ import {
 import { Maia3 } from 'maia3-js';
 import { ensureDirectories, MODELS_DIR } from '../paths.js';
 
+const MAIA_CACHE_MAX = 256;
+
 class MaiaService {
   private instance: Maia3 | null = null;
   private variant: MaiaVariant = '5m';
   private loadingPromise: Promise<void> | null = null;
   private lastError: string | null = null;
+  private predictionCache = new Map<string, MaiaPrediction>();
 
   getStatus(): MaiaStatus {
     return {
@@ -39,6 +42,7 @@ class MaiaService {
     if (this.instance && this.variant !== variant) {
       await this.instance.close();
       this.instance = null;
+      this.predictionCache.clear();
     }
 
     ensureDirectories();
@@ -75,18 +79,34 @@ class MaiaService {
     topK?: number;
     temperature?: number;
     variant?: MaiaVariant;
+    skipCache?: boolean;
   }): Promise<MaiaPrediction> {
     const t0 = performance.now();
-    const maia = await this.ensureLoaded(params.variant ?? this.variant);
+    const targetVariant = params.variant ?? this.variant;
     const clampedElo = Math.max(600, Math.min(2600, Math.round(params.elo)));
     const topK = Math.max(1, Math.min(8, params.topK ?? 5));
+    const temp = params.temperature ?? 0;
+    const canCache = temp === 0 && !params.skipCache;
+    const priorKey = params.priorMoves?.length ? params.priorMoves.slice(-8).join(' ') : '';
+    const cacheKey = canCache ? `${targetVariant}|${clampedElo}|${topK}|${params.fen}|${priorKey}` : '';
+
+    if (canCache) {
+      const cached = this.predictionCache.get(cacheKey);
+      if (cached) {
+        this.predictionCache.delete(cacheKey);
+        this.predictionCache.set(cacheKey, cached);
+        return { ...cached, inferenceMs: 0 };
+      }
+    }
+
+    const maia = await this.ensureLoaded(targetVariant);
 
     const result = await maia.predict({
       fen: params.fen,
       selfElo: clampedElo,
       oppoElo: clampedElo,
       topK,
-      temperature: params.temperature ?? 0,
+      temperature: temp,
       ...(params.priorMoves && params.priorMoves.length > 0 ? { priorMoves: params.priorMoves } : {}),
     });
 
@@ -101,7 +121,7 @@ class MaiaService {
     const isBlack = params.fen.split(' ')[1] === 'b';
     const whiteWinProb = isBlack ? 1 - result.winProbability : result.winProbability;
 
-    return {
+    const prediction: MaiaPrediction = {
       fen: params.fen,
       elo: clampedElo,
       variant: this.variant,
@@ -110,6 +130,16 @@ class MaiaService {
       candidates,
       inferenceMs: Math.round(performance.now() - t0),
     };
+
+    if (canCache) {
+      if (this.predictionCache.size >= MAIA_CACHE_MAX) {
+        const oldest = this.predictionCache.keys().next().value;
+        if (oldest !== undefined) this.predictionCache.delete(oldest);
+      }
+      this.predictionCache.set(cacheKey, prediction);
+    }
+
+    return prediction;
   }
 
   async chooseBotMove(params: {
@@ -139,7 +169,7 @@ class MaiaService {
     const t0 = performance.now();
     const runs = 5;
     for (let i = 0; i < runs; i++) {
-      await this.predict({ fen: startFen, elo: 1500, topK: 5 });
+      await this.predict({ fen: startFen, elo: 1500, topK: 5, skipCache: true });
     }
     const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
     return {
@@ -154,7 +184,12 @@ class MaiaService {
     };
   }
 
+  clearCache(): void {
+    this.predictionCache.clear();
+  }
+
   async shutdown(): Promise<void> {
+    this.predictionCache.clear();
     if (this.instance) {
       await this.instance.close();
       this.instance = null;

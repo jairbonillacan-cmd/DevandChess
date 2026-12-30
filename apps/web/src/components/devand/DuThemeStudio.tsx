@@ -185,7 +185,7 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
         </div>
 
         <fieldset
-          class="theme-picker-grid"
+          class={`theme-picker-grid ${props.compact ? 'theme-picker-grid--compact' : ''}`}
           aria-label={tr('Select app color palette', 'Seleccionar paleta de color')}
           style={{ border: 'none', padding: 0, margin: 0 }}
         >

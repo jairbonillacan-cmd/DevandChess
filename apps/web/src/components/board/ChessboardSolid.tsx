@@ -1,12 +1,11 @@
 import type { BoardAnimMs, BoardCoords, BoardRadius, BoardTheme, PieceSet } from '@escaque/shared';
-import { Chess } from 'chess.js';
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
-import type { Config } from 'chessground/config';
 import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { normalizeBoardTheme, normalizePieceSet, pieceSvgUrl } from '../../lib/boardPrefs';
+import { computeLegalDests, getCachedPositionInfo, isPromotionMoveCached } from '../../lib/chessCache';
 import { lang, tr } from '../../lib/i18n';
 import { boardPrefs } from '../../store/appStore';
 
@@ -45,34 +44,6 @@ export interface ChessboardSolidProps {
   showLastMove?: boolean;
 }
 
-function computeDests(fen: string): Map<Key, Key[]> {
-  const dests = new Map<Key, Key[]>();
-  try {
-    const chess = new Chess(fen);
-    for (const m of chess.moves({ verbose: true })) {
-      const from = m.from as Key;
-      const to = m.to as Key;
-      const list = dests.get(from) ?? [];
-      if (!list.includes(to)) list.push(to);
-      dests.set(from, list);
-    }
-  } catch {
-    // Ignore partial/invalid FEN while editing
-  }
-  return dests;
-}
-
-function isPromotionMove(fen: string, from: string, to: string): boolean {
-  try {
-    const chess = new Chess(fen);
-    const piece = chess.get(from as Parameters<Chess['get']>[0]);
-    if (piece?.type !== 'p') return false;
-    return (piece.color === 'w' && to[1] === '8') || (piece.color === 'b' && to[1] === '1');
-  } catch {
-    return false;
-  }
-}
-
 const PROMO_PIECES = [
   { code: 'q' as const, svgKey: 'Q', labelEn: 'Queen', labelEs: 'Dama' },
   { code: 'r' as const, svgKey: 'R', labelEn: 'Rook', labelEs: 'Torre' },
@@ -84,10 +55,37 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
   let containerEl: HTMLDivElement | undefined;
   let cgApi: Api | null = null;
   let latestShapes: DrawShape[] = [];
+  let boundsReady = false;
+  let drawSyncRafId = 0;
 
-  // Guard against Chessground rendering NaN SVG coordinates when mounted inside a 0x0 hidden container
-  const hasNonZeroBounds = () =>
-    Boolean(containerEl && containerEl.clientWidth > 0 && containerEl.clientHeight > 0);
+  // Guard against Chessground rendering NaN SVG coordinates when mounted inside a 0x0 or scale(0) <dialog>.
+  // Chessground's internal state.dom.bounds() reads cg-board.getBoundingClientRect() and computes width/height.
+  const hasNonZeroBounds = (): boolean => {
+    if (!containerEl?.isConnected) return false;
+    if (containerEl.clientWidth < 16 || containerEl.clientHeight < 16) return false;
+    const boardEl = containerEl.querySelector('cg-board') ?? containerEl;
+    const rect = boardEl.getBoundingClientRect();
+    return (
+      Number.isFinite(rect.width) && Number.isFinite(rect.height) && rect.width >= 16 && rect.height >= 16
+    );
+  };
+
+  const syncDrawShapesSafely = (retriesLeft = 0) => {
+    const api = cgApi;
+    if (!api) return;
+    if (!hasNonZeroBounds()) {
+      boundsReady = false;
+      api.set({ drawable: { autoShapes: [] } });
+      if (retriesLeft > 0) {
+        cancelAnimationFrame(drawSyncRafId);
+        drawSyncRafId = requestAnimationFrame(() => syncDrawShapesSafely(retriesLeft - 1));
+      }
+      return;
+    }
+    api.redrawAll();
+    boundsReady = true;
+    api.set({ drawable: { autoShapes: latestShapes } });
+  };
 
   const [pendingPromo, setPendingPromo] = createSignal<{
     from: string;
@@ -114,18 +112,24 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
   onMount(() => {
     if (!containerEl) return;
 
+    const initialInfo = getCachedPositionInfo(props.fen);
+    const interactive = isInteractive();
+
     const api = Chessground(containerEl, {
       fen: props.fen,
       orientation: orientation(),
       coordinates: activeBoardCoords() !== 'hidden',
-      viewOnly: !isInteractive() && !props.onSquareClick,
+      turnColor: initialInfo.turnColor,
+      check: initialInfo.inCheck,
+      viewOnly: !interactive && !props.onSquareClick,
       highlight: { lastMove: activeShowLastMove(), check: true },
       animation: { enabled: activeAnimMs() > 0, duration: activeAnimMs() },
-      draggable: { enabled: isInteractive(), showGhost: true },
-      selectable: { enabled: isInteractive() || Boolean(props.onSquareClick) },
+      draggable: { enabled: interactive, showGhost: true },
+      selectable: { enabled: interactive || Boolean(props.onSquareClick) },
       drawable: {
         enabled: true,
         visible: true,
+        autoShapes: [],
         brushes: {
           green: { key: 'g', color: '#3B9A6E', opacity: 0.88, lineWidth: 9 },
           purple: { key: 'p', color: '#9A6BBE', opacity: 0.88, lineWidth: 9 },
@@ -141,13 +145,13 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       },
       movable: {
         free: false,
-        color: isInteractive() ? (movableColor() ?? undefined) : undefined,
-        dests: isInteractive() ? computeDests(props.fen) : new Map(),
-        showDests: isInteractive() && activeShowDests(),
+        color: interactive ? (movableColor() ?? undefined) : undefined,
+        dests: interactive ? computeLegalDests(props.fen) : new Map(),
+        showDests: interactive && activeShowDests(),
         events: {
           after: (orig, dest) => {
             const currentFen = props.fen;
-            if (isPromotionMove(currentFen, orig, dest)) {
+            if (isPromotionMoveCached(currentFen, orig, dest)) {
               const turn = currentFen.split(' ')[1] === 'b' ? 'b' : 'w';
               setPendingPromo({ from: orig, to: dest, color: turn });
             } else {
@@ -161,17 +165,19 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     cgApi = api;
 
     let rafId = 0;
-    const ro = new ResizeObserver(() => {
+    const scheduleRedraw = () => {
       cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        if (!hasNonZeroBounds()) return;
-        api.redrawAll();
-        if (latestShapes.length > 0) {
-          api.set({ drawable: { autoShapes: latestShapes } });
-        }
-      });
-    });
+      rafId = requestAnimationFrame(() => syncDrawShapesSafely(6));
+    };
+
+    const ro = new ResizeObserver(scheduleRedraw);
     ro.observe(containerEl);
+
+    // If mounted inside a modal <dialog> (e.g. #liquidModalGoo), re-sync after open transition settles
+    const hostDialog = containerEl.closest('dialog');
+    hostDialog?.addEventListener('animationend', scheduleRedraw);
+    hostDialog?.addEventListener('transitionend', scheduleRedraw);
+    scheduleRedraw();
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && pendingPromo()) {
@@ -182,39 +188,74 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
 
     onCleanup(() => {
       window.removeEventListener('keydown', onKeyDown);
+      hostDialog?.removeEventListener('animationend', scheduleRedraw);
+      hostDialog?.removeEventListener('transitionend', scheduleRedraw);
       cancelAnimationFrame(rafId);
+      cancelAnimationFrame(drawSyncRafId);
       ro.disconnect();
+      boundsReady = false;
       api.destroy();
       cgApi = null;
     });
   });
 
+  // Effect 1: Position & legal destinations — NEVER runs on engine arrow/highlight streams
   createEffect(() => {
     const api = cgApi;
     if (!api) return;
 
     const fen = props.fen;
-    const orient = orientation();
     const interactive = isInteractive();
-    const coords = activeBoardCoords() !== 'hidden';
-    const animMs = activeAnimMs();
     const showDests = activeShowDests();
-    const showLast = activeShowLastMove();
     const movColor = movableColor();
     const last = props.lastMove ?? null;
-    const arrows = props.arrows ?? [];
-    const highlights = props.highlightedSquares ?? [];
     const hasSquareClick = Boolean(props.onSquareClick);
 
-    let inCheck = false;
-    let turnColor: 'white' | 'black' = 'white';
-    try {
-      const chess = new Chess(fen);
-      inCheck = chess.inCheck();
-      turnColor = chess.turn() === 'w' ? 'white' : 'black';
-    } catch {
-      // Ignore partial FEN
-    }
+    const info = getCachedPositionInfo(fen);
+
+    api.set({
+      fen,
+      turnColor: info.turnColor,
+      check: info.inCheck,
+      viewOnly: !interactive && !hasSquareClick,
+      lastMove: last ? [last[0] as Key, last[1] as Key] : undefined,
+      draggable: { enabled: interactive, showGhost: true },
+      selectable: { enabled: interactive || hasSquareClick },
+      movable: {
+        free: false,
+        color: interactive ? (movColor ?? undefined) : undefined,
+        dests: interactive ? computeLegalDests(fen) : new Map(),
+        showDests: interactive && showDests,
+      },
+      ...(!hasNonZeroBounds() ? { drawable: { autoShapes: [] } } : {}),
+    });
+  });
+
+  // Effect 2: Board orientation & visual preferences — zero chess.js allocation
+  createEffect(() => {
+    const api = cgApi;
+    if (!api) return;
+
+    const orient = orientation();
+    const coords = activeBoardCoords() !== 'hidden';
+    const animMs = activeAnimMs();
+    const showLast = activeShowLastMove();
+
+    api.set({
+      orientation: orient,
+      coordinates: coords,
+      highlight: { lastMove: showLast, check: true },
+      animation: { enabled: animMs > 0, duration: animMs },
+    });
+  });
+
+  // Effect 3: Engine arrows & square highlights — 60fps updates without recomputing legal dests or NaN SVGs
+  createEffect(() => {
+    const api = cgApi;
+    if (!api) return;
+
+    const arrows = props.arrows ?? [];
+    const highlights = props.highlightedSquares ?? [];
 
     const shapes: DrawShape[] = [
       ...arrows.map((a) => ({
@@ -227,33 +268,19 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
         brush: h.brush,
       })),
     ];
+
     latestShapes = shapes;
-    const visibleBounds = hasNonZeroBounds();
+    if (shapes.length === 0) {
+      api.set({ drawable: { autoShapes: [] } });
+      return;
+    }
 
-    const config: Config = {
-      fen,
-      orientation: orient,
-      coordinates: coords,
-      turnColor,
-      check: inCheck,
-      viewOnly: !interactive && !hasSquareClick,
-      lastMove: last ? [last[0] as Key, last[1] as Key] : undefined,
-      highlight: { lastMove: showLast, check: true },
-      animation: { enabled: animMs > 0, duration: animMs },
-      draggable: { enabled: interactive, showGhost: true },
-      selectable: { enabled: interactive || hasSquareClick },
-      movable: {
-        free: false,
-        color: interactive ? (movColor ?? undefined) : undefined,
-        dests: interactive ? computeDests(fen) : new Map(),
-        showDests: interactive && showDests,
-      },
-      drawable: {
-        autoShapes: visibleBounds ? shapes : [],
-      },
-    };
-
-    api.set(config);
+    if (boundsReady && hasNonZeroBounds()) {
+      api.set({ drawable: { autoShapes: shapes } });
+    } else {
+      cancelAnimationFrame(drawSyncRafId);
+      drawSyncRafId = requestAnimationFrame(() => syncDrawShapesSafely(24));
+    }
   });
 
   const choosePromotion = (piece: 'q' | 'r' | 'b' | 'n') => {
@@ -279,8 +306,8 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
 
         <Show when={pendingPromo()}>
           {(promo) => (
-            <div class="absolute inset-0 z-30 flex items-center justify-center bg-black/60 backdrop-blur-[6px]">
-              <div class="modal-window d2-modal--mini animation-spring-pop" style={{ padding: '18px' }}>
+            <div class="absolute inset-0 z-30 flex items-center justify-center bg-black/55 backdrop-blur-[6px]">
+              <div class="modal-window d2-modal--mini animation-spring-pop" style={{ padding: '16px' }}>
                 <p class="title-small on-surface-text text-center" style={{ margin: 0 }}>
                   {tr('Promote pawn to', 'Pieza de coronación')}
                 </p>
@@ -292,15 +319,15 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
                         <button
                           type="button"
                           onClick={() => choosePromotion(item.code)}
-                          class="style-3 surface-container flex-col anim-ripple"
-                          style={{ padding: '10px 6px', 'border-radius': '16px' }}
+                          class="dc-swatch-card items-center justify-center"
+                          style={{ padding: '8px 6px' }}
                         >
                           <img
                             src={pieceSvgUrl(activePieceSet(), `${promo().color}${item.svgKey}`)}
                             alt={label()}
                             class="h-9 w-9 object-contain"
                           />
-                          <span class="label-small outline-text mt-1">{label()}</span>
+                          <span class="label-small outline-text">{label()}</span>
                         </button>
                       );
                     }}
@@ -309,7 +336,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
                 <button
                   type="button"
                   onClick={() => setPendingPromo(null)}
-                  class="style-7 slim rounded clear full-width"
+                  class="dc-tool-btn dc-tool-btn--tonal w-full justify-center"
                 >
                   {tr('Cancel', 'Cancelar')}
                 </button>

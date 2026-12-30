@@ -12,6 +12,12 @@ import {
   lookupEcoCached,
 } from '../../web/src/lib/api.js';
 import {
+  clearPreloadedPieceSets,
+  getPreloadedPieceSets,
+  PIECE_SVG_CODES,
+  preloadPieceSet,
+} from '../../web/src/lib/boardPrefs.js';
+import {
   CHESS_CACHE_MAX,
   clearChessCache,
   computeLegalDests,
@@ -19,6 +25,13 @@ import {
   getChessCacheStats,
   isPromotionMoveCached,
 } from '../../web/src/lib/chessCache.js';
+import { stripShowcaseLayerBlocks } from '../../web/src/lib/cssStripShowcase.js';
+import {
+  getThemeSwatch,
+  NAV_STYLE_IDS,
+  THEME_META_LIST,
+  THEME_SWATCH_MAP,
+} from '../../web/src/lib/devandRuntime.js';
 import {
   ENGINE_ANALYZE_DEBOUNCE_MS,
   type EngineWsSocketLike,
@@ -32,6 +45,7 @@ const PROMO_FEN = '4k3/P7/8/8/8/8/8/4K3 w - - 0 1';
 afterEach(() => {
   clearApiCache();
   clearChessCache();
+  clearPreloadedPieceSets();
   vi.restoreAllMocks();
 });
 
@@ -271,5 +285,107 @@ describe('Client Engine WebSocket Debounce & Stop Cancellation (engineWs.ts)', (
     client.stop('all');
     await new Promise((r) => setTimeout(r, 55));
     expect(sent.filter((m) => m.type === 'analyze')).toHaveLength(0);
+  });
+});
+
+describe('Zero-Flash Active Piece SVG Preloader (boardPrefs.ts)', () => {
+  it('precarga las 12 piezas SVG (wK..bP) una sola vez por set y al cambiar de set', async () => {
+    const requestedSrcs: string[] = [];
+    const originalImage = globalThis.Image;
+
+    class MockImage {
+      decoding = '';
+      complete = false;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = '';
+
+      get src() {
+        return this._src;
+      }
+
+      set src(val: string) {
+        this._src = val;
+        requestedSrcs.push(val);
+        this.complete = true;
+        queueMicrotask(() => this.onload?.());
+      }
+
+      decode() {
+        return Promise.resolve();
+      }
+    }
+
+    Object.defineProperty(globalThis, 'Image', {
+      configurable: true,
+      writable: true,
+      value: MockImage,
+    });
+
+    try {
+      expect(PIECE_SVG_CODES).toHaveLength(12);
+      await preloadPieceSet('cburnett');
+      expect(requestedSrcs).toHaveLength(12);
+      expect(requestedSrcs[0]).toBe('/pieces/cburnett/wK.svg');
+      expect(requestedSrcs[11]).toBe('/pieces/cburnett/bP.svg');
+      expect(getPreloadedPieceSets()).toEqual(['cburnett']);
+
+      // Idempotent second call for same set performs 0 extra fetches
+      await preloadPieceSet('cburnett');
+      expect(requestedSrcs).toHaveLength(12);
+
+      // Switching set preloads the new 12 SVGs cleanly
+      await preloadPieceSet('cardinal');
+      expect(requestedSrcs).toHaveLength(24);
+      expect(requestedSrcs[12]).toBe('/pieces/cardinal/wK.svg');
+      expect(getPreloadedPieceSets()).toEqual(['cburnett', 'cardinal']);
+    } finally {
+      Object.defineProperty(globalThis, 'Image', {
+        configurable: true,
+        writable: true,
+        value: originalImage,
+      });
+    }
+  });
+});
+
+describe('Lazy devand-ui Metadata & Showcase CSS Stripper', () => {
+  it('expone mapa ligero de 19 temas y 7 estilos de navegación sin importar themes-data.js', () => {
+    expect(THEME_META_LIST).toHaveLength(19);
+    expect(Object.keys(THEME_SWATCH_MAP)).toHaveLength(19);
+    expect(NAV_STYLE_IDS).toEqual([
+      'style-1',
+      'style-2',
+      'style-3',
+      'style-4',
+      'style-5',
+      'style-6',
+      'style-7',
+    ]);
+    expect(getThemeSwatch('obsidian')).toBe('#000000');
+    expect(getThemeSwatch('cobalt')).toBe('#005eeb');
+    expect(THEME_META_LIST.map((t) => t.order)).toEqual(Array.from({ length: 19 }, (_, index) => index + 1));
+  });
+
+  it('elimina solo bloques @layer showcase { ... } preservando el orden determinístico de capas y resto del CSS', () => {
+    const sampleCss = [
+      '@layer theme, base, reset, tokens, themes, atomic, presets, motion, nav, components, showcase, utilities;',
+      '@layer base { .cg-wrap { position: relative; } }',
+      '@layer showcase { .demo-only { content: "}"; } @media (min-width: 600px) { .nested { color: red; } } }',
+      '@layer showcase;',
+      '@layer components { .modal-window { display: block; } }',
+      '@layer utilities { .hidden { display: none; } }',
+    ].join('\n');
+
+    const stripped = stripShowcaseLayerBlocks(sampleCss);
+    expect(stripped).toContain(
+      '@layer theme, base, reset, tokens, themes, atomic, presets, motion, nav, components, showcase, utilities;'
+    );
+    expect(stripped).toContain('@layer base { .cg-wrap { position: relative; } }');
+    expect(stripped).toContain('@layer showcase;');
+    expect(stripped).toContain('@layer components { .modal-window { display: block; } }');
+    expect(stripped).toContain('@layer utilities { .hidden { display: none; } }');
+    expect(stripped).not.toContain('.demo-only');
+    expect(stripped).not.toContain('.nested');
   });
 });

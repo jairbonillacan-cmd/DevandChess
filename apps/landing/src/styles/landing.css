@@ -1,10 +1,20 @@
 /* ==========================================================================
    DevandChess · Editorial Anti-Slop Stylesheet (devand-ui 1:1)
+   - Deterministic @layer cascade declared BEFORE modular devand-ui imports
    - Quiet architectural chrome, zero glows/blobs/gradient text
    - Strict 3-size body scale below hero (--fs-heading / --fs-body / --fs-sm)
    - Balanced Light & Dark mode surfaces (zero pitch-black clash on white)
    - Explicit CSS transitions only, full prefers-reduced-motion support
    ========================================================================== */
+
+@layer reset, tokens, themes, atomic, presets, motion, nav, components, showcase, utilities;
+
+@import 'devand-ui/reset.css';
+@import 'devand-ui/tokens.css';
+@import 'devand-ui/themes.css';
+@import 'devand-ui/presets.css';
+@import 'devand-ui/motion.css';
+@import './devand-primitives.css';
 
 @font-face {
   font-family: 'DM Sans Fallback';

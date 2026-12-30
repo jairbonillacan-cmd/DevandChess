@@ -3,15 +3,8 @@ import type { ResolvedScheme, ThemeId } from 'devand-ui';
 export type Lang = 'en' | 'es';
 export type BoardCategory = 'all' | 'classic' | 'wood' | 'modern' | 'soft';
 
-export interface LocalizedText {
-  en: string;
-  es: string;
-}
-
 export interface BoardThemeSpec {
   id: string;
-  label: LocalizedText;
-  shortLabel: LocalizedText;
   light: string;
   dark: string;
   category: Exclude<BoardCategory, 'all'>;
@@ -24,7 +17,6 @@ export interface PieceSetSpec {
 
 export interface CuratedPresetSpec {
   id: string;
-  label: LocalizedText;
   boardId: string;
   pieceSetId: string;
   uiTheme: ThemeId;
@@ -33,27 +25,18 @@ export interface CuratedPresetSpec {
 
 export interface CuratedPosition {
   id: string;
-  label: LocalizedText;
-  eco: LocalizedText;
   fen: string;
   lastMove: [string, string];
   evalLabel: string;
-  bestMove: LocalizedText;
 }
 
 export interface ExplorerMoveRow {
-  san: LocalizedText;
+  san: string;
   games: string;
   whitePct: number;
   drawPct: number;
   blackPct: number;
   avgElo: number;
-}
-
-export interface QuickStartStep {
-  id: string;
-  label: LocalizedText;
-  command: string;
 }
 
 export interface ProductCapture {
@@ -62,452 +45,7 @@ export interface ProductCapture {
   srcDarkWebp: string;
   srcLight: string;
   srcLightWebp: string;
-  alt: LocalizedText;
-  title: LocalizedText;
-  caption: LocalizedText;
 }
-
-export interface SpecRow {
-  label: LocalizedText;
-  value: LocalizedText;
-}
-
-export interface TrainingItem {
-  title: LocalizedText;
-  meta: LocalizedText;
-  detail: LocalizedText;
-}
-
-export const GITHUB_REPO_URL = 'https://github.com/jairbonillacan-cmd/DevandChess';
-export const GITHUB_LICENSE_URL = 'https://github.com/jairbonillacan-cmd/DevandChess/blob/main/LICENSE';
-export const LIVE_SITE_URL = 'https://chess.devand.net';
-export const ALPHA_VERSION = 'v0.1.0-alpha';
-
-export const HERO_CAPTURE = {
-  srcDark: '/media/captures/analysis-triple-engine.png',
-  srcDarkWebp: '/media/captures/analysis-triple-engine.webp',
-  srcLight: '/media/captures/analysis-triple-engine-light.png',
-  srcLightWebp: '/media/captures/analysis-triple-engine-light.webp',
-  alt: {
-    en: 'DevandChess desktop analysis workspace showing multi-tab games, Stockfish 19, Lc0, and Maia-3 side by side',
-    es: 'Estudio de análisis de DevandChess mostrando partidas en pestañas, Stockfish 19, Lc0 y Maia-3 en paralelo',
-  },
-} as const;
-
-export const BOARD_THEMES: readonly BoardThemeSpec[] = [
-  {
-    id: 'hielo',
-    label: { en: 'Nordic Ice', es: 'Hielo Azul' },
-    shortLabel: { en: 'Ice', es: 'Hielo' },
-    light: '#dee3e6',
-    dark: '#8ca2ad',
-    category: 'modern',
-  },
-  {
-    id: 'oliva',
-    label: { en: 'Tournament Olive', es: 'Oliva Torneo' },
-    shortLabel: { en: 'Olive', es: 'Oliva' },
-    light: '#eeeed2',
-    dark: '#769656',
-    category: 'classic',
-  },
-  {
-    id: 'cerezo',
-    label: { en: 'Classic Cherry', es: 'Cerezo Clásico' },
-    shortLabel: { en: 'Cherry', es: 'Cerezo' },
-    light: '#f0d9b5',
-    dark: '#b58863',
-    category: 'wood',
-  },
-  {
-    id: 'nogal',
-    label: { en: 'Warm Walnut', es: 'Nogal' },
-    shortLabel: { en: 'Walnut', es: 'Nogal' },
-    light: '#e6d5b8',
-    dark: '#8c6239',
-    category: 'wood',
-  },
-  {
-    id: 'esmeralda',
-    label: { en: 'Club Emerald', es: 'Esmeralda' },
-    shortLabel: { en: 'Emerald', es: 'Esmeralda' },
-    light: '#e4e8d8',
-    dark: '#56775a',
-    category: 'classic',
-  },
-  {
-    id: 'lino',
-    label: { en: 'Editorial Linen', es: 'Lino Editorial' },
-    shortLabel: { en: 'Linen', es: 'Lino' },
-    light: '#f4efe6',
-    dark: '#a89f91',
-    category: 'soft',
-  },
-  {
-    id: 'indigo',
-    label: { en: 'Midnight Indigo', es: 'Índigo' },
-    shortLabel: { en: 'Indigo', es: 'Índigo' },
-    light: '#dbe4f0',
-    dark: '#4c648c',
-    category: 'modern',
-  },
-  {
-    id: 'obsidiana',
-    label: { en: 'Obsidian', es: 'Obsidiana' },
-    shortLabel: { en: 'Obsidian', es: 'Obsidiana' },
-    light: '#5c6372',
-    dark: '#272b35',
-    category: 'modern',
-  },
-  {
-    id: 'piedra',
-    label: { en: 'Basalt Stone', es: 'Piedra' },
-    shortLabel: { en: 'Stone', es: 'Piedra' },
-    light: '#d8d3c8',
-    dark: '#6e747d',
-    category: 'soft',
-  },
-  {
-    id: 'pizarra',
-    label: { en: 'Cool Slate', es: 'Pizarra' },
-    shortLabel: { en: 'Slate', es: 'Pizarra' },
-    light: '#cfd7de',
-    dark: '#536577',
-    category: 'modern',
-  },
-  {
-    id: 'marmol',
-    label: { en: 'Mineral Marble', es: 'Mármol' },
-    shortLabel: { en: 'Marble', es: 'Mármol' },
-    light: '#eceae4',
-    dark: '#8f8b82',
-    category: 'soft',
-  },
-  {
-    id: 'caoba',
-    label: { en: 'Royal Rosewood', es: 'Caoba' },
-    shortLabel: { en: 'Rosewood', es: 'Caoba' },
-    light: '#ebd7c5',
-    dark: '#8c4a3c',
-    category: 'wood',
-  },
-  {
-    id: 'grafito',
-    label: { en: 'Minimal Graphite', es: 'Grafito' },
-    shortLabel: { en: 'Graphite', es: 'Grafito' },
-    light: '#d8dadf',
-    dark: '#5d626e',
-    category: 'modern',
-  },
-  {
-    id: 'oceano',
-    label: { en: 'Deep Ocean', es: 'Océano' },
-    shortLabel: { en: 'Ocean', es: 'Océano' },
-    light: '#d9ebf2',
-    dark: '#3e748d',
-    category: 'classic',
-  },
-  {
-    id: 'cobre',
-    label: { en: 'Warm Copper', es: 'Cobre' },
-    shortLabel: { en: 'Copper', es: 'Cobre' },
-    light: '#e8d7c5',
-    dark: '#9b6241',
-    category: 'wood',
-  },
-  {
-    id: 'bosque',
-    label: { en: 'Deep Forest', es: 'Bosque' },
-    shortLabel: { en: 'Forest', es: 'Bosque' },
-    light: '#d6dfd2',
-    dark: '#3e5e46',
-    category: 'classic',
-  },
-  {
-    id: 'arena',
-    label: { en: 'Warm Sand', es: 'Arena' },
-    shortLabel: { en: 'Sand', es: 'Arena' },
-    light: '#f0e4cc',
-    dark: '#b89668',
-    category: 'soft',
-  },
-  {
-    id: 'terracota',
-    label: { en: 'Terracotta', es: 'Terracota' },
-    shortLabel: { en: 'Terracotta', es: 'Terracota' },
-    light: '#f2dfd3',
-    dark: '#b86c52',
-    category: 'soft',
-  },
-];
-
-export const PIECE_SETS: readonly PieceSetSpec[] = [
-  { id: 'cburnett', label: 'Cburnett' },
-  { id: 'merida', label: 'Mérida' },
-  { id: 'cardinal', label: 'Cardinal' },
-  { id: 'fresca', label: 'Fresca' },
-  { id: 'tatiana', label: 'Tatiana' },
-  { id: 'alpha', label: 'Alpha' },
-  { id: 'staunty', label: 'Staunty' },
-  { id: 'california', label: 'California' },
-  { id: 'maestro', label: 'Maestro' },
-  { id: 'neo', label: 'Neo' },
-  { id: 'governor', label: 'Governor' },
-  { id: 'dubrovny', label: 'Dubrovny' },
-  { id: 'kosal', label: 'Kosal' },
-  { id: 'companion', label: 'Companion' },
-];
-
-export const CURATED_PRESETS: readonly CuratedPresetSpec[] = [
-  {
-    id: 'nordic-ice',
-    label: { en: 'Nordic Ice', es: 'Hielo Nórdico' },
-    boardId: 'hielo',
-    pieceSetId: 'cburnett',
-    uiTheme: 'obsidian',
-    scheme: 'dark',
-  },
-  {
-    id: 'tournament-classic',
-    label: { en: 'Tournament Classic', es: 'Clásico de Torneo' },
-    boardId: 'oliva',
-    pieceSetId: 'cardinal',
-    uiTheme: 'emerald',
-    scheme: 'dark',
-  },
-  {
-    id: 'warm-walnut',
-    label: { en: 'Warm Walnut', es: 'Nogal Cálido' },
-    boardId: 'cerezo',
-    pieceSetId: 'merida',
-    uiTheme: 'amber',
-    scheme: 'light',
-  },
-  {
-    id: 'midnight-studio',
-    label: { en: 'Midnight Studio', es: 'Estudio Nocturno' },
-    boardId: 'obsidiana',
-    pieceSetId: 'maestro',
-    uiTheme: 'slate',
-    scheme: 'dark',
-  },
-  {
-    id: 'editorial-linen',
-    label: { en: 'Editorial Linen', es: 'Lino Editorial' },
-    boardId: 'lino',
-    pieceSetId: 'fresca',
-    uiTheme: 'mocha',
-    scheme: 'light',
-  },
-  {
-    id: 'royal-indigo',
-    label: { en: 'Royal Indigo', es: 'Índigo Real' },
-    boardId: 'indigo',
-    pieceSetId: 'tatiana',
-    uiTheme: 'cobalt',
-    scheme: 'dark',
-  },
-];
-
-export const CURATED_POSITIONS: readonly CuratedPosition[] = [
-  {
-    id: 'italian',
-    label: { en: 'Italian Game', es: 'Apertura Italiana' },
-    eco: { en: 'C50 · Giuoco Piano', es: 'C50 · Giuoco Piano' },
-    fen: 'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4',
-    lastMove: ['f8', 'c5'],
-    evalLabel: '+0.24',
-    bestMove: { en: '4. c3 Nf6', es: '4. c3 Cf6' },
-  },
-  {
-    id: 'najdorf',
-    label: { en: 'Sicilian Najdorf', es: 'Siciliana Najdorf' },
-    eco: { en: 'B90 · Najdorf Variation', es: 'B90 · Variante Najdorf' },
-    fen: 'rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6',
-    lastMove: ['a7', 'a6'],
-    evalLabel: '+0.31',
-    bestMove: { en: '6. Be3 e5', es: '6. Ae3 e5' },
-  },
-  {
-    id: 'lucena',
-    label: { en: 'Lucena Endgame', es: 'Final de Lucena' },
-    eco: { en: 'Rook Endgame', es: 'Final de Torres' },
-    fen: '1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1',
-    lastMove: ['a1', 'a2'],
-    evalLabel: '+5.80',
-    bestMove: { en: '1. Rd1+ Ke7', es: '1. Td1+ Re7' },
-  },
-];
-
-export const EXPLORER_PREVIEW_MOVES: readonly ExplorerMoveRow[] = [
-  {
-    san: { en: '4. c3', es: '4. c3' },
-    games: '68,420',
-    whitePct: 37,
-    drawPct: 31,
-    blackPct: 32,
-    avgElo: 2492,
-  },
-  {
-    san: { en: '4. O-O', es: '4. O-O' },
-    games: '29,110',
-    whitePct: 35,
-    drawPct: 34,
-    blackPct: 31,
-    avgElo: 2514,
-  },
-  {
-    san: { en: '4. d3', es: '4. d3' },
-    games: '42,950',
-    whitePct: 36,
-    drawPct: 33,
-    blackPct: 31,
-    avgElo: 2536,
-  },
-  {
-    san: { en: '4. b4', es: '4. b4' },
-    games: '11,285',
-    whitePct: 41,
-    drawPct: 24,
-    blackPct: 35,
-    avgElo: 2418,
-  },
-];
-
-export const NAG_SYMBOLS = ['!', '?', '!!', '??', '!?', '?!'] as const;
-
-export const TRAINING_RHYTHM: readonly TrainingItem[] = [
-  {
-    title: { en: '50,000 local tactical puzzles', es: '50,000 problemas tácticos locales' },
-    meta: { en: 'DuckDB Parquet', es: 'DuckDB Parquet' },
-    detail: {
-      en: 'Filter by rating band and tactical motif offline with instant query times.',
-      es: 'Filtra por banda de Elo y motivo táctico sin conexión con consultas inmediatas.',
-    },
-  },
-  {
-    title: { en: 'Woodpecker cycles & FSRS review', es: 'Ciclos Woodpecker y repaso FSRS' },
-    meta: { en: 'Spaced repetition', es: 'Repetición espaciada' },
-    detail: {
-      en: 'Turn mistakes from your own games into spaced-repetition drills scheduled by recall difficulty.',
-      es: 'Convierte errores de tus propias partidas en ejercicios programados por dificultad de recuerdo.',
-    },
-  },
-  {
-    title: { en: '32 essential endgames', es: '32 finales esenciales' },
-    meta: { en: 'Guided technique', es: 'Técnica guiada' },
-    detail: {
-      en: 'Practice Lucena, Philidor, opposition, and rook endings against tablebase-aware feedback.',
-      es: 'Practica Lucena, Philidor, oposición y finales de torres con retroalimentación precisa.',
-    },
-  },
-  {
-    title: { en: 'Human-calibrated sparring', es: 'Sparring calibrado por nivel' },
-    meta: { en: 'Maia-3 · 600–2600 Elo', es: 'Maia-3 · 600–2600 Elo' },
-    detail: {
-      en: 'Play training games that feel like real club opponents with an optional blunder-check coach.',
-      es: 'Juega partidas que se sienten como rivales reales de club con entrenador anti-blunder opcional.',
-    },
-  },
-];
-
-export const ARCHITECTURE_SPECS: readonly SpecRow[] = [
-  {
-    label: { en: 'Desktop shell', es: 'Aplicación de escritorio' },
-    value: {
-      en: 'Native Windows (WebView2 via Electrobun)',
-      es: 'Nativa en Windows (WebView2 con Electrobun)',
-    },
-  },
-  {
-    label: { en: 'Analysis engines', es: 'Motores de análisis' },
-    value: {
-      en: 'Stockfish 19, Lc0 DirectML GPU, Maia-3 ONNX',
-      es: 'Stockfish 19, Lc0 DirectML GPU y Maia-3 ONNX',
-    },
-  },
-  {
-    label: { en: 'Local storage', es: 'Almacenamiento local' },
-    value: { en: 'SQLite WAL + DuckDB over Apache Parquet', es: 'SQLite WAL + DuckDB sobre Apache Parquet' },
-  },
-  {
-    label: { en: 'PDF book scanner', es: 'Escáner de libros PDF' },
-    value: {
-      en: 'Offline ONNX diagram recognition to FEN',
-      es: 'Reconocimiento offline ONNX de diagramas a FEN',
-    },
-  },
-  {
-    label: { en: 'Live broadcasts', es: 'Torneos en vivo' },
-    value: {
-      en: 'Lichess tournament rounds opened into analysis tabs',
-      es: 'Rondas oficiales abiertas directo en pestañas de análisis',
-    },
-  },
-  {
-    label: { en: 'Telemetry & account', es: 'Telemetría y cuenta' },
-    value: {
-      en: 'None. Local files, open source under MIT',
-      es: 'Ninguna. Archivos locales, código abierto bajo licencia MIT',
-    },
-  },
-];
-
-export const PRODUCT_CAPTURES: readonly ProductCapture[] = [
-  {
-    id: 'analysis',
-    srcDark: '/media/captures/analysis-explorer-nag.png',
-    srcDarkWebp: '/media/captures/analysis-explorer-nag.webp',
-    srcLight: '/media/captures/analysis-explorer-nag-light.png',
-    srcLightWebp: '/media/captures/analysis-explorer-nag-light.webp',
-    alt: {
-      en: 'DevandChess multi-tab analysis workspace with embedded opening explorer and NAG annotations',
-      es: 'Estudio multi-pestaña de DevandChess con explorador de aperturas embebido y anotaciones NAG',
-    },
-    title: { en: 'Multi-tab analysis & opening explorer', es: 'Análisis multi-pestaña y explorador' },
-    caption: {
-      en: 'Compare engines, browse Masters and Lichess frequencies, and annotate variations with exportable NAG symbols.',
-      es: 'Compara motores, consulta frecuencias de Maestros y Lichess y anota variantes con símbolos NAG exportables.',
-    },
-  },
-  {
-    id: 'customize',
-    srcDark: '/media/captures/board-studio.png',
-    srcDarkWebp: '/media/captures/board-studio.webp',
-    srcLight: '/media/captures/board-studio-light.png',
-    srcLightWebp: '/media/captures/board-studio-light.webp',
-    alt: {
-      en: 'DevandChess board and piece customization studio with curated presets and offline SVG sets',
-      es: 'Estudio de personalización de tableros y piezas de DevandChess con conjuntos curados y SVG locales',
-    },
-    title: { en: 'Effortless board & piece studio', es: 'Estudio de tableros y piezas' },
-    caption: {
-      en: 'Switch among 6 one-click looks, 18 calibrated boards, 14 offline SVG piece sets, and 19 light and dark themes.',
-      es: 'Alterna entre 6 conjuntos de un clic, 18 tableros calibrados, 14 sets SVG locales y 19 temas claro y oscuro.',
-    },
-  },
-];
-
-export const QUICK_START_STEPS: readonly QuickStartStep[] = [
-  {
-    id: 'clone',
-    label: { en: '1. Clone the repository', es: '1. Clonar el repositorio' },
-    command: 'git clone https://github.com/jairbonillacan-cmd/DevandChess.git\nSet-Location DevandChess',
-  },
-  {
-    id: 'setup',
-    label: {
-      en: '2. Install dependencies, local engines, and build',
-      es: '2. Instalar dependencias, motores locales y compilar',
-    },
-    command: 'bun install\n.\\scripts\\setup-engines.ps1\nbun run build',
-  },
-  {
-    id: 'run',
-    label: { en: '3. Launch DevandChess on Windows', es: '3. Abrir DevandChess en Windows' },
-    command: '.\\scripts\\launch\\DevandChess.ps1',
-  },
-];
 
 export interface CopyBundle {
   metaTitle: string;
@@ -615,8 +153,221 @@ export interface CopyBundle {
   };
 }
 
-export const COPY: Record<Lang, CopyBundle> = {
-  en: {
+export interface LocaleData {
+  heroAlt: string;
+  boardLabels: Record<string, { label: string; shortLabel: string }>;
+  presetLabels: Record<string, string>;
+  positionMeta: Record<string, { label: string; eco: string; bestMove: string }>;
+  trainingItems: readonly { title: string; meta: string; detail: string }[];
+  architectureSpecs: readonly { label: string; value: string }[];
+  captures: readonly { alt: string; title: string; caption: string }[];
+  quickStartLabels: readonly string[];
+  sfPv: string;
+  lc0Pv: string;
+  copy: CopyBundle;
+}
+
+export const GITHUB_REPO_URL = 'https://github.com/jairbonillacan-cmd/DevandChess';
+export const GITHUB_LICENSE_URL = 'https://github.com/jairbonillacan-cmd/DevandChess/blob/main/LICENSE';
+export const ALPHA_VERSION = 'v0.1.0-alpha';
+
+export const HERO_CAPTURE = {
+  srcDark: '/media/captures/analysis-triple-engine.png',
+  srcDarkWebp: '/media/captures/analysis-triple-engine.webp',
+  srcLight: '/media/captures/analysis-triple-engine-light.png',
+  srcLightWebp: '/media/captures/analysis-triple-engine-light.webp',
+} as const;
+
+const RAW_BOARDS: readonly (readonly [string, string, string, Exclude<BoardCategory, 'all'>])[] = [
+  ['hielo', '#dee3e6', '#8ca2ad', 'modern'],
+  ['oliva', '#eeeed2', '#769656', 'classic'],
+  ['cerezo', '#f0d9b5', '#b58863', 'wood'],
+  ['nogal', '#e6d5b8', '#8c6239', 'wood'],
+  ['esmeralda', '#e4e8d8', '#56775a', 'classic'],
+  ['lino', '#f4efe6', '#a89f91', 'soft'],
+  ['indigo', '#dbe4f0', '#4c648c', 'modern'],
+  ['obsidiana', '#5c6372', '#272b35', 'modern'],
+  ['piedra', '#d8d3c8', '#6e747d', 'soft'],
+  ['pizarra', '#cfd7de', '#536577', 'modern'],
+  ['marmol', '#eceae4', '#8f8b82', 'soft'],
+  ['caoba', '#ebd7c5', '#8c4a3c', 'wood'],
+  ['grafito', '#d8dadf', '#5d626e', 'modern'],
+  ['oceano', '#d9ebf2', '#3e748d', 'classic'],
+  ['cobre', '#e8d7c5', '#9b6241', 'wood'],
+  ['bosque', '#d6dfd2', '#3e5e46', 'classic'],
+  ['arena', '#f0e4cc', '#b89668', 'soft'],
+  ['terracota', '#f2dfd3', '#b86c52', 'soft'],
+];
+
+export const BOARD_THEMES: readonly BoardThemeSpec[] = RAW_BOARDS.map(([id, light, dark, category]) => ({
+  id,
+  light,
+  dark,
+  category,
+}));
+
+export const PIECE_SETS: readonly PieceSetSpec[] = [
+  { id: 'cburnett', label: 'Cburnett' },
+  { id: 'merida', label: 'Mérida' },
+  { id: 'cardinal', label: 'Cardinal' },
+  { id: 'fresca', label: 'Fresca' },
+  { id: 'tatiana', label: 'Tatiana' },
+  { id: 'alpha', label: 'Alpha' },
+  { id: 'staunty', label: 'Staunty' },
+  { id: 'california', label: 'California' },
+  { id: 'maestro', label: 'Maestro' },
+  { id: 'neo', label: 'Neo' },
+  { id: 'governor', label: 'Governor' },
+  { id: 'dubrovny', label: 'Dubrovny' },
+  { id: 'kosal', label: 'Kosal' },
+  { id: 'companion', label: 'Companion' },
+];
+
+export const CURATED_PRESETS: readonly CuratedPresetSpec[] = [
+  { id: 'nordic-ice', boardId: 'hielo', pieceSetId: 'cburnett', uiTheme: 'obsidian', scheme: 'dark' },
+  { id: 'tournament-classic', boardId: 'oliva', pieceSetId: 'cardinal', uiTheme: 'emerald', scheme: 'dark' },
+  { id: 'warm-walnut', boardId: 'cerezo', pieceSetId: 'merida', uiTheme: 'amber', scheme: 'light' },
+  { id: 'midnight-studio', boardId: 'obsidiana', pieceSetId: 'maestro', uiTheme: 'slate', scheme: 'dark' },
+  { id: 'editorial-linen', boardId: 'lino', pieceSetId: 'fresca', uiTheme: 'mocha', scheme: 'light' },
+  { id: 'royal-indigo', boardId: 'indigo', pieceSetId: 'tatiana', uiTheme: 'cobalt', scheme: 'dark' },
+];
+
+export const CURATED_POSITIONS: readonly CuratedPosition[] = [
+  {
+    id: 'italian',
+    fen: 'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4',
+    lastMove: ['f8', 'c5'],
+    evalLabel: '+0.24',
+  },
+  {
+    id: 'najdorf',
+    fen: 'rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6',
+    lastMove: ['a7', 'a6'],
+    evalLabel: '+0.31',
+  },
+  {
+    id: 'lucena',
+    fen: '1K1k4/1P6/8/8/8/8/r7/2R5 w - - 0 1',
+    lastMove: ['a1', 'a2'],
+    evalLabel: '+5.80',
+  },
+];
+
+export const EXPLORER_PREVIEW_MOVES: readonly ExplorerMoveRow[] = [
+  { san: '4. c3', games: '68,420', whitePct: 37, drawPct: 31, blackPct: 32, avgElo: 2492 },
+  { san: '4. O-O', games: '29,110', whitePct: 35, drawPct: 34, blackPct: 31, avgElo: 2514 },
+  { san: '4. d3', games: '42,950', whitePct: 36, drawPct: 33, blackPct: 31, avgElo: 2536 },
+  { san: '4. b4', games: '11,285', whitePct: 41, drawPct: 24, blackPct: 35, avgElo: 2418 },
+];
+
+export const NAG_SYMBOLS = ['!', '?', '!!', '??', '!?', '?!'] as const;
+
+export const PRODUCT_CAPTURES: readonly ProductCapture[] = [
+  {
+    id: 'analysis',
+    srcDark: '/media/captures/analysis-explorer-nag.png',
+    srcDarkWebp: '/media/captures/analysis-explorer-nag.webp',
+    srcLight: '/media/captures/analysis-explorer-nag-light.png',
+    srcLightWebp: '/media/captures/analysis-explorer-nag-light.webp',
+  },
+  {
+    id: 'customize',
+    srcDark: '/media/captures/board-studio.png',
+    srcDarkWebp: '/media/captures/board-studio.webp',
+    srcLight: '/media/captures/board-studio-light.png',
+    srcLightWebp: '/media/captures/board-studio-light.webp',
+  },
+];
+
+export const LOCALE_EN: LocaleData = {
+  heroAlt:
+    'DevandChess desktop analysis workspace showing multi-tab games, Stockfish 19, Lc0, and Maia-3 side by side',
+  boardLabels: {
+    hielo: { label: 'Nordic Ice', shortLabel: 'Ice' },
+    oliva: { label: 'Tournament Olive', shortLabel: 'Olive' },
+    cerezo: { label: 'Classic Cherry', shortLabel: 'Cherry' },
+    nogal: { label: 'Warm Walnut', shortLabel: 'Walnut' },
+    esmeralda: { label: 'Club Emerald', shortLabel: 'Emerald' },
+    lino: { label: 'Editorial Linen', shortLabel: 'Linen' },
+    indigo: { label: 'Midnight Indigo', shortLabel: 'Indigo' },
+    obsidiana: { label: 'Obsidian', shortLabel: 'Obsidian' },
+    piedra: { label: 'Basalt Stone', shortLabel: 'Stone' },
+    pizarra: { label: 'Cool Slate', shortLabel: 'Slate' },
+    marmol: { label: 'Mineral Marble', shortLabel: 'Marble' },
+    caoba: { label: 'Royal Rosewood', shortLabel: 'Rosewood' },
+    grafito: { label: 'Minimal Graphite', shortLabel: 'Graphite' },
+    oceano: { label: 'Deep Ocean', shortLabel: 'Ocean' },
+    cobre: { label: 'Warm Copper', shortLabel: 'Copper' },
+    bosque: { label: 'Deep Forest', shortLabel: 'Forest' },
+    arena: { label: 'Warm Sand', shortLabel: 'Sand' },
+    terracota: { label: 'Terracotta', shortLabel: 'Terracotta' },
+  },
+  presetLabels: {
+    'nordic-ice': 'Nordic Ice',
+    'tournament-classic': 'Tournament Classic',
+    'warm-walnut': 'Warm Walnut',
+    'midnight-studio': 'Midnight Studio',
+    'editorial-linen': 'Editorial Linen',
+    'royal-indigo': 'Royal Indigo',
+  },
+  positionMeta: {
+    italian: { label: 'Italian Game', eco: 'C50 · Giuoco Piano', bestMove: '4. c3 Nf6' },
+    najdorf: { label: 'Sicilian Najdorf', eco: 'B90 · Najdorf Variation', bestMove: '6. Be3 e5' },
+    lucena: { label: 'Lucena Endgame', eco: 'Rook Endgame', bestMove: '1. Rd1+ Ke7' },
+  },
+  trainingItems: [
+    {
+      title: '50,000 local tactical puzzles',
+      meta: 'DuckDB Parquet',
+      detail: 'Filter by rating band and tactical motif offline with instant query times.',
+    },
+    {
+      title: 'Woodpecker cycles & FSRS review',
+      meta: 'Spaced repetition',
+      detail:
+        'Turn mistakes from your own games into spaced-repetition drills scheduled by recall difficulty.',
+    },
+    {
+      title: '32 essential endgames',
+      meta: 'Guided technique',
+      detail: 'Practice Lucena, Philidor, opposition, and rook endings against tablebase-aware feedback.',
+    },
+    {
+      title: 'Human-calibrated sparring',
+      meta: 'Maia-3 · 600–2600 Elo',
+      detail: 'Play training games that feel like real club opponents with an optional blunder-check coach.',
+    },
+  ],
+  architectureSpecs: [
+    { label: 'Desktop shell', value: 'Native Windows (WebView2 via Electrobun)' },
+    { label: 'Analysis engines', value: 'Stockfish 19, Lc0 DirectML GPU, Maia-3 ONNX' },
+    { label: 'Local storage', value: 'SQLite WAL + DuckDB over Apache Parquet' },
+    { label: 'PDF book scanner', value: 'Offline ONNX diagram recognition to FEN' },
+    { label: 'Live broadcasts', value: 'Lichess tournament rounds opened into analysis tabs' },
+    { label: 'Telemetry & account', value: 'None. Local files, open source under MIT' },
+  ],
+  captures: [
+    {
+      alt: 'DevandChess multi-tab analysis workspace with embedded opening explorer and NAG annotations',
+      title: 'Multi-tab analysis & opening explorer',
+      caption:
+        'Compare engines, browse Masters and Lichess frequencies, and annotate variations with exportable NAG symbols.',
+    },
+    {
+      alt: 'DevandChess board and piece customization studio with curated presets and offline SVG sets',
+      title: 'Effortless board & piece studio',
+      caption:
+        'Switch among 6 one-click looks, 18 calibrated boards, 14 offline SVG piece sets, and 19 light and dark themes.',
+    },
+  ],
+  quickStartLabels: [
+    '1. Clone the repository',
+    '2. Install dependencies, local engines, and build',
+    '3. Launch DevandChess on Windows',
+  ],
+  sfPv: '4. c3 Nf6 5. d3 d6 6. O-O',
+  lc0Pv: '4. O-O Nf6 5. d3 d6 6. c3',
+  copy: {
     metaTitle: 'DevandChess · Local-first chess studio (Early Alpha)',
     metaDescription:
       'A calm, local-first chess analysis and training studio for Windows. Analyze with Stockfish 19, Lc0, and Maia-3 side by side, customize your board offline, and keep every game on your machine.',
@@ -798,188 +549,6 @@ export const COPY: Record<Lang, CopyBundle> = {
     toasts: {
       themeApplied: (label) => `${label} palette applied`,
       presetApplied: (label) => `${label} preset applied`,
-    },
-  },
-  es: {
-    metaTitle: 'DevandChess · Estudio de ajedrez local (Alpha temprana)',
-    metaDescription:
-      'Un estudio de ajedrez local y sereno para Windows. Analiza en paralelo con Stockfish 19, Lc0 y Maia-3, personaliza tu tablero sin conexión y conserva cada partida en tu equipo.',
-    skipToContent: 'Saltar al contenido',
-    nav: {
-      ariaLabel: 'Navegación principal',
-      features: 'Funciones',
-      customize: 'Personalizar',
-      changelog: 'Cambios',
-      alphaBadge: 'alpha',
-      themeButtonLabel: 'Cambiar entre 19 paletas de color',
-      themePopoverTitle: '19 paletas de color',
-      schemeDark: 'Oscuro',
-      schemeLight: 'Claro',
-      schemeSystem: 'Sistema',
-      switchToLight: 'Cambiar a modo claro',
-      switchToDark: 'Cambiar a modo oscuro',
-      githubLabel: 'GitHub',
-      langLabel: 'Idioma de la interfaz',
-    },
-    hero: {
-      releaseMeta: `Alpha temprana · ${ALPHA_VERSION} · Windows`,
-      title: 'Un estudio de ajedrez local y sereno.',
-      lead: 'Analiza en paralelo con Stockfish 19, Lc0 y Maia-3, personaliza tu tablero sin conexión y conserva cada partida en tu equipo.',
-      primaryCta: 'Probar la Alpha',
-      secondaryCta: 'Ver en GitHub',
-      splitToggleLabel: 'Más opciones de instalación',
-      splitSetup: 'Guía de instalación (PowerShell)',
-      splitSource: 'Código fuente en GitHub',
-      splitChangelog: 'Ver cambios de la Alpha',
-      windowCaption: `DevandChess · ${ALPHA_VERSION}`,
-    },
-    customizer: {
-      title: 'Tu tablero, tus reglas.',
-      desc: 'Elige un conjunto curado o combina 18 superficies de tablero con 14 sets de piezas SVG locales. Cada paleta se adapta con limpieza al modo Claro y Oscuro.',
-      presetsLabel: 'Conjuntos de un clic',
-      presetsHint: 'Ajusta tablero, piezas y paleta del sitio al mismo tiempo',
-      boardsLabel: '18 temas de tablero',
-      piecesLabel: '14 sets de piezas SVG locales',
-      positionLabel: 'Posición de ejemplo',
-      coordsLabel: 'Coordenadas',
-      flipLabel: 'Voltear tablero',
-      bestPrefix: 'Mejor',
-      selectedSquare: (sq) => `Casilla ${sq}`,
-      clickSquareHint: 'Haz clic en una casilla para marcarla',
-      categories: {
-        all: 'Todos',
-        classic: 'Clásico',
-        wood: 'Madera',
-        modern: 'Moderno',
-        soft: 'Suave',
-      },
-    },
-    chapters: {
-      sectionTitle: 'Pensado para estudiar sin distracciones.',
-      sectionDesc:
-        'Todo vive en un solo espacio de escritorio local, sin pestañas de navegador, cuentas en la nube ni paneles saturados.',
-      c1Title: 'Análisis profundo sin ruido',
-      c1Body:
-        'Abre varias líneas o partidas en pestañas persistentes y compara cálculo táctico, evaluación posicional en GPU y probabilidad humana sobre el mismo tablero.',
-      c1Points: [
-        {
-          lead: 'Tres motores en paralelo.',
-          text: 'Stockfish 19 para táctica exacta, Lc0 DirectML para comprensión posicional y Maia-3 para respuestas humanas reales.',
-        },
-        {
-          lead: 'Explorador de Maestros y Lichess embebido.',
-          text: 'Consulta frecuencias, barras de Blancas/Tablas/Negras y Elo promedio sin salir del tablero de análisis.',
-        },
-        {
-          lead: 'Anotaciones PGN y símbolos NAG.',
-          text: 'Importa PGN o FEN, edita posiciones, agrega glifos NAG y comentarios y copia el PGN limpio en un clic.',
-        },
-      ],
-      c1Tabs: ['Italiana · C50', 'Torre vs. Lasker', 'Revisión rápida'],
-      c1ExplorerTitle: 'Explorador Maestros · C50 Giuoco Piano',
-      c1GamesCount: '151,765 partidas',
-      c1NagPrefix: 'Anotación',
-      c2Title: 'Entrenamiento deliberado sin conexión',
-      c2Body:
-        'Entrena táctica, repetición espaciada, finales y sparring de estilo humano directamente desde bases locales en tu disco.',
-      c2Points: [
-        {
-          lead: 'Filtrado táctico instantáneo.',
-          text: '50,000 problemas guardados en Apache Parquet y consultados localmente con DuckDB en milisegundos.',
-        },
-        {
-          lead: 'Ciclos Woodpecker y repaso FSRS.',
-          text: 'Repite bloques de patrones y repasa errores de tus propias partidas con intervalos adaptativos.',
-        },
-        {
-          lead: 'Finales y sparring calibrado.',
-          text: 'Practica 32 finales esenciales o juega partidas completas contra Maia-3 desde nivel de club hasta maestro.',
-        },
-      ],
-      c3Title: 'Privado, nativo y de código abierto',
-      c3Body:
-        'Construido como aplicación nativa de escritorio para Windows sobre archivos locales, modelos neuronales offline y código transparente.',
-      c3Points: [
-        {
-          lead: 'Ventana nativa en Windows.',
-          text: 'Corre sobre Edge WebView2 mediante Electrobun con arranque rápido y bajo consumo de memoria.',
-        },
-        {
-          lead: 'Escáner de diagramas PDF offline.',
-          text: 'Recorta diagramas de libros de ajedrez o pega capturas para convertirlos a FEN localmente con ONNX.',
-        },
-        {
-          lead: 'Torneos en vivo directo al análisis.',
-          text: 'Sigue rondas oficiales y envía cualquier partida a una nueva pestaña de análisis con un clic.',
-        },
-      ],
-    },
-    preview: {
-      title: 'Dentro de la Alpha temprana.',
-      desc: 'Capturas sin editar de la aplicación de escritorio en Windows ejecutándose en local.',
-    },
-    changelog: {
-      title: 'Alpha temprana y próximos pasos.',
-      desc: 'DevandChess está en desarrollo temprano activo. Esto es lo que funciona hoy y lo que estamos construyendo.',
-      currentHeading: ALPHA_VERSION,
-      currentMeta: 'Alpha temprana actual',
-      currentSummary:
-        'La primera alpha pública se centra en el análisis local, el entrenamiento offline y una personalización de tablero sin fricción en Windows.',
-      currentItems: [
-        'Estudio de análisis multi-pestaña con Stockfish 19, Lc0 DirectML GPU y Maia-3 en paralelo',
-        'Explorador embebido de Maestros y Lichess, símbolos NAG, comentarios y editor de posiciones',
-        '14 sets de piezas SVG locales, 18 tableros calibrados, 6 conjuntos de un clic y 19 paletas Claro/Oscuro',
-        '50,000 problemas locales con DuckDB Parquet, ciclos Woodpecker, repaso FSRS y 32 finales esenciales',
-        'Escáner offline ONNX de diagramas PDF y torneos en vivo con apertura directa en pestañas de análisis',
-        'Interfaz bilingüe en inglés y español en la aplicación de escritorio y el sitio web',
-      ],
-      roadmapHeading: 'En la hoja de ruta Alpha',
-      roadmapMeta: 'Próximamente',
-      roadmapSummary: 'Prioridades guiadas por pruebas reales antes de dar el paso hacia una versión beta.',
-      roadmapItems: [
-        {
-          title: 'Instaladores precompilados para Windows',
-          detail: 'Instaladores firmados y actualizaciones integradas sin necesidad de usar la terminal.',
-        },
-        {
-          title: 'Soporte para macOS y Linux',
-          detail: 'Empaquetado nativo de escritorio y scripts de motores locales para Apple Silicon y Linux.',
-        },
-        {
-          title: 'Flujos avanzados de repertorios PGN',
-          detail: 'Importación multi-capítulo, detección de huecos en el repertorio y exportación más rica.',
-        },
-        {
-          title: 'Comentarios de la comunidad y estabilidad',
-          detail: 'Corrección de casos borde con motores y pulido continuo junto a los primeros usuarios.',
-        },
-      ],
-    },
-    modal: {
-      title: `Probar DevandChess (${ALPHA_VERSION})`,
-      subtitle:
-        'DevandChess está en Alpha temprana. Los instaladores llegarán pronto; por ahora puedes compilarlo y abrirlo localmente desde el código fuente.',
-      requirementsLabel: 'Requisitos',
-      requirementsText:
-        'Windows 10 u 11 (64 bits), Git y Bun. Los comandos funcionan en Windows PowerShell estándar.',
-      copy: 'Copiar',
-      copied: 'Copiado',
-      copyFailed: 'Error',
-      copyToast: 'Comando de PowerShell copiado',
-      viewSource: 'Ver código fuente en GitHub',
-      close: 'Cerrar',
-      closeAria: 'Cerrar diálogo de instalación',
-    },
-    footer: {
-      status: `Alpha temprana (${ALPHA_VERSION})`,
-      license: 'Licencia MIT',
-      github: 'GitHub',
-      changelog: 'Cambios',
-      install: 'Instalar',
-    },
-    toasts: {
-      themeApplied: (label) => `Paleta ${label} aplicada`,
-      presetApplied: (label) => `Conjunto ${label} aplicado`,
     },
   },
 };

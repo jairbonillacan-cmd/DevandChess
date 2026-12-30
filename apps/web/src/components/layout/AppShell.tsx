@@ -1,16 +1,4 @@
 import {
-  closeModal,
-  ensureLiquidGooFilter,
-  initDetailsNameFallback,
-  initFocusgroupMenuFallback,
-  initScrollProgressFallback,
-  initTooltipsAndToggletips,
-  installInvokerCommandsFallback,
-  openModal,
-  THEMES,
-  wireAccessibleDialog,
-} from 'devand-ui';
-import {
   BookOpen,
   Compass,
   Cpu,
@@ -44,6 +32,14 @@ import {
   Show,
   Suspense,
 } from 'solid-js';
+import {
+  closeModalLazy,
+  ensureLiquidGooFilterDom,
+  getThemeSwatch,
+  initShellProgressivesLazy,
+  openModalLazy,
+  wireAccessibleDialogLazy,
+} from '../../lib/devandRuntime';
 import { lang, t, tr } from '../../lib/i18n';
 import {
   activeDestination,
@@ -120,9 +116,7 @@ export function AppShell(props: AppShellProps) {
     () => PRIMARY_NAV_ITEMS.find((n) => n.id === activeDestination()) ?? PRIMARY_NAV_ITEMS[0]
   );
 
-  const activeThemeSwatch = createMemo(
-    () => THEMES.find((item) => item.id === devandTheme())?.swatch ?? 'var(--md-sys-color-primary)'
-  );
+  const activeThemeSwatch = createMemo(() => getThemeSwatch(devandTheme()));
 
   const selectDestination = (target: NavModule) => {
     setModule(target);
@@ -131,10 +125,11 @@ export function AppShell(props: AppShellProps) {
   };
 
   const openQuickCustomize = (originEl?: HTMLElement | null) => {
-    if (!studioDialogEl) return;
+    const dlg = studioDialogEl;
+    if (!dlg) return;
     setStudioTab('board');
     setStudioOpen(true);
-    openModal(studioDialogEl, {
+    void openModalLazy(dlg, {
       variant: 'liquid-goo',
       originEl: originEl ?? null,
     });
@@ -358,34 +353,32 @@ export function AppShell(props: AppShellProps) {
     }
   });
 
-  // Sync Command Palette <dialog>
+  // Sync Command Palette <dialog> (lazily pulls devand-ui modal runtime on first open)
   createEffect(() => {
     const open = commandOpen();
     const dlg = commandDialogEl;
     if (!dlg) return;
     if (open && !dlg.open) {
       setCmdActiveIdx(0);
-      openModal(dlg, {
-        variant: cmdTriggerSource() === 'keyboard' ? 'instant-kbd' : 'fade-scale',
-        triggerSource: cmdTriggerSource(),
+      const src = cmdTriggerSource();
+      void openModalLazy(dlg, {
+        variant: src === 'keyboard' ? 'instant-kbd' : 'fade-scale',
+        triggerSource: src,
+      }).then(() => {
+        if (dlg.open) requestAnimationFrame(() => searchInputEl?.focus());
       });
-      requestAnimationFrame(() => searchInputEl?.focus());
     } else if (!open && dlg.open) {
-      void closeModal(dlg);
+      void closeModalLazy(dlg);
     }
   });
 
   onMount(() => {
-    ensureLiquidGooFilter();
+    ensureLiquidGooFilterDom();
 
     const cleanups = [
-      installInvokerCommandsFallback(shellRootEl ?? document),
-      initDetailsNameFallback(shellRootEl ?? document),
-      initFocusgroupMenuFallback(shellRootEl ?? document),
-      initScrollProgressFallback(shellRootEl ?? document),
-      initTooltipsAndToggletips(shellRootEl ?? document),
-      wireAccessibleDialog(commandDialogEl ?? null),
-      wireAccessibleDialog(studioDialogEl ?? null),
+      initShellProgressivesLazy(shellRootEl ?? document),
+      wireAccessibleDialogLazy(commandDialogEl ?? null),
+      wireAccessibleDialogLazy(studioDialogEl ?? null),
     ];
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -420,14 +413,14 @@ export function AppShell(props: AppShellProps) {
         <div class="app-view">
           <div class="du-scroll-progress" aria-hidden="true" />
 
-          {/* Calm, borderless 52px toolbar — ONE tonal search field + quiet ghost controls */}
+          {/* Sleek 44px studio top bar — understated context label + compact search & ghost utilities */}
           <header class="app-header">
             <div class="simple-container align-center gap-2 min-w-0 flex-1">
               <img
                 src="/brand/devandchess-logo.png"
                 alt="DevandChess"
-                width="24"
-                height="24"
+                width="22"
+                height="22"
                 class="dc-brand-icon sm:hidden"
               />
               <h1 class="app-header-title truncate">{t(activeNav().labelKey)}</h1>
@@ -443,10 +436,10 @@ export function AppShell(props: AppShellProps) {
                       setCmdTriggerSource('pointer');
                       setCommandOpen(true);
                     }}
-                    class="hidden sm:inline-flex dc-tool-btn dc-tool-btn--search"
+                    class="hidden sm:inline-flex dc-tool-btn dc-tool-btn--compact dc-tool-btn--search"
                     aria-label={tr('Open command palette', 'Abrir paleta de comandos')}
                   >
-                    <span class="inline-flex items-center gap-2">
+                    <span class="inline-flex items-center gap-1.5">
                       <Search class="h-3.5 w-3.5 opacity-60" aria-hidden="true" />
                       <span class="text-[12px] opacity-80">{tr('Search…', 'Buscar…')}</span>
                     </span>
@@ -456,7 +449,7 @@ export function AppShell(props: AppShellProps) {
               </DuTooltip>
 
               <span
-                class="hidden sm:block mx-1 h-4 w-px shrink-0"
+                class="hidden sm:block mx-1 h-3.5 w-px shrink-0"
                 style={{ background: 'var(--border-hairline)' }}
                 aria-hidden="true"
               />
@@ -498,7 +491,7 @@ export function AppShell(props: AppShellProps) {
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
                     onClick={() => void toggleNotation()}
-                    class="hidden md:inline-flex dc-tool-btn tabular-nums"
+                    class="hidden md:inline-flex dc-tool-btn dc-tool-btn--compact tabular-nums"
                     aria-label={tr('Toggle piece notation', 'Cambiar notación de piezas')}
                     style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '11px' }}
                   >
@@ -519,7 +512,7 @@ export function AppShell(props: AppShellProps) {
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
                     onClick={() => void updateBoardPrefs({ soundEnabled: !boardPrefs().soundEnabled })}
-                    class="dc-tool-btn dc-tool-btn--icon"
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                     aria-label={tr('Toggle board sound', 'Alternar sonido del tablero')}
                     aria-pressed={boardPrefs().soundEnabled ? 'true' : 'false'}
                   >
@@ -545,7 +538,7 @@ export function AppShell(props: AppShellProps) {
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
                     onClick={() => void toggleUiTheme()}
-                    class="dc-tool-btn dc-tool-btn--icon"
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                     aria-label={tr('Toggle light or dark mode', 'Alternar modo claro u oscuro')}
                   >
                     <Show
@@ -570,7 +563,7 @@ export function AppShell(props: AppShellProps) {
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
                     onClick={(e) => openQuickCustomize(e.currentTarget)}
-                    class="dc-tool-btn dc-tool-btn--icon"
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
                     aria-label={t('shell.quickCustomize')}
                   >
                     <span
@@ -780,7 +773,7 @@ export function AppShell(props: AppShellProps) {
                     type="button"
                     class="dc-tool-btn dc-tool-btn--icon"
                     aria-label={tr('Close Customize', 'Cerrar Personalizar')}
-                    onClick={() => studioDialogEl && void closeModal(studioDialogEl)}
+                    onClick={() => studioDialogEl && void closeModalLazy(studioDialogEl)}
                   >
                     <X class="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -794,7 +787,7 @@ export function AppShell(props: AppShellProps) {
                   ariaLabel={tr('Customize sections', 'Secciones de personalización')}
                   options={[
                     { id: 'board', label: t('customize.board') },
-                    { id: 'appearance', label: t('customize.appearance') },
+                    { id: 'appearance', label: tr('Theme', 'Tema') },
                     { id: 'shortcuts', label: t('shell.shortcuts') },
                   ]}
                 />
@@ -805,7 +798,7 @@ export function AppShell(props: AppShellProps) {
                     class="dc-tool-btn w-full justify-center"
                     onPointerEnter={() => prefetchDestination('customize')}
                     onClick={() => {
-                      if (studioDialogEl) void closeModal(studioDialogEl);
+                      if (studioDialogEl) void closeModalLazy(studioDialogEl);
                       openCustomizeTab('board');
                     }}
                   >

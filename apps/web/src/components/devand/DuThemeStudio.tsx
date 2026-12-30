@@ -1,6 +1,7 @@
 import type { AppLanguage } from '@escaque/shared';
-import { type ColorScheme, NAV_STYLES, type NavStyleId, THEMES, type ThemeId } from 'devand-ui';
+import type { ColorScheme, NavStyleId, ThemeId } from 'devand-ui';
 import { createMemo, For, Show } from 'solid-js';
+import { NAV_STYLE_IDS, THEME_META_LIST } from '../../lib/devandRuntime';
 import { lang, tr } from '../../lib/i18n';
 import {
   devandNavStyle,
@@ -25,7 +26,7 @@ export interface DuThemeStudioProps {
   compact?: boolean;
 }
 
-const ORDERED_THEMES = [...THEMES].sort((a, b) => a.order - b.order);
+const ORDERED_THEMES = THEME_META_LIST;
 
 const NAV_LABELS: Record<NavStyleId, { en: string; es: string; descEn: string; descEs: string }> = {
   'style-1': {
@@ -222,17 +223,17 @@ export function DuThemeStudio(props: DuThemeStudioProps) {
           aria-label={tr('Select navigation layout', 'Seleccionar estilo de navegación')}
           style={{ border: 'none', padding: 0, margin: 0 }}
         >
-          <For each={NAV_STYLES}>
-            {(nav) => {
-              const active = () => devandNavStyle() === nav.id;
-              const info = () => NAV_LABELS[nav.id];
+          <For each={NAV_STYLE_IDS}>
+            {(navId) => {
+              const active = () => devandNavStyle() === navId;
+              const info = () => NAV_LABELS[navId];
               return (
                 <button
                   type="button"
                   class={`nav-picker ${active() ? 'active' : ''}`}
                   aria-pressed={active() ? 'true' : 'false'}
                   title={lang() === 'es' ? info().descEs : info().descEn}
-                  onClick={() => handleSelectNav(nav.id)}
+                  onClick={() => handleSelectNav(navId)}
                 >
                   <span>{lang() === 'es' ? info().es : info().en}</span>
                 </button>

@@ -53,8 +53,8 @@ export function EvalBar(props: EvalBarProps) {
       aria-label={ariaText()}
       class="relative flex w-[18px] shrink-0 overflow-hidden rounded-[6px] select-none"
       style={{
-        'box-shadow': '0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 10%, transparent)',
-        background: whiteAtBottom() ? '#f4f3ef' : '#22242a',
+        'box-shadow': '0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 9%, transparent)',
+        background: whiteAtBottom() ? '#e5e3dc' : '#25282f',
       }}
       title={ariaText()}
     >
@@ -62,7 +62,7 @@ export function EvalBar(props: EvalBarProps) {
       <div
         class="absolute inset-0 w-full"
         style={{
-          'background-color': whiteAtBottom() ? '#22242a' : '#f4f3ef',
+          'background-color': whiteAtBottom() ? '#25282f' : '#e5e3dc',
           'transform-origin': 'top center',
           transform: `scaleY(${topScale().toFixed(4)})`,
           transition: 'transform calc(220ms * var(--motion-scale, 1)) var(--ease-crisp)',
@@ -73,11 +73,11 @@ export function EvalBar(props: EvalBarProps) {
       <div
         aria-hidden="true"
         class="pointer-events-none absolute inset-x-0 top-1/2 z-10 h-px -translate-y-px"
-        style={{ background: 'rgba(130, 134, 144, 0.5)' }}
+        style={{ background: 'rgba(130, 134, 144, 0.48)' }}
       />
       <div
         class={`pointer-events-none absolute inset-x-0 z-10 text-center text-[8.5px] font-bold tabular-nums leading-none tracking-tighter ${
-          whiteAdvantage() === whiteAtBottom() ? 'bottom-1.5 text-[#1b1d22]' : 'top-1.5 text-[#f4f3ef]'
+          whiteAdvantage() === whiteAtBottom() ? 'bottom-1.5 text-[#1c1f26]' : 'top-1.5 text-[#e5e3dc]'
         }`}
         style={{ 'font-family': 'var(--app-mono-font)' }}
       >

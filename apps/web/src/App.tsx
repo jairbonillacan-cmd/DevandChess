@@ -1,8 +1,9 @@
 import { lazy, Match, onCleanup, onMount, Suspense, Switch } from 'solid-js';
 import { AppShell } from './components/layout/AppShell';
+import { preloadPieceSet } from './lib/boardPrefs';
 import { tr } from './lib/i18n';
 import { loadDestination } from './lib/routeLoaders';
-import { activeDestination, initDevandRuntime, loadProfile } from './store/appStore';
+import { activeDestination, boardPrefs, initDevandRuntime, loadProfile } from './store/appStore';
 
 const DashboardModule = lazy(() => loadDestination('home'));
 const AnalysisModule = lazy(() => loadDestination('analyze'));
@@ -30,6 +31,7 @@ export function App() {
   onMount(() => {
     const stopDevand = initDevandRuntime();
     onCleanup(stopDevand);
+    void preloadPieceSet(boardPrefs().pieceSet);
     void loadProfile();
   });
 

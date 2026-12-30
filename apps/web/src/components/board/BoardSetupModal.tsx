@@ -381,12 +381,8 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                           aria-label={pieceLabel(code)}
                           title={pieceLabel(code)}
                           data-active={selectedTool() === code ? 'true' : 'false'}
-                          class="dc-swatch-card items-center justify-center"
-                          style={{
-                            padding: '5px',
-                            background:
-                              'linear-gradient(135deg, rgba(226, 231, 236, 0.96) 50%, rgba(146, 166, 178, 0.96) 50%)',
-                          }}
+                          class="dc-swatch-card dc-piece-cell items-center justify-center"
+                          style={{ padding: '5px' }}
                         >
                           <img src={pieceSvgUrl(pieceSet(), code)} alt={pieceLabel(code)} class="h-8 w-8" />
                         </button>
@@ -403,12 +399,8 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                           aria-label={pieceLabel(code)}
                           title={pieceLabel(code)}
                           data-active={selectedTool() === code ? 'true' : 'false'}
-                          class="dc-swatch-card items-center justify-center"
-                          style={{
-                            padding: '5px',
-                            background:
-                              'linear-gradient(135deg, rgba(226, 231, 236, 0.96) 50%, rgba(146, 166, 178, 0.96) 50%)',
-                          }}
+                          class="dc-swatch-card dc-piece-cell items-center justify-center"
+                          style={{ padding: '5px' }}
                         >
                           <img src={pieceSvgUrl(pieceSet(), code)} alt={pieceLabel(code)} class="h-8 w-8" />
                         </button>
@@ -439,7 +431,7 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                   <div class="label-medium on-surface-variant-text">
                     {tr('Castling rights', 'Derechos de enroque')}
                   </div>
-                  <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div class="grid grid-cols-2 gap-1.5">
                     <For
                       each={[
                         { id: 'K' as const, label: tr('White O-O', 'Blancas O-O') },
@@ -452,9 +444,9 @@ export function BoardSetupModal(props: BoardSetupModalProps) {
                         <button
                           type="button"
                           onClick={() => toggleCastle(c.id)}
-                          class="style-2"
+                          class="style-2 whitespace-nowrap"
                           {...(castling()[c.id] ? { active: '' } : {})}
-                          style={{ padding: '6px 8px', 'font-size': '12px' }}
+                          style={{ padding: '6px 10px', 'font-size': '12px' }}
                         >
                           {c.label}
                         </button>

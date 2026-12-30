@@ -120,6 +120,12 @@ export class UciSession {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private rl: readline.Interface | null = null;
   private started = false;
+  private startPromise: Promise<void> | null = null;
+  private searching = false;
+  private dirty = false;
+  private limitStrength = false;
+  private currentElo: number | null = null;
+  private currentSkillLevel = 20;
   private supportedOptions = new Set<string>();
   private lineListeners = new Set<(line: string) => void>();
   private activeSearchCancel: (() => void) | null = null;
@@ -205,6 +211,16 @@ export class UciSession {
 
   async start(): Promise<void> {
     if (this.started && this.proc && !this.proc.killed) return;
+    if (this.startPromise) return this.startPromise;
+
+    this.startPromise = this.startInternal().finally(() => {
+      this.startPromise = null;
+    });
+    return this.startPromise;
+  }
+
+  private async startInternal(): Promise<void> {
+    if (this.started && this.proc && !this.proc.killed) return;
     if (!this.binaryPath || !fs.existsSync(this.binaryPath)) {
       throw new Error(`Binario del motor no encontrado: ${this.binaryPath || this.kind}`);
     }
@@ -227,6 +243,11 @@ export class UciSession {
     });
     this.proc = child;
     this.supportedOptions.clear();
+    this.searching = false;
+    this.dirty = false;
+    this.limitStrength = false;
+    this.currentElo = null;
+    this.currentSkillLevel = 20;
 
     const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     this.rl = rl;
@@ -249,6 +270,8 @@ export class UciSession {
     child.on('exit', () => {
       if (this.proc === child) {
         this.started = false;
+        this.searching = false;
+        this.dirty = false;
         this.proc = null;
       }
     });
@@ -277,14 +300,19 @@ export class UciSession {
     this.send('isready');
     await readyPromise;
     this.started = true;
+    this.dirty = false;
   }
 
   stop(): void {
     if (this.activeSearchCancel) {
+      this.dirty = true;
       this.activeSearchCancel();
       this.activeSearchCancel = null;
+      return;
     }
-    if (this.proc && !this.proc.killed) {
+    if (this.searching && this.proc && !this.proc.killed) {
+      this.searching = false;
+      this.dirty = true;
       this.send('stop');
     }
   }
@@ -324,31 +352,53 @@ export class UciSession {
         return makeEmptyEval();
       }
 
+      let optionsChanged = false;
       const targetMultiPv = Math.max(1, Math.min(5, opts.multiPv ?? this.multiPv));
       if (targetMultiPv !== this.multiPv) {
         this.multiPv = targetMultiPv;
         this.setOptionIfSupported('MultiPV', targetMultiPv);
+        optionsChanged = true;
       }
 
       // Strength limiting only applies to Stockfish (never Lc0!)
       if (this.kind === 'stockfish') {
         if (opts.elo !== undefined) {
           const clampedElo = Math.max(1320, Math.min(3190, Math.round(opts.elo)));
-          this.setOptionIfSupported('UCI_LimitStrength', 'true');
-          this.setOptionIfSupported('UCI_Elo', clampedElo);
+          if (!this.limitStrength) {
+            this.setOptionIfSupported('UCI_LimitStrength', 'true');
+            this.limitStrength = true;
+            optionsChanged = true;
+          }
+          if (this.currentElo !== clampedElo) {
+            this.setOptionIfSupported('UCI_Elo', clampedElo);
+            this.currentElo = clampedElo;
+            optionsChanged = true;
+          }
         } else {
-          this.setOptionIfSupported('UCI_LimitStrength', 'false');
-          if (opts.skillLevel !== undefined) {
-            this.setOptionIfSupported('Skill Level', Math.max(0, Math.min(20, Math.round(opts.skillLevel))));
-          } else {
-            this.setOptionIfSupported('Skill Level', 20);
+          if (this.limitStrength) {
+            this.setOptionIfSupported('UCI_LimitStrength', 'false');
+            this.limitStrength = false;
+            this.currentElo = null;
+            optionsChanged = true;
+          }
+          const targetSkill =
+            opts.skillLevel !== undefined ? Math.max(0, Math.min(20, Math.round(opts.skillLevel))) : 20;
+          if (this.currentSkillLevel !== targetSkill) {
+            this.setOptionIfSupported('Skill Level', targetSkill);
+            this.currentSkillLevel = targetSkill;
+            optionsChanged = true;
           }
         }
       }
 
-      const ready = this.waitForToken((l) => l === 'readyok', 10000);
-      this.send('isready');
-      await ready;
+      // Sync via isready ONLY when options changed or a prior search was interrupted.
+      // A freshly pre-warmed idle standby session skips this extra round-trip completely.
+      if (optionsChanged || this.dirty) {
+        const ready = this.waitForToken((l) => l === 'readyok', 10000);
+        this.send('isready');
+        await ready;
+        this.dirty = false;
+      }
       if (opts.shouldCancel?.()) {
         return makeEmptyEval();
       }
@@ -407,6 +457,8 @@ export class UciSession {
         const timer = setTimeout(() => {
           if (settled) return;
           settled = true;
+          this.searching = false;
+          this.dirty = true;
           clearEmitTimer();
           this.lineListeners.delete(onLine);
           this.activeSearchCancel = null;
@@ -414,9 +466,11 @@ export class UciSession {
           resolve(buildEval());
         }, timeoutMs);
 
-        const finish = (bestMove?: string) => {
+        const finish = (bestMove?: string, interrupted = false) => {
           if (settled) return;
           settled = true;
+          this.searching = false;
+          if (interrupted) this.dirty = true;
           clearTimeout(timer);
           clearEmitTimer();
           this.lineListeners.delete(onLine);
@@ -427,7 +481,7 @@ export class UciSession {
 
         this.activeSearchCancel = () => {
           this.send('stop');
-          finish();
+          finish(undefined, true);
         };
 
         const scheduleUpdate = () => {
@@ -469,6 +523,7 @@ export class UciSession {
         };
 
         this.lineListeners.add(onLine);
+        this.searching = true;
         this.send(`position fen ${fen}`);
 
         if (this.kind === 'lc0') {
@@ -530,6 +585,8 @@ export class UciSession {
     this.stop();
     const proc = this.proc;
     this.started = false;
+    this.searching = false;
+    this.dirty = false;
     this.proc = null;
 
     if (this.rl) {
@@ -573,3 +630,272 @@ export class UciSession {
     });
   }
 }
+
+/* ---------- Warm Standby Stockfish 19 Pool (0% idle CPU, < 50ms first eval) ---------- */
+
+export interface WarmStockfishConfig {
+  binaryPath?: string;
+  threads?: number;
+  hashMb?: number;
+  multiPv?: number;
+  name?: string;
+  backend?: string;
+}
+
+export interface WarmPoolStatus {
+  enabled: boolean;
+  warming: boolean;
+  ready: boolean;
+  warmUpMs: number | null;
+  hits: number;
+  misses: number;
+  returns: number;
+  binaryPath: string | null;
+}
+
+export interface WarmUciSessionLike {
+  readonly kind: Exclude<EngineKind, 'maia3'>;
+  isRunning(): boolean;
+  start(): Promise<void>;
+  stop(): void;
+  quit(): Promise<void>;
+}
+
+export function isWarmStockfishTestEnv(): boolean {
+  return (
+    process.env.NODE_ENV === 'test' ||
+    Boolean(process.env.VITEST) ||
+    process.env.ESCAQUE_DISABLE_WARM_STOCKFISH === '1'
+  );
+}
+
+export function normalizeWarmStockfishConfig(
+  config: WarmStockfishConfig = {}
+): Required<WarmStockfishConfig> {
+  return {
+    binaryPath: config.binaryPath || findStockfishBinary() || '',
+    threads: Math.max(1, Math.min(8, config.threads ?? 4)),
+    hashMb: Math.max(16, Math.min(2048, config.hashMb ?? 512)),
+    multiPv: Math.max(1, Math.min(5, config.multiPv ?? 3)),
+    name: config.name || 'Stockfish 19 NNUE',
+    backend: config.backend || 'cpu-avx2',
+  };
+}
+
+function buildStockfishPoolKey(cfg: Required<WarmStockfishConfig>): string {
+  // MultiPV is changed dynamically via setoption, so standby matches across MultiPV values.
+  return `${path.resolve(cfg.binaryPath).toLowerCase()}|t=${cfg.threads}|h=${cfg.hashMb}|b=${cfg.backend}`;
+}
+
+export class StockfishWarmPool<TSession extends WarmUciSessionLike = UciSession> {
+  private standby: TSession | null = null;
+  private standbyKey = '';
+  private standbyBinary: string | null = null;
+  private warmingPromise: Promise<boolean> | null = null;
+  private warmingKey = '';
+  private shuttingDown = false;
+  private forcedInTest = false;
+  private warmUpMs: number | null = null;
+  private hits = 0;
+  private misses = 0;
+  private returns = 0;
+
+  private readonly createSession: (cfg: Required<WarmStockfishConfig>) => TSession;
+  private readonly checkBinaryExists: (binaryPath: string) => boolean;
+
+  constructor(opts?: {
+    createSession?: (cfg: Required<WarmStockfishConfig>) => TSession;
+    checkBinaryExists?: (binaryPath: string) => boolean;
+  }) {
+    this.createSession =
+      opts?.createSession ??
+      ((cfg) =>
+        new UciSession({
+          kind: 'stockfish',
+          binaryPath: cfg.binaryPath,
+          threads: cfg.threads,
+          hashMb: cfg.hashMb,
+          multiPv: cfg.multiPv,
+          name: cfg.name,
+          backend: cfg.backend,
+        }) as unknown as TSession);
+    this.checkBinaryExists = opts?.checkBinaryExists ?? ((p) => Boolean(p) && fs.existsSync(p));
+  }
+
+  getStatus(): WarmPoolStatus {
+    const alive = Boolean(this.standby?.isRunning());
+    if (this.standby && !alive) {
+      this.standby = null;
+      this.standbyKey = '';
+      this.standbyBinary = null;
+    }
+    return {
+      enabled: !this.shuttingDown && (!isWarmStockfishTestEnv() || this.forcedInTest),
+      warming: this.warmingPromise !== null,
+      ready: alive,
+      warmUpMs: this.warmUpMs,
+      hits: this.hits,
+      misses: this.misses,
+      returns: this.returns,
+      binaryPath: this.standbyBinary,
+    };
+  }
+
+  async warmUp(config: WarmStockfishConfig = {}, opts?: { force?: boolean }): Promise<boolean> {
+    if (!opts?.force && isWarmStockfishTestEnv()) {
+      return false;
+    }
+    if (opts?.force) {
+      this.shuttingDown = false;
+      this.forcedInTest = true;
+    }
+    if (this.shuttingDown) {
+      return false;
+    }
+
+    const resolved = normalizeWarmStockfishConfig(config);
+    if (!resolved.binaryPath || !this.checkBinaryExists(resolved.binaryPath)) {
+      return false;
+    }
+
+    const key = buildStockfishPoolKey(resolved);
+    if (this.standby?.isRunning() && this.standbyKey === key) {
+      return true;
+    }
+    if (this.warmingPromise && this.warmingKey === key) {
+      return this.warmingPromise;
+    }
+
+    // If config changed while an old standby exists, dispose the old one first.
+    if (this.standby) {
+      const old = this.standby;
+      this.standby = null;
+      this.standbyKey = '';
+      this.standbyBinary = null;
+      await old.quit().catch(() => {});
+    }
+
+    const t0 = performance.now();
+    this.warmingKey = key;
+    let task: Promise<boolean> | null = null;
+    task = (async (): Promise<boolean> => {
+      const session = this.createSession(resolved);
+      try {
+        await session.start();
+        if (this.shuttingDown || this.warmingKey !== key) {
+          await session.quit().catch(() => {});
+          return false;
+        }
+        this.standby = session;
+        this.standbyKey = key;
+        this.standbyBinary = resolved.binaryPath;
+        this.warmUpMs = Math.max(1, Math.round(performance.now() - t0));
+        return true;
+      } catch {
+        await session.quit().catch(() => {});
+        return false;
+      } finally {
+        if (this.warmingPromise === task) {
+          this.warmingPromise = null;
+          this.warmingKey = '';
+        }
+      }
+    })();
+
+    this.warmingPromise = task;
+    return task;
+  }
+
+  async acquire(config: WarmStockfishConfig = {}): Promise<TSession | null> {
+    if (this.shuttingDown) {
+      this.misses++;
+      return null;
+    }
+
+    const resolved = normalizeWarmStockfishConfig(config);
+    if (!resolved.binaryPath) {
+      this.misses++;
+      return null;
+    }
+    const key = buildStockfishPoolKey(resolved);
+
+    // Fast path: standby is already hot & waiting at 0% idle CPU
+    if (this.standby?.isRunning() && this.standbyKey === key) {
+      const readySession = this.standby;
+      this.standby = null;
+      this.standbyKey = '';
+      this.standbyBinary = null;
+      this.hits++;
+      return readySession;
+    }
+
+    // Coalesce if background warm-up is already in progress for the same config
+    if (this.warmingPromise && this.warmingKey === key) {
+      await this.warmingPromise.catch(() => false);
+      if (this.standby?.isRunning() && this.standbyKey === key) {
+        const readySession = this.standby;
+        this.standby = null;
+        this.standbyKey = '';
+        this.standbyBinary = null;
+        this.hits++;
+        return readySession;
+      }
+    }
+
+    this.misses++;
+    return null;
+  }
+
+  async release(session: TSession, config: WarmStockfishConfig = {}): Promise<void> {
+    session.stop();
+    const resolved = normalizeWarmStockfishConfig(config);
+    const canRecycle =
+      !this.shuttingDown &&
+      (!isWarmStockfishTestEnv() || this.forcedInTest) &&
+      session.kind === 'stockfish' &&
+      session.isRunning() &&
+      !this.standby &&
+      !this.warmingPromise &&
+      Boolean(resolved.binaryPath);
+
+    if (canRecycle) {
+      this.standby = session;
+      this.standbyKey = buildStockfishPoolKey(resolved);
+      this.standbyBinary = resolved.binaryPath;
+      this.returns++;
+      return;
+    }
+
+    await session.quit().catch(() => {});
+  }
+
+  async invalidate(): Promise<void> {
+    this.warmingKey = '';
+    const inflight = this.warmingPromise;
+    this.warmingPromise = null;
+    const current = this.standby;
+    this.standby = null;
+    this.standbyKey = '';
+    this.standbyBinary = null;
+    if (inflight) {
+      await inflight.catch(() => false);
+    }
+    if (current) {
+      await current.quit().catch(() => {});
+    }
+    if (this.standby) {
+      const late = this.standby as TSession;
+      this.standby = null;
+      this.standbyKey = '';
+      this.standbyBinary = null;
+      await late.quit().catch(() => {});
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    await this.invalidate();
+  }
+}
+
+export const stockfishWarmPool = new StockfishWarmPool();

@@ -16,13 +16,12 @@ import {
 } from '../../components/board/ChessboardSolid';
 import {
   DuMatrixThinking,
-  DuPrettyTabs,
   DuRollingNumber,
   DuSlotText,
   DuSwitch,
 } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
-import { tr } from '../../lib/i18n';
+import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, profile, showToast } from '../../store/appStore';
 
@@ -37,6 +36,21 @@ function isLightSquare(sq: string): boolean {
   const f = FILES.indexOf(sq[0] as (typeof FILES)[number]);
   const r = RANKS.indexOf(sq[1] as (typeof RANKS)[number]);
   return (f + r) % 2 === 1;
+}
+
+const VISION_MODES = [
+  { id: 'coordinates' as const, labelEn: '30s Coordinates', labelEs: 'Coordenadas 30s' },
+  { id: 'colors' as const, labelEn: 'Square Color', labelEs: 'Color de casilla' },
+  { id: 'hanging' as const, labelEn: 'Loose Pieces', labelEs: 'Piezas sueltas' },
+  { id: 'candidates' as const, labelEn: 'Candidate Moves', labelEs: 'Candidatas' },
+];
+
+function formatGamePhase(phase: string): string {
+  const p = phase.toLowerCase();
+  if (p === 'opening') return tr('Opening', 'Apertura');
+  if (p === 'middlegame') return tr('Middlegame', 'Medio juego');
+  if (p === 'endgame') return tr('Endgame', 'Final');
+  return phase;
 }
 
 export function CalculationModule() {
@@ -319,18 +333,30 @@ export function CalculationModule() {
 
   return (
     <div class="space-y-3">
-      <DuPrettyTabs
-        size="sm"
-        ariaLabel={tr('Board vision and calculation drills', 'Ejercicios de visualización y cálculo')}
-        value={tab()}
-        onChange={setTab}
-        options={[
-          { id: 'coordinates', label: tr('30s Coordinates', 'Coordenadas 30s') },
-          { id: 'colors', label: tr('Square Color', 'Color de casilla') },
-          { id: 'hanging', label: tr('Loose Pieces', 'Piezas sueltas') },
-          { id: 'candidates', label: tr('Candidate Moves', 'Candidatas') },
-        ]}
-      />
+      {/* Whisper-quiet 28px inline drill selector — ZERO double-nested DuPrettyTabs! */}
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <fieldset
+          aria-label={tr('Board vision and calculation drills', 'Ejercicios de visualización y cálculo')}
+          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <For each={VISION_MODES}>
+            {(mode) => {
+              const active = () => tab() === mode.id;
+              return (
+                <button
+                  type="button"
+                  class="dc-toggle-pill shrink-0 whitespace-nowrap"
+                  data-active={active() ? 'true' : 'false'}
+                  aria-pressed={active() ? 'true' : 'false'}
+                  onClick={() => setTab(mode.id)}
+                >
+                  {lang() === 'es' ? mode.labelEs : mode.labelEn}
+                </button>
+              );
+            }}
+          </For>
+        </fieldset>
+      </div>
 
       <Show when={tab() === 'coordinates'}>
         <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
@@ -341,10 +367,10 @@ export function CalculationModule() {
               interactive={false}
               coordinates={!hideCoords()}
               onSquareClick={handleCoordClick}
-              maxWidth={510}
+              maxWidth={540}
             />
           </div>
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-5 space-y-4 lg:col-span-6">
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-5 space-y-4 lg:col-span-6">
             <div class="flex items-center justify-between gap-2">
               <span class="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
                 {tr('Find the square', 'Encuentra la casilla')}
@@ -435,7 +461,7 @@ export function CalculationModule() {
       </Show>
 
       <Show when={tab() === 'colors'}>
-        <div class="mx-auto max-w-md rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-5 text-center space-y-4">
+        <div class="mx-auto max-w-md rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-5 text-center space-y-4">
           <div class="flex items-center justify-between">
             <span class="text-[14px] font-semibold text-[var(--text-primary)]">
               {tr('Square color', 'Color de casilla')}
@@ -490,10 +516,10 @@ export function CalculationModule() {
               interactive={false}
               highlightedSquares={hangingHighlights()}
               onSquareClick={handleHangingClick}
-              maxWidth={510}
+              maxWidth={540}
             />
           </div>
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 lg:col-span-6">
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5 lg:col-span-6">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 text-[14px] font-semibold text-[var(--text-primary)]">
                 <ShieldAlert class="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
@@ -514,7 +540,8 @@ export function CalculationModule() {
             <Show when={bloodInspection()}>
               {(ins) => (
                 <div class="rounded-[10px] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
-                  {tr('Phase:', 'Fase:')} <strong class="text-[var(--text-primary)]">{ins().phase}</strong> ·{' '}
+                  {tr('Phase:', 'Fase:')}{' '}
+                  <strong class="text-[var(--text-primary)]">{formatGamePhase(ins().phase)}</strong> ·{' '}
                   {tr('Material:', 'Material:')}{' '}
                   <strong class="text-[var(--text-primary)]">
                     {ins().material.white} vs {ins().material.black}
@@ -565,10 +592,10 @@ export function CalculationModule() {
               orientation={candFen().split(' ')[1] === 'b' ? 'black' : 'white'}
               interactive={false}
               arrows={candArrows()}
-              maxWidth={510}
+              maxWidth={540}
             />
           </div>
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 lg:col-span-6">
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5 lg:col-span-6">
             <div class="flex items-center justify-between gap-2">
               <h3 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
                 {tr('Candidate Moves', 'Jugadas candidatas')}

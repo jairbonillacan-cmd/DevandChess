@@ -1,18 +1,4 @@
-import {
-  closeModal,
-  flowIn,
-  getMotionScale,
-  initFocusgroupMenuFallback,
-  initPrettyChoice,
-  initSwitchesAndSliders,
-  initTiltCard,
-  type ModalAnimationVariant,
-  openModal,
-  positionPopoverFallback,
-  setRollingNumber,
-  setSlotText,
-  wireAccessibleDialog,
-} from 'devand-ui';
+import type { ModalAnimationVariant } from 'devand-ui';
 import { Check, ChevronDown } from 'lucide-solid';
 import {
   createEffect,
@@ -24,8 +10,21 @@ import {
   onMount,
   Show,
 } from 'solid-js';
-
+import {
+  closeModalLazy,
+  loadDevandUiLazy,
+  openModalLazy,
+  wireAccessibleDialogLazy,
+} from '../../lib/devandRuntime';
 import { tr } from '../../lib/i18n';
+
+function getMotionScaleFast(): number {
+  if (typeof document === 'undefined') return 1;
+  const raw = Number.parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue('--motion-scale')
+  );
+  return Number.isFinite(raw) && raw > 0 ? raw : 1;
+}
 
 export {
   DuPrettyTabs,
@@ -35,7 +34,7 @@ export {
   type PrettyTabOption,
 } from './DuShellPrimitives';
 
-/* ---------- 2. PrettyChoice (comp.pretty-choice — spring-padding + radial gloss) ---------- */
+/* ---------- 2. PrettyChoice (comp.pretty-choice — spring-padding + roving focus) ---------- */
 export interface PrettyChoiceOption<T extends string = string> {
   id: T;
   label: string;
@@ -54,11 +53,29 @@ export interface DuPrettyChoiceProps<T extends string = string> {
 export function DuPrettyChoice<T extends string = string>(props: DuPrettyChoiceProps<T>) {
   let groupEl: HTMLFieldSetElement | undefined;
 
-  onMount(() => {
-    if (!groupEl) return;
-    const cleanup = initPrettyChoice(groupEl);
-    onCleanup(cleanup);
-  });
+  const handleChoiceKeyDown = (e: KeyboardEvent, idx: number) => {
+    const opts = props.options;
+    if (!opts.length) return;
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      nextIdx = (idx + 1) % opts.length;
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      nextIdx = (idx - 1 + opts.length) % opts.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = opts.length - 1;
+    }
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      const target = opts[nextIdx];
+      props.onChange(target.id);
+      const btn = groupEl?.querySelector<HTMLButtonElement>(
+        `.pretty-choice[data-value="${CSS.escape(target.id)}"]`
+      );
+      btn?.focus();
+    }
+  };
 
   return (
     <fieldset
@@ -68,7 +85,7 @@ export function DuPrettyChoice<T extends string = string>(props: DuPrettyChoiceP
       style={{ border: 'none', margin: 0 }}
     >
       <For each={props.options}>
-        {(opt) => {
+        {(opt, idx) => {
           const selected = () => props.value === opt.id;
           return (
             <button
@@ -76,6 +93,7 @@ export function DuPrettyChoice<T extends string = string>(props: DuPrettyChoiceP
               data-value={opt.id}
               aria-pressed={selected() ? 'true' : 'false'}
               onClick={() => props.onChange(opt.id)}
+              onKeyDown={(e) => handleChoiceKeyDown(e, idx())}
               class={`pretty-choice ${selected() ? 'is-selected' : ''}`}
               style={opt.accent ? { '--choice-accent': opt.accent } : undefined}
             >
@@ -94,7 +112,7 @@ export function DuPrettyChoice<T extends string = string>(props: DuPrettyChoiceP
   );
 }
 
-/* ---------- 3. RollingNumber (anim.rolling-number — odómetro) ---------- */
+/* ---------- 3. RollingNumber (anim.rolling-number — zero eager boot JS, lazy odometer on updates) ---------- */
 export interface DuRollingNumberProps {
   value: number;
   class?: string;
@@ -102,18 +120,35 @@ export interface DuRollingNumberProps {
 
 export function DuRollingNumber(props: DuRollingNumberProps) {
   let el: HTMLSpanElement | undefined;
+  let lastVal: number | undefined;
+  let disposed = false;
+
+  onCleanup(() => {
+    disposed = true;
+  });
 
   createEffect(() => {
     const val = props.value;
-    if (el) {
-      setRollingNumber(el, val);
+    if (!el) return;
+    if (lastVal === undefined) {
+      lastVal = val;
+      el.textContent = String(val);
+      return;
     }
+    if (lastVal === val) return;
+    lastVal = val;
+    const node = el;
+    void loadDevandUiLazy().then((du) => {
+      if (!disposed && node.isConnected) {
+        du.setRollingNumber(node, val);
+      }
+    });
   });
 
   return <span ref={el} class={`rolling-number ${props.class ?? ''}`} />;
 }
 
-/* ---------- 4. SlotText (anim.slot-text — carácter por carácter) ---------- */
+/* ---------- 4. SlotText (anim.slot-text — lazy character roll on updates) ---------- */
 export interface DuSlotTextProps {
   text: string;
   direction?: 'up' | 'down';
@@ -122,19 +157,36 @@ export interface DuSlotTextProps {
 
 export function DuSlotText(props: DuSlotTextProps) {
   let el: HTMLSpanElement | undefined;
+  let lastText: string | undefined;
+  let disposed = false;
+
+  onCleanup(() => {
+    disposed = true;
+  });
 
   createEffect(() => {
     const txt = props.text;
     const dir = props.direction ?? 'up';
-    if (el) {
-      setSlotText(el, txt, dir);
+    if (!el) return;
+    if (lastText === undefined) {
+      lastText = txt;
+      el.textContent = txt;
+      return;
     }
+    if (lastText === txt) return;
+    lastText = txt;
+    const node = el;
+    void loadDevandUiLazy().then((du) => {
+      if (!disposed && node.isConnected) {
+        du.setSlotText(node, txt, dir);
+      }
+    });
   });
 
   return <span ref={el} class={`slot-text ${props.class ?? ''}`} />;
 }
 
-/* ---------- 5. TiltCard (anim.hover-tilt-glare — inclinación 3D + glare especular) ---------- */
+/* ---------- 5. TiltCard (anim.hover-tilt-glare — lazy tilt wiring on first pointer hover) ---------- */
 export interface DuTiltCardProps {
   class?: string;
   children: JSX.Element;
@@ -143,18 +195,39 @@ export interface DuTiltCardProps {
 
 export function DuTiltCard(props: DuTiltCardProps) {
   let el: HTMLElement | undefined;
+  let stopTilt: (() => void) | undefined;
+  let wired = false;
+  let disposed = false;
 
-  onMount(() => {
-    if (!el) return;
-    const cleanup = initTiltCard(el);
-    onCleanup(cleanup);
+  const ensureTilt = () => {
+    if (wired || disposed || !el) return;
+    wired = true;
+    const node = el;
+    void loadDevandUiLazy().then((du) => {
+      if (!disposed && node.isConnected) {
+        stopTilt = du.initTiltCard(node);
+      }
+    });
+  };
+
+  onCleanup(() => {
+    disposed = true;
+    try {
+      stopTilt?.();
+    } catch {
+      // ignore
+    }
   });
 
   return (
     <Show
       when={props.onClick}
       fallback={
-        <div ref={(node) => (el = node)} class={`du-tilt-card ${props.class ?? ''}`}>
+        <div
+          ref={(node) => (el = node)}
+          onPointerEnter={ensureTilt}
+          class={`du-tilt-card ${props.class ?? ''}`}
+        >
           {props.children}
         </div>
       }
@@ -163,6 +236,7 @@ export function DuTiltCard(props: DuTiltCardProps) {
         <button
           type="button"
           ref={(node) => (el = node)}
+          onPointerEnter={ensureTilt}
           class={`du-tilt-card text-left w-full ${props.class ?? ''}`}
           style={{ border: 'none' }}
           onClick={(e) => handler()(e)}
@@ -174,7 +248,7 @@ export function DuTiltCard(props: DuTiltCardProps) {
   );
 }
 
-/* ---------- 6. Switch Nativo + Fallback táctil (comp.switch) ---------- */
+/* ---------- 6. Switch Nativo + Fallback táctil (comp.switch — zero runtime import) ---------- */
 export interface DuSwitchProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
@@ -184,17 +258,22 @@ export interface DuSwitchProps {
 }
 
 export function DuSwitch(props: DuSwitchProps) {
-  let wrapEl: HTMLLabelElement | undefined;
+  let inputEl: HTMLInputElement | undefined;
 
   onMount(() => {
-    if (!wrapEl) return;
-    const cleanup = initSwitchesAndSliders(wrapEl);
-    onCleanup(cleanup);
+    if (!inputEl) return;
+    const supportsNativeSwitch =
+      typeof HTMLInputElement !== 'undefined' && 'switch' in HTMLInputElement.prototype;
+    if (!supportsNativeSwitch) {
+      inputEl.classList.add('du-switch-fallback');
+      inputEl.setAttribute('role', 'switch');
+    }
   });
 
   return (
-    <label ref={wrapEl} class={`du-switch ${props.class ?? ''}`}>
+    <label class={`du-switch ${props.class ?? ''}`}>
       <input
+        ref={inputEl}
         type="checkbox"
         {...({ switch: '' } as Record<string, string>)}
         class="du-switch__input"
@@ -225,6 +304,12 @@ export interface DuMagneticSliderProps {
 
 export function DuMagneticSlider(props: DuMagneticSliderProps) {
   let trackEl: HTMLDivElement | undefined;
+  let activeAc: AbortController | null = null;
+
+  onCleanup(() => {
+    activeAc?.abort();
+    activeAc = null;
+  });
 
   const pct = () => {
     const span = Math.max(1, props.max - props.min);
@@ -247,9 +332,14 @@ export function DuMagneticSlider(props: DuMagneticSliderProps) {
   };
 
   const onPointerDown = (e: PointerEvent) => {
+    activeAc?.abort();
     handlePointer(e);
     const ac = new AbortController();
-    const stop = () => ac.abort();
+    activeAc = ac;
+    const stop = () => {
+      ac.abort();
+      if (activeAc === ac) activeAc = null;
+    };
     window.addEventListener('pointermove', handlePointer, { signal: ac.signal });
     window.addEventListener('pointerup', stop, { signal: ac.signal });
     window.addEventListener('pointercancel', stop, { signal: ac.signal });
@@ -317,7 +407,7 @@ export function DuMagneticSlider(props: DuMagneticSliderProps) {
   );
 }
 
-/* ---------- 8. FlowGroup (anim.flow-in-blur stagger on mount) ---------- */
+/* ---------- 8. FlowGroup (anim.flow-in-blur stagger on mount, lazy loaded) ---------- */
 export interface DuFlowGroupProps {
   class?: string;
   stagger?: number;
@@ -330,16 +420,29 @@ export interface DuFlowGroupProps {
 
 export function DuFlowGroup(props: DuFlowGroupProps) {
   let el: HTMLDivElement | undefined;
+  let disposed = false;
 
   onMount(() => {
     if (!el) return;
-    flowIn(el, {
-      duration: props.duration ?? 380,
-      stagger: props.stagger ?? 40,
-      y: props.y ?? 14,
-      blur: props.blur ?? 8,
-      animationStyle: props.animationStyle ?? 1,
+    const node = el;
+    const reduced =
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+    void loadDevandUiLazy().then((du) => {
+      if (!disposed && node.isConnected) {
+        du.flowIn(node, {
+          duration: props.duration ?? 320,
+          stagger: props.stagger ?? 36,
+          y: props.y ?? 12,
+          blur: props.blur ?? 6,
+          animationStyle: props.animationStyle ?? 1,
+        });
+      }
     });
+  });
+
+  onCleanup(() => {
+    disposed = true;
   });
 
   return (
@@ -349,7 +452,7 @@ export function DuFlowGroup(props: DuFlowGroupProps) {
   );
 }
 
-/* ---------- 9. Modal Top-Layer 1:1 con liquid-goo / radial-origin / flip-morph / danger-pop ---------- */
+/* ---------- 9. Modal Top-Layer 1:1 (dynamically imports devand-ui modal helpers on first open) ---------- */
 export interface DuModalProps {
   open: boolean;
   onClose: () => void;
@@ -363,11 +466,15 @@ export interface DuModalProps {
 
 export function DuModal(props: DuModalProps) {
   let dialogEl: HTMLDialogElement | undefined;
+  let disposed = false;
 
   onMount(() => {
     if (!dialogEl) return;
-    const cleanup = wireAccessibleDialog(dialogEl);
-    onCleanup(cleanup);
+    const stop = wireAccessibleDialogLazy(dialogEl);
+    onCleanup(() => {
+      disposed = true;
+      stop();
+    });
   });
 
   createEffect(() => {
@@ -375,12 +482,13 @@ export function DuModal(props: DuModalProps) {
     const dlg = dialogEl;
     if (!dlg) return;
     if (isOpen && !dlg.open) {
-      openModal(dlg, {
-        variant: props.variant ?? 'liquid-goo',
-        originEl: props.originEl ?? null,
+      const variant = props.variant ?? 'liquid-goo';
+      const originEl = props.originEl ?? null;
+      void openModalLazy(dlg, { variant, originEl }).then(() => {
+        if (disposed && dlg.open) dlg.close();
       });
     } else if (!isOpen && dlg.open) {
-      void closeModal(dlg);
+      void closeModalLazy(dlg);
     }
   });
 
@@ -433,7 +541,7 @@ export function DuMatrixThinking(props: DuMatrixThinkingProps) {
   );
 }
 
-/* ---------- 11. Split Button 1:1 (btn.split + popover="auto" + focusgroup) ---------- */
+/* ---------- 11. Split Button 1:1 (btn.split + popover="auto" + lazy focusgroup) ---------- */
 export interface DuSplitOption {
   id: string;
   label: string;
@@ -457,29 +565,47 @@ export function DuSplitButton(props: DuSplitButtonProps) {
   let toggleEl: HTMLButtonElement | undefined;
   let menuEl: HTMLDivElement | undefined;
   const [expanded, setExpanded] = createSignal(false);
+  let stopFocusgroup: (() => void) | undefined;
+  let focusWired = false;
+  let disposed = false;
+
+  const positionMenu = () => {
+    if (!toggleEl || !menuEl) return;
+    const toggleNode = toggleEl;
+    const menuNode = menuEl;
+    void loadDevandUiLazy().then((du) => {
+      if (disposed || !menuNode.isConnected) return;
+      if (!focusWired) {
+        focusWired = true;
+        stopFocusgroup = du.initFocusgroupMenuFallback(menuNode);
+      }
+      du.positionPopoverFallback(toggleNode, menuNode, { align: 'end' });
+    });
+  };
 
   onMount(() => {
-    if (!rootEl || !menuEl || !toggleEl) return;
-    const stopFocusgroup = initFocusgroupMenuFallback(menuEl);
+    if (!menuEl) return;
     const ac = new AbortController();
     const menuNode = menuEl;
-    const toggleNode = toggleEl;
 
     menuNode.addEventListener(
       'toggle',
       (e) => {
         const isOpen = (e as ToggleEvent).newState === 'open';
         setExpanded(isOpen);
-        if (isOpen) {
-          positionPopoverFallback(toggleNode, menuNode, { align: 'end' });
-        }
+        if (isOpen) positionMenu();
       },
       { signal: ac.signal }
     );
 
     onCleanup(() => {
+      disposed = true;
       ac.abort();
-      stopFocusgroup();
+      try {
+        stopFocusgroup?.();
+      } catch {
+        // ignore
+      }
     });
   });
 
@@ -490,14 +616,13 @@ export function DuSplitButton(props: DuSplitButtonProps) {
         menuEl.hidePopover();
       } else {
         menuEl.showPopover();
-        positionPopoverFallback(toggleEl, menuEl, { align: 'end' });
+        positionMenu();
       }
     } catch {
-      // Fallback for environments without Popover API
       const next = !expanded();
       setExpanded(next);
       menuEl.style.display = next ? 'block' : 'none';
-      if (next) positionPopoverFallback(toggleEl, menuEl, { align: 'end' });
+      if (next) positionMenu();
     }
   };
 
@@ -518,6 +643,7 @@ export function DuSplitButton(props: DuSplitButtonProps) {
         aria-haspopup="menu"
         aria-expanded={expanded() ? 'true' : 'false'}
         aria-label={props.ariaMenuLabel ?? `${tr('More options for', 'Más opciones para')} ${props.label}`}
+        onPointerEnter={() => void loadDevandUiLazy()}
         onClick={toggleMenu}
       >
         <ChevronDown class="h-3.5 w-3.5" />
@@ -711,7 +837,7 @@ export function DuHoldConfirmButton(props: DuHoldConfirmButtonProps) {
     if (confirmed() || rafId) return;
     startAt = performance.now();
     setHolding(true);
-    const scale = Math.max(0.5, getMotionScale() || 0.5);
+    const scale = Math.max(0.5, getMotionScaleFast());
     const duration = (props.holdDurationMs ?? 850) * scale;
 
     const tick = (now: number) => {
@@ -790,7 +916,7 @@ export function DuPrettyDetails(props: DuPrettyDetailsProps) {
   );
 }
 
-/* ---------- 17. Context Menu 1:1 (popover="auto" + cursor anchor + focusgroup) ---------- */
+/* ---------- 17. Context Menu 1:1 (popover="auto" + cursor anchor + lazy focusgroup) ---------- */
 export interface DuContextMenuItem {
   id: string;
   label: string;
@@ -815,6 +941,9 @@ export interface DuContextMenuProps {
 export function DuContextMenu(props: DuContextMenuProps) {
   let anchorEl: HTMLDivElement | undefined;
   let menuEl: HTMLDivElement | undefined;
+  let stopFocus: (() => void) | undefined;
+  let focusWired = false;
+  let disposed = false;
 
   const closeMenu = () => {
     if (!menuEl) return;
@@ -827,6 +956,15 @@ export function DuContextMenu(props: DuContextMenuProps) {
 
   const openAt = (x: number, y: number) => {
     if (!menuEl) return;
+    if (!focusWired) {
+      focusWired = true;
+      const node = menuEl;
+      void loadDevandUiLazy().then((du) => {
+        if (!disposed && node.isConnected) {
+          stopFocus = du.initFocusgroupMenuFallback(node);
+        }
+      });
+    }
     const supportsAnchor = typeof CSS !== 'undefined' && CSS.supports('position-area: block-end');
     if (supportsAnchor && anchorEl) {
       anchorEl.style.left = `${x}px`;
@@ -860,10 +998,14 @@ export function DuContextMenu(props: DuContextMenuProps) {
 
   onMount(() => {
     if (!menuEl) return;
-    const stopFocus = initFocusgroupMenuFallback(menuEl);
     props.onReady?.({ openAt, close: closeMenu });
     onCleanup(() => {
-      stopFocus();
+      disposed = true;
+      try {
+        stopFocus?.();
+      } catch {
+        // ignore
+      }
     });
   });
 

@@ -310,8 +310,97 @@ export function writeStoredBoardPrefs(prefs: BoardPreferences): void {
   }
 }
 
+export const PIECE_SVG_CODES = [
+  'wK',
+  'wQ',
+  'wR',
+  'wB',
+  'wN',
+  'wP',
+  'bK',
+  'bQ',
+  'bR',
+  'bB',
+  'bN',
+  'bP',
+] as const;
+
+export type PieceSvgCode = (typeof PIECE_SVG_CODES)[number];
+
 export function pieceSvgUrl(set: PieceSet, code: string): string {
   return `/pieces/${set}/${code}.svg`;
+}
+
+const preloadedPieceSets = new Set<PieceSet>();
+
+/**
+ * Silently warms the browser image cache for all 12 piece SVGs (`wK..bP`) of the active
+ * piece set so first drags, drops, and pawn promotion modals never blink for 1 frame.
+ * Idempotent per piece set and safe in SSR/Node environments.
+ */
+export function preloadPieceSet(set: PieceSet, opts?: { force?: boolean }): Promise<void> {
+  const normalized = normalizePieceSet(set);
+  if (!opts?.force && preloadedPieceSets.has(normalized)) {
+    return Promise.resolve();
+  }
+  if (typeof globalThis.Image !== 'function') {
+    return Promise.resolve();
+  }
+
+  preloadedPieceSets.add(normalized);
+  const ImageCtor = globalThis.Image;
+  const inflight: HTMLImageElement[] = [];
+
+  const tasks = PIECE_SVG_CODES.map((code) => {
+    const img = new ImageCtor();
+    inflight.push(img);
+    img.decoding = 'async';
+
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+
+      img.onload = () => {
+        if (typeof img.decode === 'function') {
+          void img
+            .decode()
+            .catch(() => {})
+            .finally(done);
+        } else {
+          done();
+        }
+      };
+      img.onerror = done;
+      img.src = pieceSvgUrl(normalized, code);
+
+      if (img.complete) {
+        if (typeof img.decode === 'function') {
+          void img
+            .decode()
+            .catch(() => {})
+            .finally(done);
+        } else {
+          done();
+        }
+      }
+    });
+  });
+
+  return Promise.all(tasks).then(() => {
+    inflight.length = 0;
+  });
+}
+
+export function getPreloadedPieceSets(): readonly PieceSet[] {
+  return [...preloadedPieceSets];
+}
+
+export function clearPreloadedPieceSets(): void {
+  preloadedPieceSets.clear();
 }
 
 export function getBoardThemeMeta(id: BoardTheme): BoardThemeMeta {

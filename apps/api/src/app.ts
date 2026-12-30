@@ -12,6 +12,7 @@ import { bloodBridge } from './bridge/blood-bridge.js';
 import { duckdb } from './db/duckdb.js';
 import { getDb } from './db/sqlite.js';
 import { maiaService } from './engines/maia-service.js';
+import { stockfishWarmPool } from './engines/uci-session.js';
 import { visionService } from './engines/vision-service.js';
 import {
   ensureDirectories,
@@ -228,6 +229,7 @@ export async function createEscaqueApp(opts: { logger?: boolean } = {}): Promise
       uptimeSec: Math.round((Date.now() - startedAt) / 1000),
       bloodMode: blood.mode,
       duckdbReady: duckdb.isReady(),
+      stockfishWarm: stockfishWarmPool.getStatus().ready,
       engines: {
         stockfish: Boolean(findStockfishBinary()),
         lc0: Boolean(findLc0Binary() && findLc0Weights()),
@@ -295,9 +297,18 @@ export async function createEscaqueApp(opts: { logger?: boolean } = {}): Promise
     });
   }
 
+  app.addHook('onClose', async () => {
+    await stockfishWarmPool.shutdown();
+  });
+
   return app;
 }
 
 export async function shutdownEscaqueServices(): Promise<void> {
-  await Promise.allSettled([bloodBridge.shutdown(), maiaService.shutdown(), duckdb.close()]);
+  await Promise.allSettled([
+    bloodBridge.shutdown(),
+    maiaService.shutdown(),
+    stockfishWarmPool.shutdown(),
+    duckdb.close(),
+  ]);
 }

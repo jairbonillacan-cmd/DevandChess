@@ -3,9 +3,10 @@ import type { EngineConfig, EngineKind, Lc0Status, MaiaVariant } from '@escaque/
 import type { FastifyInstance } from 'fastify';
 import { getDb } from '../db/sqlite.js';
 import { maiaService } from '../engines/maia-service.js';
-import { UciSession } from '../engines/uci-session.js';
+import { stockfishWarmPool, UciSession } from '../engines/uci-session.js';
 import { findLc0Binary, findLc0Weights, findStockfishBinary } from '../paths.js';
 import { sendApiError } from '../utils/http.js';
+import { resolveDefaultStockfishConfig } from '../ws/engine-ws.js';
 
 const BUILTIN_ENGINE_IDS = new Set(['stockfish-19', 'lc0-directml', 'maia3-local']);
 
@@ -171,7 +172,13 @@ export async function registerEngineRoutes(app: FastifyInstance): Promise<void> 
     }
 
     const updated = db.prepare('SELECT * FROM engines WHERE id = ?').get(id)!;
-    return mapEngine(updated);
+    const mapped = mapEngine(updated);
+    if (mapped.kind === 'stockfish') {
+      void stockfishWarmPool
+        .invalidate()
+        .then(() => stockfishWarmPool.warmUp(resolveDefaultStockfishConfig()));
+    }
+    return mapped;
   });
 
   app.delete('/api/engines/:id', async (req, reply) => {

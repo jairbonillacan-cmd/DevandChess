@@ -1,28 +1,30 @@
-import {
-  formatSan,
-  type TournamentMatch,
-  type TournamentParticipant,
-  type TournamentRecord,
-} from '@escaque/shared';
+import { formatSan, type TournamentMatch, type TournamentRecord } from '@escaque/shared';
 import { Chess } from 'chess.js';
 import {
   AlertTriangle,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
   Flag,
   Infinity as InfinityIcon,
   Microscope,
   Play,
-  Plus,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
-  Swords,
-  Trash2,
-  Trophy,
 } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import {
   DuIconSwapButton,
@@ -30,13 +32,16 @@ import {
   DuMatrixThinking,
   DuModal,
   DuPrettyChoice,
-  DuPrettyTabs,
   DuSwitch,
 } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
+
+const LocalTournamentsView = lazy(() =>
+  import('./LocalTournamentsView').then((m) => ({ default: m.LocalTournamentsView }))
+);
 
 type SparringEngine = 'maia3' | 'stockfish' | 'lc0';
 type SkillPresetId = 'casual' | 'club' | 'strong' | 'master' | 'custom';
@@ -56,46 +61,61 @@ const SKILL_TIERS: readonly SkillPreset[] = [
   { id: 'master', labelEn: 'Master', labelEs: 'Maestro', elo: 2200, engine: 'stockfish' },
 ];
 
-const PRESET_POSITIONS = [
+interface QuickOpeningPreset {
+  id: string;
+  eco: string;
+  nameEn: string;
+  nameEs: string;
+  movesEn: string;
+  movesEs: string;
+  fen: string;
+}
+
+const QUICK_OPENINGS: readonly QuickOpeningPreset[] = [
   {
     id: 'start',
-    shortEn: 'Standard',
-    shortEs: 'Estándar',
-    labelEn: 'Standard starting position',
-    labelEs: 'Posición inicial estándar',
+    eco: '',
+    nameEn: 'Standard',
+    nameEs: 'Estándar',
+    movesEn: 'Full game from move 1',
+    movesEs: 'Partida desde jugada 1',
     fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
   },
   {
-    id: 'italiana',
-    shortEn: 'Italian',
-    shortEs: 'Italiana',
-    labelEn: 'Italian Game (after 3…Bc5)',
-    labelEs: 'Apertura Italiana (tras 3…Ac5)',
+    id: 'sicilian',
+    eco: 'B30',
+    nameEn: 'Sicilian',
+    nameEs: 'Siciliana',
+    movesEn: '1. e4 c5 2. Nf3 Nc6',
+    movesEs: '1. e4 c5 2. Cf3 Cc6',
+    fen: 'r1bqkbnr/pp1ppppp/2n5/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
+  },
+  {
+    id: 'italian',
+    eco: 'C50',
+    nameEn: 'Italian',
+    nameEs: 'Italiana',
+    movesEn: '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5',
+    movesEs: '1. e4 e5 2. Cf3 Cc6 3. Ac4 Ac5',
     fen: 'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4',
   },
   {
-    id: 'londres',
-    shortEn: 'London',
-    shortEs: 'Londres',
-    labelEn: 'London System (3.Bf4 Nf6)',
-    labelEs: 'Sistema Londres (3.Af4 Cf6)',
-    fen: 'rnbqkb1r/ppp1pppp/5n2/3p4/3P1B2/8/PPP1PPPP/RN1QKBNR w KQkq - 2 3',
+    id: 'qgd',
+    eco: 'D37',
+    nameEn: "Queen's Gambit",
+    nameEs: 'Gambito de Dama',
+    movesEn: '1. d4 d5 2. c4 e6 3. Nc3 Nf6',
+    movesEs: '1. d4 d5 2. c4 e6 3. Cc3 Cf6',
+    fen: 'rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq - 2 4',
   },
   {
     id: 'carokann',
-    shortEn: 'Caro-Kann',
-    shortEs: 'Caro-Kann',
-    labelEn: 'Caro-Kann Defense (3.Nc3 dxe4)',
-    labelEs: 'Defensa Caro-Kann (3.Cc3 dxe4)',
+    eco: 'B15',
+    nameEn: 'Caro-Kann',
+    nameEs: 'Caro-Kann',
+    movesEn: '1. e4 c6 2. d4 d5 3. Nc3 dxe4',
+    movesEs: '1. e4 c6 2. d4 d5 3. Cc3 dxe4',
     fen: 'rnbqkbnr/pp2pppp/2p5/8/3Pp3/2N5/PPP2PPP/R1BQKBNR w KQkq - 0 4',
-  },
-  {
-    id: 'gdd',
-    shortEn: 'QGD',
-    shortEs: 'GDD',
-    labelEn: "Queen's Gambit Declined (3.Nc3 Nf6)",
-    labelEs: 'Gambito de Dama Declinado (3.Cc3 Cf6)',
-    fen: 'rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq - 2 4',
   },
 ] as const;
 
@@ -106,8 +126,6 @@ const TIME_CONTROLS = [
   { id: '15+10', code: '15+10', tagEn: 'Rapid', tagEs: 'Rápida', baseSec: 900, incSec: 10 },
   { id: 'none', code: '∞', tagEn: 'Unlimited', tagEs: 'Sin límite', baseSec: 0, incSec: 0 },
 ] as const;
-
-const TOURNAMENT_OPPONENT_COUNTS = [3, 5, 7] as const;
 
 const START_PIECE_COUNTS: Record<'q' | 'r' | 'b' | 'n' | 'p', number> = {
   q: 1,
@@ -229,7 +247,6 @@ export function PlayModule() {
   let disposed = false;
   let gameSessionId = 0;
   let moveAbort: AbortController | null = null;
-  let tournamentsAbort: AbortController | null = null;
   let movesScrollEl: HTMLDivElement | undefined;
 
   const cancelMoveRequest = () => {
@@ -238,6 +255,7 @@ export function PlayModule() {
   };
 
   const [tab, setTab] = createSignal<'sparring' | 'tournaments'>('sparring');
+  const [tournamentsCount, setTournamentsCount] = createSignal<number>(0);
 
   // Compact 1-click presets + optional custom engine settings
   const [skillPreset, setSkillPreset] = createSignal<SkillPresetId>('club');
@@ -253,8 +271,8 @@ export function PlayModule() {
 
   // Active game
   const [active, setActive] = createSignal(false);
-  const [fen, setFen] = createSignal<string>(PRESET_POSITIONS[0].fen);
-  const [baseFen, setBaseFen] = createSignal<string>(PRESET_POSITIONS[0].fen);
+  const [fen, setFen] = createSignal<string>(QUICK_OPENINGS[0].fen);
+  const [baseFen, setBaseFen] = createSignal<string>(QUICK_OPENINGS[0].fen);
   const [movesSan, setMovesSan] = createSignal<string[]>([]);
   const [movesUci, setMovesUci] = createSignal<string[]>([]);
   const [lastMove, setLastMove] = createSignal<[string, string] | null>(null);
@@ -286,35 +304,12 @@ export function PlayModule() {
     matchId: string;
     opponentName: string;
   } | null>(null);
-  const [tournaments, setTournaments] = createSignal<TournamentRecord[]>([]);
-  const [newTournName, setNewTournName] = createSignal('DevandChess Cup');
-  const [newTournElo, setNewTournElo] = createSignal(profile()?.estimatedElo ?? 1200);
-  const [newTournOppCount, setNewTournOppCount] = createSignal<number>(3);
-
-  const loadTournaments = async () => {
-    tournamentsAbort?.abort();
-    const ac = new AbortController();
-    tournamentsAbort = ac;
-    try {
-      const res = await apiRequest<{ tournaments: TournamentRecord[] }>('/api/tournaments', {
-        signal: ac.signal,
-      });
-      if (!disposed && !ac.signal.aborted) setTournaments(res.tournaments);
-    } catch (err) {
-      if (!isAbortError(err)) {
-        // ignore offline error
-      }
-    }
-  };
 
   onMount(() => {
-    void loadTournaments();
     onCleanup(() => {
       disposed = true;
       gameSessionId++;
       cancelMoveRequest();
-      tournamentsAbort?.abort();
-      tournamentsAbort = null;
     });
   });
 
@@ -392,7 +387,6 @@ export function PlayModule() {
           pgn,
           gameId: saved.id,
         });
-        await loadTournaments();
         setActiveTournamentMatch(null);
         showToast(tr('Match result saved to tournament table.', 'Resultado guardado en la tabla.'), 'ok');
       }
@@ -459,7 +453,7 @@ export function PlayModule() {
           engine: eng,
           elo,
           nodesLimit: eng === 'lc0' ? lc0Nodes() : undefined,
-          priorMoves: startFen === PRESET_POSITIONS[0].fen ? currentUci : undefined,
+          priorMoves: startFen === QUICK_OPENINGS[0].fen ? currentUci : undefined,
         }),
       });
       if (disposed || ac.signal.aborted || sessionId !== gameSessionId) return;
@@ -505,6 +499,7 @@ export function PlayModule() {
   };
 
   const startSparring = (overrides?: {
+    presetId?: string;
     color?: 'white' | 'black';
     engine?: SparringEngine;
     elo?: number;
@@ -513,7 +508,8 @@ export function PlayModule() {
   }) => {
     cancelMoveRequest();
     const sessionId = ++gameSessionId;
-    const preset = PRESET_POSITIONS.find((p) => p.id === presetId()) ?? PRESET_POSITIONS[0];
+    const chosenPresetId = overrides?.presetId ?? presetId();
+    const preset = QUICK_OPENINGS.find((p) => p.id === chosenPresetId) ?? QUICK_OPENINGS[0];
     const tc = TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? TIME_CONTROLS[3];
     const col = overrides?.color ?? playerColor();
     const eng = overrides?.engine ?? engineKind();
@@ -521,6 +517,7 @@ export function PlayModule() {
     const label =
       overrides?.label ?? (eng === 'maia3' ? 'Maia-3' : eng === 'lc0' ? 'Lc0 GPU' : 'Stockfish 19');
 
+    setPresetId(preset.id);
     setPlayerColor(col);
     setEngineKind(eng);
     setBotElo(elo);
@@ -646,29 +643,14 @@ export function PlayModule() {
     await commitPlayerMove(from, to, promotion);
   };
 
-  const createTournament = async () => {
-    if (!newTournName().trim()) return;
-    await api.post('/api/tournaments', {
-      name: newTournName().trim(),
-      format: 'round_robin',
-      playerElo: newTournElo(),
-      baseElo: newTournElo(),
-      opponentCount: newTournOppCount(),
-      opponentsCount: newTournOppCount(),
-      timeControl: timeControlId(),
-    });
-    await loadTournaments();
-    showToast(tr('Local tournament created.', 'Torneo local creado.'), 'ok');
-  };
-
   const launchTournamentMatch = (tourn: TournamentRecord, m: TournamentMatch) => {
     const humanIsWhite = m.whiteId === 'human';
     const oppId = humanIsWhite ? m.blackId : m.whiteId;
     const opp = tourn.participants.find((p) => p.id === oppId);
     if (!opp) return;
-    setPresetId('start');
     setCoachMode(false);
     startSparring({
+      presetId: 'start',
       color: humanIsWhite ? 'white' : 'black',
       engine: opp.engineKind === 'stockfish' ? 'stockfish' : opp.engineKind === 'lc0' ? 'lc0' : 'maia3',
       elo: opp.elo,
@@ -687,6 +669,7 @@ export function PlayModule() {
   const movePairs = createMemo(() => buildMovePairs(movesSan(), baseFen()));
   const latestPlyIdx = () => movesSan().length - 1;
   const turnChar = () => fen().split(' ')[1];
+  const hasLiveSession = () => active() || movesSan().length > 0 || Boolean(result());
 
   const topIsWhite = () => playerColor() === 'black';
   const topClock = () => (topIsWhite() ? whiteSec() : blackSec());
@@ -703,359 +686,213 @@ export function PlayModule() {
     () => TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? TIME_CONTROLS[3]
   );
 
+  const activeOpening = createMemo(
+    () => QUICK_OPENINGS.find((o) => o.id === presetId()) ?? QUICK_OPENINGS[0]
+  );
+
   const sideOptions = createMemo<ReadonlyArray<{ id: 'white' | 'black'; label: string }>>(() => [
     { id: 'white', label: tr('White', 'Blancas') },
     { id: 'black', label: tr('Black', 'Negras') },
   ]);
 
   return (
-    <div class="space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2.5">
-        <DuPrettyTabs
-          size="sm"
-          ariaLabel={tr('Play modes', 'Modos de juego')}
-          value={tab()}
-          onChange={setTab}
-          options={[
-            {
-              id: 'sparring',
-              label: tr('Quick Game', 'Partida rápida'),
-              icon: () => <Swords class="h-3.5 w-3.5" aria-hidden="true" />,
-            },
-            {
-              id: 'tournaments',
-              label: tr('Local Tournaments', 'Torneos locales'),
-              icon: () => <Trophy class="h-3.5 w-3.5" aria-hidden="true" />,
-              badge: tournaments().length || undefined,
-            },
-          ]}
-        />
+    <div class="space-y-2.5">
+      {/* Whisper-quiet 28px segmented mode strip (ZERO bulky double-deck tab bar!) */}
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <fieldset
+          aria-label={tr('Play modes', 'Modos de juego')}
+          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <button
+            type="button"
+            class="dc-toggle-pill shrink-0 whitespace-nowrap"
+            data-active={tab() === 'sparring' ? 'true' : 'false'}
+            aria-pressed={tab() === 'sparring' ? 'true' : 'false'}
+            onClick={() => setTab('sparring')}
+          >
+            {tr('Quick Game', 'Partida rápida')}
+          </button>
+          <button
+            type="button"
+            class="dc-toggle-pill shrink-0 whitespace-nowrap"
+            data-active={tab() === 'tournaments' ? 'true' : 'false'}
+            aria-pressed={tab() === 'tournaments' ? 'true' : 'false'}
+            onPointerOver={() => void LocalTournamentsView.preload()}
+            onFocus={() => void LocalTournamentsView.preload()}
+            onClick={() => setTab('tournaments')}
+          >
+            <span>{tr('Local Tournaments', 'Torneos locales')}</span>
+            <Show when={tournamentsCount() > 0}>
+              <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-surface)] text-[var(--text-secondary)] tabular-nums">
+                {tournamentsCount()}
+              </span>
+            </Show>
+          </button>
+        </fieldset>
+
+        <Show when={tab() === 'sparring' && hasLiveSession()}>
+          <span class="text-[12px] text-[var(--text-muted)] tabular-nums">
+            {lang() === 'es' ? activeOpening().nameEs : activeOpening().nameEn}
+            <Show when={activeOpening().eco}>{` · ${activeOpening().eco}`}</Show>
+          </span>
+        </Show>
       </div>
 
       <Show
         when={tab() === 'sparring'}
         fallback={
-          /* LOCAL TOURNAMENTS — TONAL ELEVATION */
-          <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 lg:col-span-4">
-              <h3 class="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] m-0">
-                {tr('New Round-Robin Tournament', 'Nuevo torneo local')}
-              </h3>
-
-              <div class="space-y-1.5">
-                <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="tourn-name">
-                  {tr('Tournament name', 'Nombre del torneo')}
-                </label>
-                <input
-                  id="tourn-name"
-                  type="text"
-                  autocomplete="off"
-                  value={newTournName()}
-                  onInput={(e) => setNewTournName(e.currentTarget.value)}
-                  class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none transition-[box-shadow]"
-                />
-              </div>
-
-              <div class="grid grid-cols-2 gap-3">
-                <div class="space-y-1.5">
-                  <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="tourn-elo">
-                    {tr('Average Elo', 'ELO promedio')}
-                  </label>
-                  <input
-                    id="tourn-elo"
-                    type="number"
-                    step={50}
-                    value={newTournElo()}
-                    onInput={(e) => setNewTournElo(Number(e.currentTarget.value))}
-                    class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] tabular-nums border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none transition-[box-shadow]"
-                  />
-                </div>
-                <div class="space-y-1.5">
-                  <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
-                    {tr('Opponents', 'Rivales')}
-                  </span>
-                  <fieldset
-                    aria-label={tr('Number of opponents', 'Número de rivales')}
-                    class="grid grid-cols-3 gap-1 rounded-[9px] bg-[var(--bg-elevated)] p-0.5 h-9 border-0 m-0 min-w-0"
-                  >
-                    <For each={TOURNAMENT_OPPONENT_COUNTS}>
-                      {(cnt) => {
-                        const isSelected = () => newTournOppCount() === cnt;
-                        return (
-                          <button
-                            type="button"
-                            aria-pressed={isSelected() ? 'true' : 'false'}
-                            onClick={() => setNewTournOppCount(cnt)}
-                            class={`rounded-[7px] text-[12.5px] font-medium tabular-nums cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                              isSelected()
-                                ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                                : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            {cnt}
-                          </button>
-                        );
-                      }}
-                    </For>
-                  </fieldset>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void createTournament()}
-                class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] px-4 text-[13px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
-                style={{
-                  background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                  color: 'var(--md-sys-color-on-primary)',
-                }}
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                aria-busy="true"
+                class="grid grid-cols-1 gap-4 lg:grid-cols-12"
+                aria-label={tr('Loading tournaments…', 'Cargando torneos…')}
               >
-                <Plus class="h-4 w-4" aria-hidden="true" />
-                <span>{tr('Create Tournament', 'Crear torneo')}</span>
-              </button>
-            </div>
-
-            <div class="space-y-3 lg:col-span-8">
-              <Show
-                when={tournaments().length > 0}
-                fallback={
-                  <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-8 text-center">
-                    <span class="text-[13px] text-[var(--text-muted)]">
-                      {tr(
-                        'No local tournaments yet. Create one on the left to play rounds.',
-                        'Aún no hay torneos locales. Crea uno a la izquierda para empezar.'
-                      )}
-                    </span>
-                  </div>
-                }
-              >
-                <For each={tournaments()}>
-                  {(tourn) => {
-                    const sorted = () => [...tourn.participants].sort((a, b) => b.points - a.points);
-                    const myNextMatch = () =>
-                      tourn.matches.find(
-                        (m) => m.result === '*' && (m.whiteId === 'human' || m.blackId === 'human')
-                      );
-                    const nameOf = (id: string) => tourn.participants.find((p) => p.id === id)?.name ?? id;
-
-                    return (
-                      <div
-                        class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3"
-                        style={{
-                          'content-visibility': 'auto',
-                          'contain-intrinsic-size': 'auto 220px',
-                        }}
-                      >
-                        <div class="flex flex-wrap items-center justify-between gap-2">
-                          <div class="min-w-0">
-                            <h4 class="text-[14px] font-semibold text-[var(--text-primary)] truncate m-0">
-                              {tourn.name}
-                            </h4>
-                            <p class="text-[12px] text-[var(--text-muted)] mt-0.5 tabular-nums m-0">
-                              {tr('Round', 'Ronda')} {tourn.currentRound}/{tourn.totalRounds} ·{' '}
-                              {tourn.timeControl} ·{' '}
-                              {tourn.status === 'completed'
-                                ? tr('Completed', 'Finalizado')
-                                : tr('In progress', 'En curso')}
-                            </p>
-                          </div>
-                          <div class="flex items-center gap-2">
-                            <Show when={myNextMatch()}>
-                              {(match) => (
-                                <button
-                                  type="button"
-                                  onClick={() => launchTournamentMatch(tourn, match())}
-                                  class="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
-                                  style={{
-                                    background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                                    color: 'var(--md-sys-color-on-primary)',
-                                  }}
-                                >
-                                  <Swords class="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>
-                                    {tr('Round', 'Ronda')} {match().round}: {nameOf(match().whiteId)} vs{' '}
-                                    {nameOf(match().blackId)}
-                                  </span>
-                                </button>
-                              )}
-                            </Show>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await api.delete(`/api/tournaments/${tourn.id}`);
-                                await loadTournaments();
-                              }}
-                              class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-muted)] hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)] transition-[background-color,color,transform] duration-150 active:scale-[0.96] cursor-pointer"
-                              aria-label={tr('Delete tournament', 'Eliminar torneo')}
-                            >
-                              <Trash2 class="h-4 w-4" aria-hidden="true" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div class="du-table-wrap rounded-[10px]" style={{ 'max-block-size': 'none' }}>
-                          <table class="du-table tabular-nums">
-                            <thead>
-                              <tr>
-                                <th>#</th>
-                                <th>{tr('Player', 'Jugador')}</th>
-                                <th>Elo</th>
-                                <th>{tr('Style', 'Estilo')}</th>
-                                <th style={{ 'text-align': 'end' }}>{tr('W/D/L', 'V/E/D')}</th>
-                                <th style={{ 'text-align': 'end' }}>{tr('Pts', 'Pts')}</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              <For each={sorted()}>
-                                {(p: TournamentParticipant, idx) => (
-                                  <tr aria-selected={p.isHuman ? 'true' : undefined}>
-                                    <td>{idx() + 1}</td>
-                                    <th class={p.isHuman ? 'primary-text' : ''}>{p.name}</th>
-                                    <td>{p.elo}</td>
-                                    <td class="on-surface-variant-text">{p.style}</td>
-                                    <td style={{ 'text-align': 'end' }}>
-                                      {p.wins}/{p.draws}/{p.losses}
-                                    </td>
-                                    <td style={{ 'text-align': 'end', 'font-weight': '700' }}>{p.points}</td>
-                                  </tr>
-                                )}
-                              </For>
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    );
-                  }}
-                </For>
-              </Show>
-            </div>
-          </div>
+                <div class="rounded-[14px] bg-[var(--bg-surface)] h-64 opacity-70 lg:col-span-4" />
+                <div class="rounded-[14px] bg-[var(--bg-surface)] h-64 opacity-55 lg:col-span-8" />
+              </div>
+            }
+          >
+            <LocalTournamentsView
+              timeControlId={timeControlId()}
+              onLaunchMatch={launchTournamentMatch}
+              onCountChange={setTournamentsCount}
+            />
+          </Suspense>
         }
       >
-        {/* QUICK GAME — BOARD + FULL-HEIGHT ALIGNED COMPANION RAIL */}
+        {/* QUICK GAME — LUSH 600px BOARD + USEFUL RIGHT RAIL (ZERO EMPTY BLACK PLACEHOLDER!) */}
         <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-          {/* Left column: Opponent strip + Board + Player strip */}
-          <div class="flex flex-col items-center gap-2 xl:col-span-7">
-            {/* Top Opponent Bar */}
-            <div class="flex w-full max-w-[540px] items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] px-3.5 py-2">
-              <div class="flex min-w-0 items-center gap-2">
-                <span
-                  class="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[var(--border-strong)]"
-                  style={{ background: topIsWhite() ? '#f4f2ec' : '#23262c' }}
-                  aria-hidden="true"
-                />
-                <span class="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                  {botLabel()}
-                </span>
-                <span class="rounded-[6px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] tabular-nums shrink-0">
-                  {engineKind() === 'lc0' ? `${lc0Nodes()} ${tr('nodes', 'nodos')}` : `${botElo()} Elo`}
-                </span>
-                <Show when={topCaptured()}>
+          {/* Left column: Opponent strip + Lush Chessboard + Player strip */}
+          <div class="flex flex-col items-center xl:col-span-7">
+            <div
+              class="flex w-full flex-col gap-2"
+              style={{ 'max-width': 'min(calc(100dvh - 180px), 600px)' }}
+            >
+              {/* Top Opponent Bar */}
+              <div class="flex w-full items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-3.5 py-2">
+                <div class="flex min-w-0 items-center gap-2">
                   <span
-                    class="hidden sm:inline-flex items-center gap-1 text-[13px] leading-none tracking-[-0.08em] text-[var(--text-secondary)]"
-                    title={tr('Captured pieces', 'Piezas capturadas')}
-                  >
-                    <span>{topCaptured()}</span>
-                    <Show when={topAdv() > 0}>
-                      <span class="ml-0.5 text-[11px] font-semibold tracking-normal text-[var(--text-muted)] tabular-nums">
-                        +{topAdv()}
-                      </span>
-                    </Show>
+                    class="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[var(--border-strong)]"
+                    style={{ background: topIsWhite() ? '#f4f2ec' : '#23262c' }}
+                    aria-hidden="true"
+                  />
+                  <span class="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                    {botLabel()}
                   </span>
-                </Show>
-                <Show when={thinking()}>
-                  <DuMatrixThinking label={tr('Thinking…', 'Pensando…')} />
-                </Show>
-              </div>
-              <Show when={timeControlId() !== 'none'}>
-                <span
-                  class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
-                    topTurn()
-                      ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                  }`}
-                  style={{ 'font-family': 'var(--app-mono-font)' }}
-                >
-                  {formatClock(topClock())}
-                </span>
-              </Show>
-            </div>
-
-            <ChessboardSolid
-              fen={fen()}
-              orientation={playerColor()}
-              interactive={active() && !thinking() && !result() && !coachAlert()}
-              movableColor={playerColor()}
-              lastMove={lastMove()}
-              arrows={hintArrows()}
-              onMove={(f, t, p) => void handleBoardMove(f, t, p)}
-              maxWidth={540}
-            />
-
-            {/* Bottom Player Bar */}
-            <div class="flex w-full max-w-[540px] items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] px-3.5 py-2">
-              <div class="flex min-w-0 items-center gap-2">
-                <span
-                  class="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[var(--border-strong)]"
-                  style={{ background: topIsWhite() ? '#23262c' : '#f4f2ec' }}
-                  aria-hidden="true"
-                />
-                <span class="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                  {localizedPlayerName(profile()?.displayName)}
-                </span>
-                <Show when={coachMode()}>
-                  <span
-                    class="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium shrink-0"
-                    style={{
-                      background: 'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))',
-                      color: 'var(--state-good)',
-                    }}
-                  >
-                    <ShieldCheck class="h-3 w-3" aria-hidden="true" />
-                    <span>{tr('Coach', 'Coach')}</span>
+                  <span class="rounded-[6px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] tabular-nums shrink-0">
+                    {engineKind() === 'lc0' ? `${lc0Nodes()} ${tr('nodes', 'nodos')}` : `${botElo()} Elo`}
                   </span>
-                </Show>
-                <Show when={bottomCaptured()}>
+                  <Show when={topCaptured()}>
+                    <span
+                      class="hidden sm:inline-flex items-center gap-1 text-[13px] leading-none tracking-[-0.08em] text-[var(--text-secondary)]"
+                      title={tr('Captured pieces', 'Piezas capturadas')}
+                    >
+                      <span>{topCaptured()}</span>
+                      <Show when={topAdv() > 0}>
+                        <span class="ml-0.5 text-[11px] font-semibold tracking-normal text-[var(--text-muted)] tabular-nums">
+                          +{topAdv()}
+                        </span>
+                      </Show>
+                    </span>
+                  </Show>
+                  <Show when={thinking()}>
+                    <DuMatrixThinking label={tr('Thinking…', 'Pensando…')} />
+                  </Show>
+                </div>
+                <Show when={timeControlId() !== 'none'}>
                   <span
-                    class="hidden sm:inline-flex items-center gap-1 text-[13px] leading-none tracking-[-0.08em] text-[var(--text-secondary)]"
-                    title={tr('Captured pieces', 'Piezas capturadas')}
+                    class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
+                      topTurn()
+                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                    }`}
+                    style={{ 'font-family': 'var(--app-mono-font)' }}
                   >
-                    <span>{bottomCaptured()}</span>
-                    <Show when={bottomAdv() > 0}>
-                      <span class="ml-0.5 text-[11px] font-semibold tracking-normal text-[var(--text-muted)] tabular-nums">
-                        +{bottomAdv()}
-                      </span>
-                    </Show>
+                    {formatClock(topClock())}
                   </span>
                 </Show>
               </div>
-              <Show when={timeControlId() !== 'none'}>
-                <span
-                  class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
-                    bottomTurn()
-                      ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                  }`}
-                  style={{ 'font-family': 'var(--app-mono-font)' }}
-                >
-                  {formatClock(bottomClock())}
-                </span>
-              </Show>
+
+              <ChessboardSolid
+                fen={fen()}
+                orientation={playerColor()}
+                interactive={active() && !thinking() && !result() && !coachAlert()}
+                movableColor={playerColor()}
+                lastMove={lastMove()}
+                arrows={hintArrows()}
+                onMove={(f, t, p) => void handleBoardMove(f, t, p)}
+                maxWidth={600}
+              />
+
+              {/* Bottom Player Bar */}
+              <div class="flex w-full items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-3.5 py-2">
+                <div class="flex min-w-0 items-center gap-2">
+                  <span
+                    class="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[var(--border-strong)]"
+                    style={{ background: topIsWhite() ? '#23262c' : '#f4f2ec' }}
+                    aria-hidden="true"
+                  />
+                  <span class="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                    {localizedPlayerName(profile()?.displayName)}
+                  </span>
+                  <Show when={coachMode()}>
+                    <span
+                      class="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium shrink-0"
+                      style={{
+                        background: 'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))',
+                        color: 'var(--state-good)',
+                      }}
+                    >
+                      <ShieldCheck class="h-3 w-3" aria-hidden="true" />
+                      <span>{tr('Coach', 'Coach')}</span>
+                    </span>
+                  </Show>
+                  <Show when={bottomCaptured()}>
+                    <span
+                      class="hidden sm:inline-flex items-center gap-1 text-[13px] leading-none tracking-[-0.08em] text-[var(--text-secondary)]"
+                      title={tr('Captured pieces', 'Piezas capturadas')}
+                    >
+                      <span>{bottomCaptured()}</span>
+                      <Show when={bottomAdv() > 0}>
+                        <span class="ml-0.5 text-[11px] font-semibold tracking-normal text-[var(--text-muted)] tabular-nums">
+                          +{bottomAdv()}
+                        </span>
+                      </Show>
+                    </span>
+                  </Show>
+                </div>
+                <Show when={timeControlId() !== 'none'}>
+                  <span
+                    class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
+                      bottomTurn()
+                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                    }`}
+                    style={{ 'font-family': 'var(--app-mono-font)' }}
+                  >
+                    {formatClock(bottomClock())}
+                  </span>
+                </Show>
+              </div>
             </div>
           </div>
 
-          {/* Right column: Full-height aligned companion rail matching board + strips (~636px) */}
-          <div class="flex flex-col gap-3 xl:col-span-5 xl:h-[636px] xl:max-h-[calc(100dvh-132px)]">
-            {/* Collapsible Setup Surface */}
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-3.5 space-y-3 shrink-0">
+          {/* Right column: Pre-game = Setup + Quick Opening Starter; Live = Active Controls + Material + Coach + Move List */}
+          <div
+            class={`flex flex-col gap-3 xl:col-span-5 ${
+              hasLiveSession() ? 'xl:h-[min(calc(100dvh-116px),692px)]' : ''
+            }`}
+          >
+            {/* Collapsible Match Setup Surface */}
+            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5 space-y-3 shrink-0">
               <div class="flex items-center justify-between gap-2">
-                <div class="flex min-w-0 items-center gap-2">
-                  <span class="text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
-                    {active() && !setupOpen()
-                      ? `${botLabel()} · ${engineKind() === 'lc0' ? `${lc0Nodes()}n` : `${botElo()} Elo`} · ${selectedTimeControl().code}`
-                      : tr('Match Setup', 'Configurar partida')}
-                  </span>
-                </div>
+                <span class="text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)] truncate">
+                  {active() && !setupOpen()
+                    ? `${botLabel()} · ${engineKind() === 'lc0' ? `${lc0Nodes()}n` : `${botElo()} Elo`} · ${selectedTimeControl().code}`
+                    : tr('Match Setup', 'Configurar partida')}
+                </span>
 
                 <div class="flex items-center gap-1.5 shrink-0">
                   <Show when={setupOpen()}>
@@ -1073,7 +910,7 @@ export function PlayModule() {
                       <span>{tr('Custom', 'A medida')}</span>
                     </button>
                   </Show>
-                  <Show when={active() || movesSan().length > 0}>
+                  <Show when={hasLiveSession()}>
                     <button
                       type="button"
                       onClick={() => setSetupOpen((open) => !open)}
@@ -1128,7 +965,7 @@ export function PlayModule() {
                   </div>
                 }
               >
-                {/* Opponent Skill Tiers — Smooth Tonal Tiles (zero wireframe cage!) */}
+                {/* Opponent Skill Tiers — Smooth Tonal Tiles */}
                 <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                   <For each={SKILL_TIERS}>
                     {(preset) => {
@@ -1156,7 +993,7 @@ export function PlayModule() {
                   </For>
                 </div>
 
-                {/* Optional Custom Engine & Starting Position */}
+                {/* Optional Custom Engine & Strength */}
                 <Show when={skillPreset() === 'custom'}>
                   <div class="space-y-2.5 rounded-[10px] bg-[var(--bg-elevated)] p-3">
                     <DuPrettyChoice
@@ -1198,41 +1035,10 @@ export function PlayModule() {
                         onChange={setBotElo}
                       />
                     </Show>
-
-                    <div class="space-y-1.5">
-                      <span class="block text-[11px] font-medium text-[var(--text-secondary)]">
-                        {tr('Starting position', 'Posición inicial')}
-                      </span>
-                      <fieldset
-                        aria-label={tr('Starting position', 'Posición inicial')}
-                        class="flex flex-wrap gap-1 border-0 m-0 p-0 min-w-0"
-                      >
-                        <For each={PRESET_POSITIONS}>
-                          {(p) => {
-                            const selected = () => presetId() === p.id;
-                            return (
-                              <button
-                                type="button"
-                                title={lang() === 'es' ? p.labelEs : p.labelEn}
-                                aria-pressed={selected() ? 'true' : 'false'}
-                                onClick={() => setPresetId(p.id)}
-                                class={`h-7 rounded-[7px] px-2.5 text-[11.5px] font-medium cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                                  selected()
-                                    ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--accent)]'
-                                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                                }`}
-                              >
-                                {lang() === 'es' ? p.shortEs : p.shortEn}
-                              </button>
-                            );
-                          }}
-                        </For>
-                      </fieldset>
-                    </div>
                   </div>
                 </Show>
 
-                {/* Time Control Segmented Chips (Zero Native <select>!) */}
+                {/* Time Control Segmented Chips */}
                 <div class="space-y-1.5">
                   <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
                     {tr('Time control', 'Ritmo de juego')}
@@ -1351,237 +1157,327 @@ export function PlayModule() {
               </Show>
             </div>
 
-            {/* Coach Blunder Warning (inline when triggered) */}
-            <Show when={coachAlert()}>
-              {(alert) => (
-                <div
-                  class="rounded-[12px] p-3.5 space-y-2.5 shrink-0"
-                  style={{
-                    background: 'color-mix(in oklab, var(--state-warn) 10%, var(--bg-surface))',
-                    'box-shadow': '0 0 0 1px color-mix(in oklab, var(--state-warn) 32%, transparent) inset',
-                  }}
-                  aria-live="polite"
-                >
-                  <div class="flex items-start gap-2.5">
-                    <AlertTriangle
-                      class="mt-0.5 h-4 w-4 shrink-0"
-                      style={{ color: 'var(--state-warn)' }}
-                      aria-hidden="true"
-                    />
-                    <div class="min-w-0">
-                      <div class="text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums">
-                        {tr(`Coach Hint (−${alert().cpDrop} cp)`, `Aviso Coach (−${alert().cpDrop} cp)`)}
-                      </div>
-                      <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 m-0">{alert().advice}</p>
-                    </div>
-                  </div>
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCoachAlert(null);
-                        setHintArrows([]);
-                      }}
-                      class="inline-flex h-7 items-center rounded-[7px] px-2.5 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
-                      style={{
-                        background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                        color: 'var(--md-sys-color-on-primary)',
-                      }}
-                    >
-                      {tr('Take back', 'Reconsiderar')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const best = alert().bestMoveUci;
-                        if (best.length >= 4) {
-                          setHintArrows([{ from: best.slice(0, 2), to: best.slice(2, 4), brush: 'green' }]);
-                        }
-                        showToast(
-                          tr(
-                            `Suggested move: ${formatSan(alert().bestMoveSan, notation())}`,
-                            `Pista: revisa ${formatSan(alert().bestMoveSan, notation())}`
-                          ),
-                          'info'
-                        );
-                      }}
-                      class="inline-flex h-7 items-center rounded-[7px] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
-                    >
-                      {tr('Show hint', 'Ver pista')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void commitPlayerMove(alert().from, alert().to, alert().promotion)}
-                      class="inline-flex h-7 items-center rounded-[7px] bg-transparent px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-[background-color,color]"
-                    >
-                      {tr('Play anyway', 'Jugar igual')}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </Show>
-
-            {/* Game Result Summary Banner */}
-            <Show when={result()}>
-              {(res) => (
-                <div
-                  class="rounded-[12px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--dc-active-border)] p-3.5 space-y-2.5 shrink-0"
-                  aria-live="polite"
-                >
-                  <div class="text-[13px] font-semibold text-[var(--text-primary)] tabular-nums">
-                    {tr('Game over:', 'Partida finalizada:')} {res()} · {resultReason()}
-                  </div>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openInAnalysis({
-                          pgn: currentPgn(),
-                          gameId: savedGameId() ?? undefined,
-                          title: `vs ${botLabel()}`,
-                          autoReview: true,
-                        })
-                      }
-                      class="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
-                      style={{
-                        background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                        color: 'var(--md-sys-color-on-primary)',
-                      }}
-                    >
-                      <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{tr('Analyze Game', 'Analizar partida')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => startSparring()}
-                      class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
-                    >
-                      <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{tr('Rematch', 'Revancha')}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </Show>
-
-            {/* Full-Height Live Move List (2-Column Algebraic) + Coach Status */}
-            <div class="flex flex-1 min-h-[180px] flex-col overflow-hidden rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)]">
-              <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[var(--border-hairline)] shrink-0">
-                <div class="flex items-center gap-2">
-                  <span class="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                    {tr('Move List', 'Planilla de jugadas')}
-                  </span>
-                  <Show when={movesSan().length > 0}>
-                    <span class="rounded-[6px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
-                      {Math.ceil(movesSan().length / 2)} {tr('moves', 'jug.')}
+            {/* BEFORE GAME STARTS -> Calm 1-Click Quick Opening Starter (ZERO empty placeholder box!) */}
+            <Show
+              when={hasLiveSession()}
+              fallback={
+                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] overflow-hidden">
+                  <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[var(--border-subtle)]">
+                    <span class="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      {tr('Quick Opening Starter', 'Inicio rápido por apertura')}
                     </span>
-                  </Show>
-                </div>
-
-                <Show when={movesSan().length > 0}>
-                  <div class="flex items-center gap-1">
-                    <DuIconSwapButton
-                      icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
-                      label="PGN"
-                      swappedLabel={tr('Copied', 'Copiado')}
-                      title={tr('Copy PGN', 'Copiar PGN')}
-                      class="inline-flex h-7 items-center gap-1 rounded-[7px] bg-transparent px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(currentPgn());
-                        } catch {
-                          // ignore clipboard permission error
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openInAnalysis({
-                          pgn: currentPgn(),
-                          gameId: savedGameId() ?? undefined,
-                          title: `vs ${botLabel()}`,
-                          newTab: true,
-                        })
-                      }
-                      class="inline-flex h-7 items-center gap-1 rounded-[7px] bg-transparent px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                    >
-                      <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{tr('Analyze', 'Analizar')}</span>
-                    </button>
+                    <span class="text-[11px] text-[var(--text-muted)]">
+                      {tr('1-click play', '1 clic para jugar')}
+                    </span>
                   </div>
-                </Show>
-              </div>
-
-              <div ref={movesScrollEl} class="flex-1 min-h-0 overflow-y-auto px-2 py-2">
-                <Show
-                  when={movePairs().length > 0}
-                  fallback={
-                    <div class="flex h-full flex-col items-center justify-center gap-1.5 px-4 py-6 text-center">
-                      <span class="text-[12.5px] font-medium text-[var(--text-secondary)]">
-                        {active()
-                          ? tr(
-                              'Your move — drag or click pieces on the board.',
-                              'Tu turno — mueve una pieza en el tablero.'
-                            )
-                          : tr('Ready to play', 'Listo para jugar')}
-                      </span>
-                      <span class="text-[11.5px] text-[var(--text-muted)]">
-                        {active()
-                          ? coachMode()
-                            ? tr(
-                                'Coach watches quietly for major blunders.',
-                                'El Coach vigila discretamente errores graves.'
-                              )
-                            : tr(
-                                'Moves will appear here in algebraic notation.',
-                                'Las jugadas aparecerán aquí.'
-                              )
-                          : tr(
-                              'Pick an opponent tier and time control above, then press Start Game.',
-                              'Elige nivel y ritmo arriba, y pulsa Iniciar partida.'
-                            )}
-                      </span>
-                    </div>
-                  }
-                >
-                  <div class="space-y-0.5">
-                    <For each={movePairs()}>
-                      {(row) => (
-                        <div class="grid grid-cols-[34px_1fr_1fr] items-center gap-1 rounded-[7px] px-2 py-1 text-[12.5px] tabular-nums odd:bg-[var(--bg-elevated)]/45">
-                          <span
-                            class="text-[11.5px] text-[var(--text-muted)] select-none"
-                            style={{ 'font-family': 'var(--app-mono-font)' }}
-                          >
-                            {row.moveNumber}.
+                  <div class="divide-y divide-[var(--border-subtle)]">
+                    <For each={QUICK_OPENINGS}>
+                      {(opening) => (
+                        <button
+                          type="button"
+                          onClick={() => startSparring({ presetId: opening.id })}
+                          class="group flex w-full items-center justify-between gap-3 bg-transparent px-3.5 py-2.5 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--dc-row-hover)] active:scale-[0.99] cursor-pointer border-0"
+                        >
+                          <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2">
+                              <span class="text-[13px] font-medium text-[var(--text-primary)]">
+                                {lang() === 'es' ? opening.nameEs : opening.nameEn}
+                              </span>
+                              <Show when={opening.eco}>
+                                <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                                  {opening.eco}
+                                </span>
+                              </Show>
+                            </div>
+                            <div
+                              class="truncate text-[11.5px] text-[var(--text-muted)] mt-0.5"
+                              style={{
+                                'font-family': opening.eco ? 'var(--app-mono-font)' : undefined,
+                              }}
+                            >
+                              {lang() === 'es' ? opening.movesEs : opening.movesEn}
+                            </div>
+                          </div>
+                          <span class="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--bg-elevated)] px-2 text-[11.5px] font-medium text-[var(--text-secondary)] group-hover:bg-[var(--dc-active-bg)] group-hover:text-[var(--text-primary)] transition-colors shrink-0">
+                            <span>{tr('Play', 'Jugar')}</span>
+                            <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
                           </span>
-                          <span
-                            class={`rounded-[5px] px-1.5 py-0.5 ${
-                              row.white?.idx === latestPlyIdx()
-                                ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] font-semibold'
-                                : 'text-[var(--text-primary)]'
-                            }`}
-                            style={{ 'font-family': 'var(--app-mono-font)' }}
-                          >
-                            {row.white ? formatSan(row.white.san, notation()) : '…'}
-                          </span>
-                          <span
-                            class={`rounded-[5px] px-1.5 py-0.5 ${
-                              row.black?.idx === latestPlyIdx()
-                                ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] font-semibold'
-                                : 'text-[var(--text-primary)]'
-                            }`}
-                            style={{ 'font-family': 'var(--app-mono-font)' }}
-                          >
-                            {row.black ? formatSan(row.black.san, notation()) : ''}
-                          </span>
-                        </div>
+                        </button>
                       )}
                     </For>
                   </div>
+                </div>
+              }
+            >
+              {/* ONCE GAME STARTS -> Coach Feed + Result + Captured Material + Live Move List */}
+              <Show when={coachAlert()}>
+                {(alert) => (
+                  <div
+                    class="rounded-[12px] p-3.5 space-y-2.5 shrink-0"
+                    style={{
+                      background: 'color-mix(in oklab, var(--state-warn) 10%, var(--bg-surface))',
+                      'box-shadow': '0 0 0 1px color-mix(in oklab, var(--state-warn) 32%, transparent) inset',
+                    }}
+                    aria-live="polite"
+                  >
+                    <div class="flex items-start gap-2.5">
+                      <AlertTriangle
+                        class="mt-0.5 h-4 w-4 shrink-0"
+                        style={{ color: 'var(--state-warn)' }}
+                        aria-hidden="true"
+                      />
+                      <div class="min-w-0">
+                        <div class="text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums">
+                          {tr(`Coach Hint (−${alert().cpDrop} cp)`, `Aviso Coach (−${alert().cpDrop} cp)`)}
+                        </div>
+                        <p class="text-[12px] text-[var(--text-secondary)] mt-0.5 m-0">{alert().advice}</p>
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCoachAlert(null);
+                          setHintArrows([]);
+                        }}
+                        class="inline-flex h-7 items-center rounded-[7px] px-2.5 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
+                        style={{
+                          background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                          color: 'var(--md-sys-color-on-primary)',
+                        }}
+                      >
+                        {tr('Take back', 'Reconsiderar')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const best = alert().bestMoveUci;
+                          if (best.length >= 4) {
+                            setHintArrows([{ from: best.slice(0, 2), to: best.slice(2, 4), brush: 'green' }]);
+                          }
+                          showToast(
+                            tr(
+                              `Suggested move: ${formatSan(alert().bestMoveSan, notation())}`,
+                              `Pista: revisa ${formatSan(alert().bestMoveSan, notation())}`
+                            ),
+                            'info'
+                          );
+                        }}
+                        class="inline-flex h-7 items-center rounded-[7px] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
+                      >
+                        {tr('Show hint', 'Ver pista')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void commitPlayerMove(alert().from, alert().to, alert().promotion)}
+                        class="inline-flex h-7 items-center rounded-[7px] bg-transparent px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-[background-color,color]"
+                      >
+                        {tr('Play anyway', 'Jugar igual')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </Show>
+
+              <Show when={result()}>
+                {(res) => (
+                  <div
+                    class="rounded-[12px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--dc-active-border)] p-3.5 space-y-2.5 shrink-0"
+                    aria-live="polite"
+                  >
+                    <div class="text-[13px] font-semibold text-[var(--text-primary)] tabular-nums">
+                      {tr('Game over:', 'Partida finalizada:')} {res()} · {resultReason()}
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openInAnalysis({
+                            pgn: currentPgn(),
+                            gameId: savedGameId() ?? undefined,
+                            title: `vs ${botLabel()}`,
+                            autoReview: true,
+                          })
+                        }
+                        class="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 active:scale-[0.97]"
+                        style={{
+                          background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
+                          color: 'var(--md-sys-color-on-primary)',
+                        }}
+                      >
+                        <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{tr('Analyze Game', 'Analizar partida')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startSparring()}
+                        class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.97]"
+                      >
+                        <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{tr('Rematch', 'Revancha')}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </Show>
+
+              {/* Unified Live Move List + Captured Material + Quiet Coach Feed */}
+              <div class="flex flex-1 min-h-[200px] flex-col overflow-hidden rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)]">
+                <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[var(--border-subtle)] shrink-0">
+                  <div class="flex items-center gap-2">
+                    <span class="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                      {tr('Move List', 'Planilla de jugadas')}
+                    </span>
+                    <Show when={movesSan().length > 0}>
+                      <span class="rounded-[6px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
+                        {Math.ceil(movesSan().length / 2)} {tr('moves', 'jug.')}
+                      </span>
+                    </Show>
+                  </div>
+
+                  <Show when={movesSan().length > 0}>
+                    <div class="flex items-center gap-1">
+                      <DuIconSwapButton
+                        icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
+                        label="PGN"
+                        swappedLabel={tr('Copied', 'Copiado')}
+                        title={tr('Copy PGN', 'Copiar PGN')}
+                        class="inline-flex h-7 items-center gap-1 rounded-[7px] bg-transparent px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(currentPgn());
+                          } catch {
+                            // ignore clipboard permission error
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openInAnalysis({
+                            pgn: currentPgn(),
+                            gameId: savedGameId() ?? undefined,
+                            title: `vs ${botLabel()}`,
+                            newTab: true,
+                          })
+                        }
+                        class="inline-flex h-7 items-center gap-1 rounded-[7px] bg-transparent px-2 text-[11.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                      >
+                        <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{tr('Analyze', 'Analizar')}</span>
+                      </button>
+                    </div>
+                  </Show>
+                </div>
+
+                {/* Captured Material Summary Bar (appears as soon as pieces are traded) */}
+                <Show when={material().capturedByWhite || material().capturedByBlack}>
+                  <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 text-[12px] text-[var(--text-secondary)] shrink-0">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span
+                        class="inline-block h-2 w-2 rounded-full ring-1 ring-[var(--border-strong)] shrink-0"
+                        style={{ background: '#f4f2ec' }}
+                        aria-hidden="true"
+                      />
+                      <span class="tracking-[-0.06em] truncate">{material().capturedByWhite || '—'}</span>
+                      <Show when={material().whiteAdvantage > 0}>
+                        <span class="text-[11px] font-semibold text-[var(--text-primary)] tabular-nums">
+                          +{material().whiteAdvantage}
+                        </span>
+                      </Show>
+                    </div>
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span
+                        class="inline-block h-2 w-2 rounded-full ring-1 ring-[var(--border-strong)] shrink-0"
+                        style={{ background: '#23262c' }}
+                        aria-hidden="true"
+                      />
+                      <span class="tracking-[-0.06em] truncate">{material().capturedByBlack || '—'}</span>
+                      <Show when={material().whiteAdvantage < 0}>
+                        <span class="text-[11px] font-semibold text-[var(--text-primary)] tabular-nums">
+                          +{Math.abs(material().whiteAdvantage)}
+                        </span>
+                      </Show>
+                    </div>
+                  </div>
+                </Show>
+
+                <div ref={movesScrollEl} class="flex-1 min-h-0 overflow-y-auto px-2 py-2">
+                  <Show
+                    when={movePairs().length > 0}
+                    fallback={
+                      <div class="flex items-center justify-between gap-2 px-2 py-2 text-[12px] text-[var(--text-secondary)]">
+                        <span>
+                          {thinking()
+                            ? tr('Opponent is playing the opening move…', 'El rival está respondiendo…')
+                            : tr(
+                                'Your move — drag or click a piece on the board.',
+                                'Tu turno — mueve una pieza en el tablero.'
+                              )}
+                        </span>
+                      </div>
+                    }
+                  >
+                    <div class="space-y-0.5">
+                      <For each={movePairs()}>
+                        {(row) => (
+                          <div class="grid grid-cols-[34px_1fr_1fr] items-center gap-1 rounded-[7px] px-2 py-1 text-[12.5px] tabular-nums odd:bg-[var(--bg-elevated)]/45">
+                            <span
+                              class="text-[11.5px] text-[var(--text-muted)] select-none"
+                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                            >
+                              {row.moveNumber}.
+                            </span>
+                            <span
+                              class={`rounded-[5px] px-1.5 py-0.5 ${
+                                row.white?.idx === latestPlyIdx()
+                                  ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] font-semibold'
+                                  : 'text-[var(--text-primary)]'
+                              }`}
+                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                            >
+                              {row.white ? formatSan(row.white.san, notation()) : '…'}
+                            </span>
+                            <span
+                              class={`rounded-[5px] px-1.5 py-0.5 ${
+                                row.black?.idx === latestPlyIdx()
+                                  ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] font-semibold'
+                                  : 'text-[var(--text-primary)]'
+                              }`}
+                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                            >
+                              {row.black ? formatSan(row.black.san, notation()) : ''}
+                            </span>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </div>
+
+                {/* Quiet Coach Status Footer */}
+                <Show when={coachMode() && !result()}>
+                  <div class="flex items-center gap-2 px-3.5 py-2 border-t border-[var(--border-subtle)] text-[11.5px] text-[var(--text-muted)] shrink-0">
+                    <ShieldCheck
+                      class="h-3.5 w-3.5 shrink-0"
+                      style={{ color: 'var(--state-good)' }}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {coachAlert()
+                        ? tr(
+                            'Coach paused your move — review the warning above.',
+                            'El Coach detuvo tu jugada — revisa el aviso arriba.'
+                          )
+                        : tr(
+                            'Coach active — watches quietly for tactical blunders.',
+                            'Coach activo — vigila discretamente errores tácticos graves.'
+                          )}
+                    </span>
+                  </div>
                 </Show>
               </div>
-            </div>
+            </Show>
           </div>
         </div>
       </Show>

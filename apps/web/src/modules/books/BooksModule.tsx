@@ -595,7 +595,7 @@ export function BooksModule() {
   return (
     <div class="space-y-3">
       {/* Calm Tonal Toolbar */}
-      <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] px-3 py-2.5">
+      <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-3 py-2.5">
         <div class="flex flex-wrap items-center justify-between gap-2.5">
           <div class="flex flex-wrap items-center gap-2">
             <Show when={books().length > 0}>
@@ -836,16 +836,16 @@ export function BooksModule() {
       </Show>
 
       <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-        {/* PDF / Clipboard Stage */}
-        <div class="flex flex-col items-center justify-center rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 min-h-[520px] max-h-[700px] overflow-auto xl:col-span-7">
+        {/* PDF / Clipboard Stage — open tonal surface with zero nested dark box */}
+        <div class="flex flex-col items-center justify-center rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 min-h-[520px] max-h-[700px] overflow-auto xl:col-span-7">
           <Show
             when={stageMode() === 'clipboard' && clipboardReady()}
             fallback={
               <Show
                 when={selectedBook()}
                 fallback={
-                  <div class="my-auto flex w-full max-w-md flex-col items-center justify-center gap-3 rounded-[12px] bg-[var(--bg-elevated)]/60 p-8 text-center">
-                    <div class="flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
+                  <div class="my-auto flex w-full max-w-md flex-col items-center justify-center gap-3 p-6 text-center">
+                    <div class="flex h-10 w-10 items-center justify-center rounded-[10px] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
                       <BookOpen class="h-5 w-5" aria-hidden="true" />
                     </div>
                     <div class="text-[14px] font-semibold text-[var(--text-primary)]">
@@ -873,7 +873,7 @@ export function BooksModule() {
                       <button
                         type="button"
                         onClick={() => void pasteFromClipboardButton()}
-                        class="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.98] cursor-pointer"
+                        class="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.98] cursor-pointer"
                       >
                         <ClipboardPaste class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
                         <span>{tr('Paste screenshot', 'Pegar captura')}</span>
@@ -1009,20 +1009,20 @@ export function BooksModule() {
           </div>
 
           <Show when={scanning()}>
-            <div class="rounded-[12px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-3.5">
-              <DuMatrixThinking label={tr('Running offline ONNX vision model…', 'Ejecutando modelo ONNX…')} />
+            <div class="rounded-[12px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5">
+              <DuMatrixThinking label={tr('Scanning diagram locally…', 'Escaneando diagrama localmente…')} />
             </div>
           </Show>
 
           <Show when={visionResult()}>
             {(vr) => (
               <div
-                class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-3.5 space-y-2.5"
+                class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5 space-y-2.5"
                 aria-live="polite"
               >
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <span class="text-[13px] font-semibold text-[var(--text-primary)]">
-                    {tr('ONNX Diagram Result', 'Resultado ONNX')}
+                    {tr('Diagram Scan Result', 'Resultado del escaneo')}
                   </span>
                   <span
                     class="rounded-[6px] px-2 py-0.5 text-[11.5px] font-semibold tabular-nums"
@@ -1098,7 +1098,7 @@ export function BooksModule() {
                 setFen(START_FEN);
                 setVisionResult(null);
               }}
-              class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+              class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
             >
               <RotateCcw class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
               <span>{tr('Reset', 'Reiniciar')}</span>
@@ -1106,7 +1106,7 @@ export function BooksModule() {
             <button
               type="button"
               onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-              class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+              class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] hover:bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
             >
               {tr('Flip', 'Voltear')}
             </button>
@@ -1131,7 +1131,7 @@ export function BooksModule() {
             </button>
           </div>
 
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-3.5 space-y-2">
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5 space-y-2">
             <label
               class="block text-[12px] font-medium text-[var(--text-secondary)]"
               for="books-snippet-input"
@@ -1161,7 +1161,7 @@ export function BooksModule() {
           </div>
 
           <Show when={selectedBook()}>
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-3.5 space-y-2.5">
+            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5 space-y-2.5">
               <div class="flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text-primary)]">
                 <Bookmark class="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
                 <span>{tr('Bookmarks', 'Marcadores')}</span>
@@ -1199,13 +1199,17 @@ export function BooksModule() {
               />
               <div class="max-h-40 overflow-y-auto space-y-1">
                 <For each={bookmarks()}>
-                  {(bm) => (
+                  {(bm, idx) => (
                     <div
                       class="flex items-center justify-between gap-2 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 py-1.5"
-                      style={{
-                        'content-visibility': 'auto',
-                        'contain-intrinsic-size': 'auto 44px',
-                      }}
+                      style={
+                        idx() > 3
+                          ? {
+                              'content-visibility': 'auto',
+                              'contain-intrinsic-size': 'auto 44px',
+                            }
+                          : undefined
+                      }
                     >
                       <button
                         type="button"

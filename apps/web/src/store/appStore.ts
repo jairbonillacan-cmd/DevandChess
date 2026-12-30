@@ -7,22 +7,26 @@ import {
   type UiTheme,
   type UserProfile,
 } from '@escaque/shared';
-import {
-  type ColorScheme,
-  createToastHost,
-  initTheme,
-  NAV_STYLES,
-  type NavStyleId,
-  type ResolvedScheme,
-  runViewTransition,
-  type ThemeController,
-  type ThemeId,
-  type ToastHost,
-  type ToastVariant,
-} from 'devand-ui';
+import type { ColorScheme, NavStyleId, ResolvedScheme, ThemeId, ToastVariant } from 'devand-ui';
 import { createSignal } from 'solid-js';
 import { api } from '../lib/api';
-import { type CuratedPreset, readStoredBoardPrefs, writeStoredBoardPrefs } from '../lib/boardPrefs';
+import {
+  type CuratedPreset,
+  preloadPieceSet,
+  readStoredBoardPrefs,
+  writeStoredBoardPrefs,
+} from '../lib/boardPrefs';
+import {
+  cleanupToastHostLazy,
+  createLightThemeController,
+  getThemeSwatch,
+  type LightThemeController,
+  runSafeViewTransition,
+  showToastLazy,
+  THEME_META_LIST,
+  THEME_SWATCH_MAP,
+  VALID_NAV_STYLE_IDS,
+} from '../lib/devandRuntime';
 import { applyDocumentLanguage, hasStoredLanguagePreference, lang, setLangLocal, tr } from '../lib/i18n';
 import { prefetchDestination } from '../lib/routeLoaders';
 
@@ -281,7 +285,7 @@ export function readActiveAnalysisSnapshot(): ActiveAnalysisSnapshot {
   }
 }
 
-const VALID_NAV_IDS = new Set<string>(NAV_STYLES.map((n) => n.id));
+const VALID_NAV_IDS = VALID_NAV_STYLE_IDS;
 const THEME_STORAGE_KEY = 'escaque-devand-theme';
 const NAV_STORAGE_KEY = 'escaque-devand-nav';
 const MOTION_STORAGE_KEY = 'escaque-devand-motion-scale';
@@ -328,8 +332,7 @@ const [devandNavStyle, setDevandNavStyleSignal] = createSignal<NavStyleId>(readI
 const [motionScale, setMotionScaleSignal] = createSignal<number>(readInitialMotionScale());
 const [reducedMotionOverride, setReducedMotionOverrideSignal] = createSignal<boolean>(false);
 
-let themeController: ThemeController | null = null;
-let toastHost: ToastHost | null = null;
+let themeController: LightThemeController | null = null;
 
 /** Re-reads the latest Analysis tab state from `localStorage` into the reactive Home signal. */
 export function refreshActiveAnalysisSnapshot(): ActiveAnalysisSnapshot {
@@ -369,7 +372,7 @@ export function initDevandRuntime(): () => void {
   document.documentElement.style.setProperty('--motion-scale', String(initialScale));
 
   themeController?.cleanup();
-  themeController = initTheme({
+  themeController = createLightThemeController({
     storageKey: THEME_STORAGE_KEY,
     defaultTheme: 'obsidian',
     defaultScheme: 'dark',
@@ -384,12 +387,8 @@ export function initDevandRuntime(): () => void {
   setDevandSchemeSignal(themeController.getScheme());
   setResolvedSchemeSignal(themeController.getResolvedScheme());
 
-  toastHost?.cleanup();
-  toastHost = createToastHost({ maxToasts: 3 });
-
   return () => {
-    toastHost?.cleanup();
-    toastHost = null;
+    cleanupToastHostLazy();
     themeController?.cleanup();
     themeController = null;
   };
@@ -434,7 +433,7 @@ export function setDevandNavStyle(styleId: NavStyleId): void {
     }
   };
 
-  runViewTransition(commit, {
+  runSafeViewTransition(commit, {
     onFinished: () => {
       navEl?.classList.remove('is-nav-transitioning');
     },
@@ -480,10 +479,7 @@ export function showToast(
     warn: 'warning',
     info: 'info',
   };
-  if (!toastHost && typeof document !== 'undefined') {
-    toastHost = createToastHost({ maxToasts: 3 });
-  }
-  toastHost?.show({
+  showToastLazy({
     message,
     variant: variantMap[kind],
     duration: opts?.duration ?? 3600,
@@ -590,6 +586,7 @@ export async function loadProfile(): Promise<UserProfile | null> {
     const normalized = normalizeBoardPreferences(res as unknown as Partial<Record<string, unknown>>);
     setBoardPrefsSignal(normalized);
     writeStoredBoardPrefs(normalized);
+    void preloadPieceSet(normalized.pieceSet);
 
     if (!hasStoredLanguagePreference() && res.language) {
       setLangLocal(normalizeLanguage(res.language));
@@ -652,6 +649,7 @@ export async function switchLanguage(next: AppLanguage): Promise<void> {
   const nextPrefs = normalizeBoardPreferences({ ...boardPrefs(), language: normalized });
   setBoardPrefsSignal(nextPrefs);
   writeStoredBoardPrefs(nextPrefs);
+  void preloadPieceSet(nextPrefs.pieceSet);
   try {
     const updated = await api.patch<UserProfile>('/api/profile', { language: normalized });
     setProfile(updated);
@@ -667,6 +665,9 @@ export async function updateBoardPrefs(patch: Partial<BoardPreferences>): Promis
   const next = normalizeBoardPreferences({ ...boardPrefs(), ...patch });
   setBoardPrefsSignal(next);
   writeStoredBoardPrefs(next);
+  if (patch.pieceSet) {
+    void preloadPieceSet(next.pieceSet);
+  }
   try {
     const updated = await api.patch<UserProfile>('/api/profile', patch);
     setProfile(updated);
@@ -685,6 +686,7 @@ export async function applyCuratedPreset(preset: CuratedPreset): Promise<void> {
   });
   setBoardPrefsSignal(nextPrefs);
   writeStoredBoardPrefs(nextPrefs);
+  void preloadPieceSet(nextPrefs.pieceSet);
 
   try {
     const updated = await api.patch<UserProfile>('/api/profile', {
@@ -748,6 +750,7 @@ export {
   devandNavStyle,
   devandScheme,
   devandTheme,
+  getThemeSwatch,
   libraryTab,
   motionScale,
   prefetchDestination,
@@ -758,5 +761,7 @@ export {
   setCustomizeTab,
   setLibraryTab,
   setTrainTab,
+  THEME_META_LIST,
+  THEME_SWATCH_MAP,
   trainTab,
 };

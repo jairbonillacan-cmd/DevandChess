@@ -1,7 +1,7 @@
 import type { BoardAnimMs, BoardCoords, BoardRadius, PieceSet } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { RotateCcw, Volume2 } from 'lucide-solid';
-import { createMemo, createSignal, For } from 'solid-js';
+import { ChevronRight, RotateCcw, Volume2 } from 'lucide-solid';
+import { createMemo, createSignal, For, Show } from 'solid-js';
 import {
   BOARD_THEME_CATALOG,
   type BoardThemeCategory,
@@ -31,7 +31,6 @@ export interface BoardStudioProps {
 
 const PREVIEW_FEN = 'r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w KQ - 4 8';
 
-/** Concise 1-2 word descriptors guaranteed never to clip at any viewport width */
 const PIECE_SET_TAGS: Record<PieceSet, { en: string; es: string }> = {
   cburnett: { en: 'Tournament', es: 'Torneo' },
   cardinal: { en: 'Modern', es: 'Moderno' },
@@ -49,7 +48,6 @@ const PIECE_SET_TAGS: Record<PieceSet, { en: string; es: string }> = {
   companion: { en: 'Rounded', es: 'Suave' },
 };
 
-/** Short single-row preset titles & compact mode tags so all 6 fit cleanly in 1 row */
 const PRESET_SHORT: Record<string, { en: string; es: string; tagEn: string; tagEs: string }> = {
   'nordic-ice': { en: 'Nordic Ice', es: 'Hielo Azul', tagEn: 'Dark', tagEs: 'Oscuro' },
   'tournament-classic': { en: 'Tournament', es: 'Torneo', tagEn: 'Dark', tagEs: 'Oscuro' },
@@ -62,6 +60,7 @@ const PRESET_SHORT: Record<string, { en: string; es: string; tagEn: string; tagE
 export function BoardStudio(props: BoardStudioProps) {
   const [previewFen, setPreviewFen] = createSignal(PREVIEW_FEN);
   const [previewLast, setPreviewLast] = createSignal<[string, string] | null>(['c7', 'c5']);
+  const [galleryTab, setGalleryTab] = createSignal<'pieces' | 'boards'>('pieces');
   const [boardCategory, setBoardCategory] = createSignal<'all' | BoardThemeCategory>('all');
 
   const coordsOptions = createMemo<ReadonlyArray<{ id: BoardCoords; label: string }>>(() => [
@@ -97,6 +96,11 @@ export function BoardStudio(props: BoardStudioProps) {
     return BOARD_THEME_CATALOG.filter((b) => b.category === cat);
   });
 
+  const activeBoardMeta = createMemo(() => getBoardThemeMeta(boardPrefs().boardTheme));
+  const activePieceMeta = createMemo(
+    () => PIECE_SET_CATALOG.find((p) => p.id === boardPrefs().pieceSet) ?? PIECE_SET_CATALOG[0]
+  );
+
   const handlePreviewMove = (from: string, to: string, promo?: string) => {
     const chess = new Chess(previewFen());
     const mv = chess.move({ from, to, promotion: promo ?? 'q' });
@@ -115,9 +119,9 @@ export function BoardStudio(props: BoardStudioProps) {
   };
 
   return (
-    <div class="space-y-4">
-      {/* ==================== 6 ONE-CLICK PRESETS IN ONE SINGLE 6-COLUMN ROW ==================== */}
-      <section class="content-box surface-container-low gap-10" style={{ padding: '12px 14px' }}>
+    <div class="space-y-3">
+      {/* ==================== SINGLE-ROW 6-COLUMN INSTANT LOOK PRESETS ==================== */}
+      <section class="content-box surface-container-low gap-6" style={{ padding: '9px 12px' }}>
         <div class="flex items-center justify-between gap-2">
           <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
             {tr('Instant Look Presets', 'Estilos en un clic')}
@@ -160,9 +164,10 @@ export function BoardStudio(props: BoardStudioProps) {
                   aria-pressed={isActive() ? 'true' : 'false'}
                   onClick={() => void applyCuratedPreset(preset)}
                   class="dc-preset-tile"
+                  style={{ padding: '7px 8px' }}
                   title={lang() === 'es' ? preset.noteEs : preset.noteEn}
                 >
-                  <div class="relative grid h-9 w-9 shrink-0 grid-cols-2 overflow-hidden rounded-lg shadow-xs">
+                  <div class="relative grid h-8 w-8 shrink-0 grid-cols-2 overflow-hidden rounded-[7px] shadow-xs">
                     <span style={{ background: boardMeta.light }} />
                     <span style={{ background: boardMeta.dark }} />
                     <span style={{ background: boardMeta.dark }} />
@@ -170,20 +175,20 @@ export function BoardStudio(props: BoardStudioProps) {
                     <img
                       src={pieceSvgUrl(preset.pieceSet, 'wN')}
                       alt=""
-                      width="16"
-                      height="16"
-                      class="pointer-events-none absolute top-0.5 left-0.5 h-4 w-4 object-contain"
+                      width="14"
+                      height="14"
+                      class="pointer-events-none absolute top-0.5 left-0.5 h-3.5 w-3.5 object-contain"
                     />
                     <img
                       src={pieceSvgUrl(preset.pieceSet, 'bK')}
                       alt=""
-                      width="16"
-                      height="16"
-                      class="pointer-events-none absolute right-0.5 bottom-0.5 h-4 w-4 object-contain"
+                      width="14"
+                      height="14"
+                      class="pointer-events-none absolute right-0.5 bottom-0.5 h-3.5 w-3.5 object-contain"
                     />
                   </div>
                   <div class="min-w-0 flex-1">
-                    <div class="label-medium on-surface-text leading-tight">{label()}</div>
+                    <div class="label-medium on-surface-text leading-tight truncate">{label()}</div>
                     <div class="body-small outline-text leading-tight mt-0.5">{sub()}</div>
                   </div>
                 </button>
@@ -193,19 +198,23 @@ export function BoardStudio(props: BoardStudioProps) {
         </div>
       </section>
 
-      <div class={props.compact ? 'space-y-4' : 'grid grid-cols-1 items-start gap-4 lg:grid-cols-12'}>
-        {/* Left column (or top 2-col row in compact modal): Live Interactive Preview + Board Feel */}
+      {/* ==================== ZERO-SLICING BALANCED TWO-COLUMN STUDIO ==================== */}
+      <div class={props.compact ? 'space-y-3' : 'grid grid-cols-1 items-start gap-3 lg:grid-cols-12'}>
+        {/* Left: Sticky Live Preview + Compact Board Feel (fits 100% cleanly above 900px fold!) */}
         <div
           class={
             props.compact
               ? 'grid grid-cols-1 items-start gap-3 md:grid-cols-2'
-              : 'space-y-3 lg:col-span-5 lg:sticky lg:top-[64px]'
+              : 'space-y-2.5 lg:col-span-5 lg:sticky lg:top-[52px]'
           }
         >
-          <div class="content-box surface-container-low gap-10 items-center" style={{ padding: '14px' }}>
+          <div class="content-box surface-container-low gap-6 items-center" style={{ padding: '10px 12px' }}>
             <div class="flex w-full items-center justify-between gap-2">
-              <div class="min-w-0">
+              <div class="min-w-0 flex items-center gap-2">
                 <div class="title-small on-surface-text">{tr('Live Preview', 'Vista previa')}</div>
+                <span class="body-small outline-text truncate">
+                  {activePieceMeta().label} · {getBoardThemeLabel(activeBoardMeta())}
+                </span>
               </div>
               <button
                 type="button"
@@ -225,15 +234,27 @@ export function BoardStudio(props: BoardStudioProps) {
               lastMove={previewLast()}
               arrows={[{ from: 'f3', to: 'e5', brush: 'green' }]}
               onMove={handlePreviewMove}
-              maxWidth={props.compact ? 250 : 350}
+              maxWidth={props.compact ? 236 : 256}
             />
           </div>
 
-          <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
-            <div class="title-small on-surface-text">{tr('Board Feel', 'Comportamiento')}</div>
+          <div class="content-box surface-container-low gap-6" style={{ padding: '10px 12px' }}>
+            <div class="flex items-center justify-between gap-2">
+              <div class="title-small on-surface-text">{tr('Board Feel', 'Comportamiento')}</div>
+              <button
+                type="button"
+                onClick={() => {
+                  playChessSound('capture', true);
+                  window.setTimeout(() => playChessSound('check', true), 180);
+                }}
+                class="dc-tool-btn dc-tool-btn--compact"
+              >
+                <Volume2 class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tr('Test audio', 'Probar sonido')}</span>
+              </button>
+            </div>
 
-            {/* Compact single-row segmented groups — never wrap an orphan option onto row 2 */}
-            <div class="space-y-2.5">
+            <div class="space-y-1.5">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="body-small on-surface-variant-text">{tr('Coordinates', 'Coordenadas')}</span>
                 <fieldset
@@ -301,60 +322,75 @@ export function BoardStudio(props: BoardStudioProps) {
               </div>
             </div>
 
-            <div class="simple-container direction-column gap-8 pt-1">
+            <div
+              class="grid grid-cols-1 gap-x-4 gap-y-1.5 pt-1.5 sm:grid-cols-2"
+              style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+            >
               <DuSwitch
                 checked={boardPrefs().showDestinations}
                 onChange={(checked) => void updateBoardPrefs({ showDestinations: checked })}
-                label={tr('Legal move dots', 'Destinos legales')}
+                label={tr('Legal dots', 'Destinos legales')}
               />
               <DuSwitch
                 checked={boardPrefs().showLastMove}
                 onChange={(checked) => void updateBoardPrefs({ showLastMove: checked })}
-                label={tr('Last move highlight', 'Resaltar última jugada')}
+                label={tr('Last move', 'Última jugada')}
               />
-              <div class="simple-container justify-between align-center wrap gap-8">
-                <DuSwitch
-                  checked={boardPrefs().soundEnabled}
-                  onChange={(checked) => void updateBoardPrefs({ soundEnabled: checked })}
-                  label={tr('Board audio', 'Sonido del tablero')}
+              <DuSwitch
+                checked={boardPrefs().soundEnabled}
+                onChange={(checked) => void updateBoardPrefs({ soundEnabled: checked })}
+                label={tr('Board audio', 'Sonido')}
+              />
+              <div class="flex items-center justify-end">
+                <DuHoldConfirmButton
+                  label={tr('Hold to reset', 'Restablecer')}
+                  confirmedLabel={tr('Reset', 'Listo')}
+                  icon={() => <RotateCcw class="h-3 w-3" />}
+                  onConfirm={() => void resetBoardPrefs()}
+                  class="py-1 px-2.5 text-[11.5px]"
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    playChessSound('capture', true);
-                    window.setTimeout(() => playChessSound('check', true), 180);
-                  }}
-                  class="dc-tool-btn dc-tool-btn--compact"
-                >
-                  <Volume2 class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{tr('Test', 'Probar')}</span>
-                </button>
               </div>
-            </div>
-
-            <div class="pt-1">
-              <DuHoldConfirmButton
-                label={tr('Hold to reset board', 'Mantén para restablecer')}
-                confirmedLabel={tr('Board reset', 'Restablecido')}
-                icon={() => <RotateCcw class="h-3.5 w-3.5" />}
-                onConfirm={() => void resetBoardPrefs()}
-                class="w-full justify-center"
-              />
             </div>
           </div>
         </div>
 
-        {/* Right column (or full-width below in compact modal): 14 Piece Sets + 18 Board Themes */}
-        <div class={props.compact ? 'space-y-4' : 'space-y-4 lg:col-span-7'}>
-          {/* 14 Piece Sets — generous card width so zero names or tags ever clip */}
-          <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
-            <div class="simple-container justify-between align-center gap-8">
-              <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
-                {tr('Piece Sets', 'Sets de Piezas')}
-              </h3>
-              <span class="body-small outline-text tabular-nums shrink-0">14 SVG</span>
-            </div>
+        {/* Right: Clean Toggle Studio (Piece Sets 14 | Board Themes 18) — ZERO bottom-fold chopping! */}
+        <section
+          class={`content-box surface-container-low gap-10 ${props.compact ? '' : 'lg:col-span-7'}`}
+          style={{ padding: '14px' }}
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <fieldset
+              class="dc-toggle-group"
+              aria-label={tr('Choose piece sets or board themes', 'Elegir sets de piezas o temas de tablero')}
+            >
+              <button
+                type="button"
+                class="dc-toggle-chip"
+                data-active={galleryTab() === 'pieces' ? 'true' : 'false'}
+                aria-pressed={galleryTab() === 'pieces' ? 'true' : 'false'}
+                onClick={() => setGalleryTab('pieces')}
+              >
+                {tr('Piece Sets (14)', 'Sets de Piezas (14)')}
+              </button>
+              <button
+                type="button"
+                class="dc-toggle-chip"
+                data-active={galleryTab() === 'boards' ? 'true' : 'false'}
+                aria-pressed={galleryTab() === 'boards' ? 'true' : 'false'}
+                onClick={() => setGalleryTab('boards')}
+              >
+                {tr('Board Themes (18)', 'Temas de Tablero (18)')}
+              </button>
+            </fieldset>
 
+            <span class="body-small outline-text tabular-nums shrink-0">
+              {galleryTab() === 'pieces' ? '14 SVG' : `${visibleBoards().length}/18`}
+            </span>
+          </div>
+
+          {/* GALLERY 1: 14 PIECE SETS WITH HARMONIZED ALTERNATING SLATE CHECKERBOARD STRIP */}
+          <Show when={galleryTab() === 'pieces'}>
             <div
               class={
                 props.compact
@@ -378,13 +414,7 @@ export function BoardStudio(props: BoardStudioProps) {
                       }}
                       class="dc-swatch-card dc-cv-item"
                     >
-                      <div
-                        class="grid grid-cols-4 items-center justify-items-center rounded-[8px] p-1"
-                        style={{
-                          background:
-                            'linear-gradient(135deg, rgba(226,231,236,0.92) 50%, rgba(142,162,175,0.92) 50%)',
-                        }}
-                      >
+                      <div class="dc-piece-strip">
                         <img
                           src={pieceSvgUrl(set.id, 'wK')}
                           alt={`${set.label} ${tr('White King', 'Rey blanco')}`}
@@ -431,17 +461,37 @@ export function BoardStudio(props: BoardStudioProps) {
                 }}
               </For>
             </div>
-          </div>
 
-          {/* 18 Curated Board Themes — 4 spacious columns (~134px inner text) so 0/18 names ever clip */}
-          <div class="content-box surface-container-low gap-10" style={{ padding: '14px' }}>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
-                {tr('Board Themes', 'Temas de Tablero')}
-              </h3>
-              <span class="body-small outline-text tabular-nums shrink-0">{visibleBoards().length}/18</span>
+            {/* Quiet footer cue to switch directly to the 18 Board Themes */}
+            <div
+              class="flex flex-wrap items-center justify-between gap-2 pt-2.5"
+              style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+            >
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="grid h-6 w-6 shrink-0 grid-cols-2 overflow-hidden rounded-[5px]">
+                  <span style={{ background: activeBoardMeta().light }} />
+                  <span style={{ background: activeBoardMeta().dark }} />
+                  <span style={{ background: activeBoardMeta().dark }} />
+                  <span style={{ background: activeBoardMeta().light }} />
+                </div>
+                <span class="body-small on-surface-variant-text truncate">
+                  {tr('Active board:', 'Tablero activo:')}{' '}
+                  <strong class="on-surface-text font-medium">{getBoardThemeLabel(activeBoardMeta())}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGalleryTab('boards')}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0"
+              >
+                <span>{tr('Browse 18 board themes', 'Ver 18 tableros')}</span>
+                <ChevronRight class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+              </button>
             </div>
+          </Show>
 
+          {/* GALLERY 2: 18 BOARD THEMES WITH CATEGORY FILTERS */}
+          <Show when={galleryTab() === 'boards'}>
             <fieldset
               class="flex flex-wrap items-center gap-1.5"
               aria-label={tr('Filter board themes by style', 'Filtrar tableros por estilo')}
@@ -491,8 +541,8 @@ export function BoardStudio(props: BoardStudioProps) {
                 }}
               </For>
             </div>
-          </div>
-        </div>
+          </Show>
+        </section>
       </div>
     </div>
   );

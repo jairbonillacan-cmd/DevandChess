@@ -2,7 +2,7 @@ import type { EngineEvaluation, EngineWsClientMsg, EngineWsServerMsg } from '@es
 import type { FastifyInstance } from 'fastify';
 import { getDb } from '../db/sqlite.js';
 import { maiaService } from '../engines/maia-service.js';
-import { UciSession } from '../engines/uci-session.js';
+import { stockfishWarmPool, UciSession, type WarmStockfishConfig } from '../engines/uci-session.js';
 import { findLc0Binary, findLc0Weights, findStockfishBinary } from '../paths.js';
 
 interface EngineRow {
@@ -102,10 +102,24 @@ function loadEngineRow(id: string | undefined, fallbackKind: 'stockfish' | 'lc0'
   return byKind ?? null;
 }
 
+export function resolveDefaultStockfishConfig(): WarmStockfishConfig {
+  const row = loadEngineRow(undefined, 'stockfish');
+  const binaryPath = row?.binary_path || findStockfishBinary() || '';
+  return {
+    binaryPath,
+    threads: row?.threads ?? 4,
+    hashMb: row?.hash_mb ?? 512,
+    multiPv: row?.multi_pv ?? 3,
+    name: row?.name ?? 'Stockfish 19 NNUE',
+    backend: row?.backend ?? 'cpu-avx2',
+  };
+}
+
 export async function registerEngineWebSocket(app: FastifyInstance): Promise<void> {
   app.get('/ws/engine', { websocket: true }, (socket) => {
     let sfSession: UciSession | null = null;
     let sfEngineKey = '';
+    let sfWarmConfig: WarmStockfishConfig | null = null;
     let sfSeq = 0;
 
     let lc0Session: UciSession | null = null;
@@ -130,23 +144,48 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
     const ensureStockfishSession = async (engineId?: string, multiPv?: number): Promise<UciSession> => {
       const row = loadEngineRow(engineId, 'stockfish');
       const binPath = row?.binary_path || findStockfishBinary() || '';
+      const kind = row?.kind === 'uci' ? 'uci' : 'stockfish';
       const key = `${row?.id ?? 'stockfish-19'}:${binPath}`;
 
       if (sfSession && sfEngineKey !== key) {
-        await sfSession.quit();
+        if (sfWarmConfig) {
+          await stockfishWarmPool.release(sfSession, sfWarmConfig);
+        } else {
+          await sfSession.quit();
+        }
         sfSession = null;
+        sfWarmConfig = null;
       }
 
       if (!sfSession) {
         sfEngineKey = key;
-        sfSession = new UciSession({
-          kind: row?.kind === 'uci' ? 'uci' : 'stockfish',
+        const warmCfg: WarmStockfishConfig = {
           binaryPath: binPath,
           threads: row?.threads ?? 4,
           hashMb: row?.hash_mb ?? 512,
           multiPv: multiPv ?? row?.multi_pv ?? 3,
           name: row?.name ?? 'Stockfish 19 NNUE',
           backend: row?.backend ?? 'cpu-avx2',
+        };
+
+        if (kind === 'stockfish') {
+          const warm = await stockfishWarmPool.acquire(warmCfg);
+          if (warm) {
+            sfSession = warm;
+            sfWarmConfig = warmCfg;
+            return sfSession;
+          }
+        }
+
+        sfWarmConfig = kind === 'stockfish' ? warmCfg : null;
+        sfSession = new UciSession({
+          kind,
+          binaryPath: binPath,
+          threads: warmCfg.threads,
+          hashMb: warmCfg.hashMb,
+          multiPv: warmCfg.multiPv,
+          name: warmCfg.name,
+          backend: warmCfg.backend,
         });
       }
       return sfSession;
@@ -365,9 +404,18 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
       maiaSeq++;
       sfCoalescer.cancel();
       lc0Coalescer.cancel();
-      void sfSession?.quit();
-      void lc0Session?.quit();
+      const sfToRelease = sfSession;
+      const sfCfg = sfWarmConfig;
       sfSession = null;
+      sfWarmConfig = null;
+      if (sfToRelease) {
+        if (sfCfg) {
+          void stockfishWarmPool.release(sfToRelease, sfCfg);
+        } else {
+          void sfToRelease.quit();
+        }
+      }
+      void lc0Session?.quit();
       lc0Session = null;
     };
 

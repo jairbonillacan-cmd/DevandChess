@@ -8,32 +8,19 @@ import {
   TACTIC_THEMES_ES,
   translateTheme,
   uciToSan,
-  type WoodpeckerSet,
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import {
-  Brain,
-  CheckCircle2,
-  ChevronDown,
-  EyeOff,
-  Flame,
-  HelpCircle,
-  Layers,
-  Microscope,
-  Play,
-  Plus,
-  RefreshCw,
-  Timer,
-  Trash2,
-  XCircle,
-} from 'lucide-solid';
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { CheckCircle2, ChevronDown, HelpCircle, Microscope, RefreshCw, XCircle } from 'lucide-solid';
+import { createEffect, createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
-import { DuPrettyTabs, DuRollingNumber, DuSwitch } from '../../components/devand/DevandPrimitives';
+import { DuRollingNumber, DuSwitch } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { lang, localeTag, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, loadProfile, openInAnalysis, profile, showToast } from '../../store/appStore';
+import type { ActiveWoodpeckerSession } from './WoodpeckerView';
+
+const WoodpeckerView = lazy(() => import('./WoodpeckerView').then((m) => ({ default: m.WoodpeckerView })));
 
 type TacticsTab = 'adaptive' | 'woodpecker' | 'storm' | 'blindfold' | 'fsrs';
 
@@ -54,6 +41,14 @@ const QUICK_MOTIFS = [
   { id: 'endgame', labelEn: 'Endgame', labelEs: 'Final' },
 ] as const;
 
+const MODE_OPTIONS: ReadonlyArray<{ id: TacticsTab; labelEn: string; labelEs: string }> = [
+  { id: 'adaptive', labelEn: 'Adaptive', labelEs: 'Adaptativo' },
+  { id: 'woodpecker', labelEn: 'Woodpecker', labelEs: 'Woodpecker' },
+  { id: 'storm', labelEn: '3-min Storm', labelEs: 'Storm 3 min' },
+  { id: 'blindfold', labelEn: 'Blindfold', labelEs: 'A ciegas' },
+  { id: 'fsrs', labelEn: 'FSRS', labelEs: 'FSRS' },
+];
+
 function formatThemeLabel(key: string): string {
   if (lang() === 'es') return translateTheme(key);
   return key.replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
@@ -69,7 +64,6 @@ export function TacticsModule() {
   let startTimeMs = Date.now();
   let puzzleAbort: AbortController | null = null;
   let statsAbort: AbortController | null = null;
-  let wpAbort: AbortController | null = null;
   let fsrsAbort: AbortController | null = null;
 
   const clearPendingTimer = () => {
@@ -104,18 +98,7 @@ export function TacticsModule() {
   const [stormStreak, setStormStreak] = createSignal(0);
   const [stormErrors, setStormErrors] = createSignal(0);
 
-  const [wpSets, setWpSets] = createSignal<WoodpeckerSet[]>([]);
-  const [wpName, setWpName] = createSignal('Woodpecker Set #1');
-  const [wpCount, setWpCount] = createSignal(50);
-  const [wpMin, setWpMin] = createSignal(900);
-  const [wpMax, setWpMax] = createSignal(1400);
-  const [activeWp, setActiveWp] = createSignal<{
-    set: WoodpeckerSet;
-    cycleId: string;
-    elapsedSeconds: number;
-    puzzles: PuzzleRecord[];
-    index: number;
-  } | null>(null);
+  const [activeWp, setActiveWp] = createSignal<ActiveWoodpeckerSession | null>(null);
 
   const [fsrsQueue, setFsrsQueue] = createSignal<FsrsCardRecord[]>([]);
   const [fsrsIdx, setFsrsIdx] = createSignal(0);
@@ -135,22 +118,6 @@ export function TacticsModule() {
       if (disposed || ac.signal.aborted) return;
       setStats(s);
       setDueFsrsCount(due.totalDue ?? due.cards.length);
-    } catch (err) {
-      if (!isAbortError(err)) {
-        // ignore transient error
-      }
-    }
-  };
-
-  const loadWoodpecker = async () => {
-    wpAbort?.abort();
-    const ac = new AbortController();
-    wpAbort = ac;
-    try {
-      const res = await apiRequest<{ sets: WoodpeckerSet[] }>('/api/puzzles/woodpecker', {
-        signal: ac.signal,
-      });
-      if (!disposed && !ac.signal.aborted) setWpSets(res.sets);
     } catch (err) {
       if (!isAbortError(err)) {
         // ignore transient error
@@ -256,14 +223,12 @@ export function TacticsModule() {
 
   onMount(() => {
     void loadStats();
-    void loadWoodpecker();
     void fetchNextPuzzle('adaptive');
     onCleanup(() => {
       disposed = true;
       clearPendingTimer();
       puzzleAbort?.abort();
       statsAbort?.abort();
-      wpAbort?.abort();
       fsrsAbort?.abort();
     });
   });
@@ -358,7 +323,6 @@ export function TacticsModule() {
           completed,
         });
         if (disposed) return;
-        await loadWoodpecker();
         if (completed) {
           showToast(
             tr(
@@ -440,56 +404,11 @@ export function TacticsModule() {
     setHintArrow([{ from: target.slice(0, 2), to: target.slice(2, 4), brush: 'yellow' }]);
   };
 
-  const createWoodpeckerSet = async () => {
-    if (!wpName().trim()) return;
-    try {
-      await api.post('/api/puzzles/woodpecker', {
-        name: wpName().trim(),
-        minRating: wpMin(),
-        maxRating: wpMax(),
-        count: wpCount(),
-      });
-      showToast(tr('Woodpecker set created.', 'Set Woodpecker creado.'), 'ok');
-      await loadWoodpecker();
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : tr('Could not create Woodpecker set.', 'Error creando set.'),
-        'err'
-      );
+  const handleStartWoodpeckerCycle = (session: ActiveWoodpeckerSession) => {
+    setActiveWp(session);
+    if (session.puzzles[session.index]) {
+      setupPuzzleOnBoard(session.puzzles[session.index]);
     }
-  };
-
-  const resumeWoodpecker = async (set: WoodpeckerSet) => {
-    let activeCycle = set.cycles.find((c) => c.status === 'active');
-    if (!activeCycle) {
-      const created = await api.post<{ id?: string; cycleId?: string; cycleNumber: number }>(
-        `/api/puzzles/woodpecker/${set.id}/cycles`
-      );
-      await loadWoodpecker();
-      activeCycle = {
-        id: created.id ?? created.cycleId ?? '',
-        setId: set.id,
-        cycleNumber: created.cycleNumber,
-        solvedCount: 0,
-        correctCount: 0,
-        totalPuzzles: set.puzzleIds.length,
-        elapsedSeconds: 0,
-        status: 'active',
-        currentIndex: 0,
-        startedAt: new Date().toISOString(),
-      };
-    }
-    const res = await api.get<{ puzzles: PuzzleRecord[] }>(`/api/puzzles/woodpecker/${set.id}/puzzles`);
-    if (disposed) return;
-    const idx = Math.min(activeCycle.currentIndex, Math.max(0, res.puzzles.length - 1));
-    setActiveWp({
-      set,
-      cycleId: activeCycle.id,
-      elapsedSeconds: activeCycle.elapsedSeconds ?? 0,
-      puzzles: res.puzzles,
-      index: idx,
-    });
-    if (res.puzzles[idx]) setupPuzzleOnBoard(res.puzzles[idx]);
   };
 
   const gradeFsrs = async (grade: FsrsGrade) => {
@@ -522,8 +441,6 @@ export function TacticsModule() {
     setActiveWp(null);
     if (next === 'fsrs') {
       void loadFsrs();
-    } else if (next === 'woodpecker') {
-      void loadWoodpecker();
     } else if (next === 'adaptive' || next === 'blindfold') {
       void fetchNextPuzzle(next);
     }
@@ -540,47 +457,46 @@ export function TacticsModule() {
 
   return (
     <div class="space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2.5">
-        <DuPrettyTabs
-          size="sm"
-          ariaLabel={tr('Puzzle modes', 'Modos de táctica')}
-          value={tab()}
-          onChange={switchTab}
-          options={[
-            {
-              id: 'adaptive',
-              label: tr('Adaptive', 'Adaptativo'),
-              icon: () => <Brain class="h-3.5 w-3.5" aria-hidden="true" />,
-            },
-            {
-              id: 'woodpecker',
-              label: 'Woodpecker',
-              icon: () => <Layers class="h-3.5 w-3.5" aria-hidden="true" />,
-            },
-            {
-              id: 'storm',
-              label: tr('3-min Storm', 'Storm 3 min'),
-              icon: () => <Timer class="h-3.5 w-3.5" aria-hidden="true" />,
-            },
-            {
-              id: 'blindfold',
-              label: tr('Blindfold', 'A ciegas'),
-              icon: () => <EyeOff class="h-3.5 w-3.5" aria-hidden="true" />,
-            },
-            {
-              id: 'fsrs',
-              label: tr('Review Deck', 'Repaso FSRS'),
-              icon: () => <Flame class="h-3.5 w-3.5" aria-hidden="true" />,
-              badge: dueFsrsCount() || undefined,
-            },
-          ]}
-        />
+      {/* Whisper-quiet 28px inline mode pills — ZERO double-nested DuPrettyTabs! */}
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <fieldset
+          aria-label={tr('Puzzle modes', 'Modos de táctica')}
+          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <For each={MODE_OPTIONS}>
+            {(opt) => {
+              const active = () => tab() === opt.id;
+              return (
+                <button
+                  type="button"
+                  class="dc-toggle-pill shrink-0 whitespace-nowrap"
+                  data-active={active() ? 'true' : 'false'}
+                  aria-pressed={active() ? 'true' : 'false'}
+                  onPointerOver={() => {
+                    if (opt.id === 'woodpecker') void WoodpeckerView.preload();
+                  }}
+                  onFocus={() => {
+                    if (opt.id === 'woodpecker') void WoodpeckerView.preload();
+                  }}
+                  onClick={() => switchTab(opt.id)}
+                >
+                  <span>{lang() === 'es' ? opt.labelEs : opt.labelEn}</span>
+                  <Show when={opt.id === 'fsrs' && dueFsrsCount() > 0}>
+                    <span class="rounded px-1 text-[10px] font-semibold bg-[var(--bg-surface)] text-[var(--text-secondary)] tabular-nums">
+                      {dueFsrsCount()}
+                    </span>
+                  </Show>
+                </button>
+              );
+            }}
+          </For>
+        </fieldset>
 
         <Show when={stats()}>
           {(st) => (
-            <div class="flex items-center gap-2.5 text-[12px] text-[var(--text-secondary)] tabular-nums">
-              <span class="rounded-[7px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] px-2.5 py-1 font-medium text-[var(--text-primary)]">
-                {tr('Rating', 'Rating')}{' '}
+            <div class="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
+              <span class="rounded-[7px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-2.5 py-0.5 font-medium text-[var(--text-primary)]">
+                {tr('Tactical Elo', 'Elo táctico')}{' '}
                 <strong class="ml-0.5 text-[var(--accent)]">
                   <DuRollingNumber value={st().tacticalRating ?? 1000} />
                 </strong>
@@ -598,21 +514,23 @@ export function TacticsModule() {
         fallback={
           <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
             <div class="flex justify-center lg:col-span-7">
-              <ChessboardSolid
-                fen={fen()}
-                orientation={orientation()}
-                movableColor={turnSide()}
-                lastMove={lastMove()}
-                arrows={hintArrow()}
-                blindfold={tab() === 'blindfold'}
-                onMove={(from, to, promo) => void handlePuzzleMove(from, to, promo)}
-                maxWidth={540}
-              />
+              <div class="w-full" style={{ 'max-width': 'min(calc(100dvh - 210px), 560px)' }}>
+                <ChessboardSolid
+                  fen={fen()}
+                  orientation={orientation()}
+                  movableColor={turnSide()}
+                  lastMove={lastMove()}
+                  arrows={hintArrow()}
+                  blindfold={tab() === 'blindfold'}
+                  onMove={(from, to, promo) => void handlePuzzleMove(from, to, promo)}
+                  maxWidth={560}
+                />
+              </div>
             </div>
 
             <div class="space-y-3 lg:col-span-5">
               {/* Primary Puzzle Companion Card */}
-              <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5">
+              <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5">
                 <Show when={tab() === 'storm'}>
                   <div class="flex items-center justify-between gap-3 rounded-[10px] bg-[var(--bg-elevated)] px-3.5 py-2.5">
                     <div class="flex items-center gap-3.5 tabular-nums">
@@ -794,7 +712,10 @@ export function TacticsModule() {
                         <button
                           type="button"
                           onClick={() =>
-                            openInAnalysis({ fen: fen(), title: `Puzzle #${puzzle()?.id ?? ''}` })
+                            openInAnalysis({
+                              fen: fen(),
+                              title: `${tr('Puzzle', 'Ejercicio')} #${puzzle()?.id ?? ''}`,
+                            })
                           }
                           class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
                         >
@@ -915,9 +836,9 @@ export function TacticsModule() {
                 </Show>
               </div>
 
-              {/* Motif Filter & Elo Range Card — Tonal Quick Chips + Custom-Chevron Select */}
+              {/* Motif Filter & Elo Range Card */}
               <Show when={tab() === 'adaptive' || tab() === 'blindfold'}>
-                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3">
+                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3">
                   <div class="space-y-2">
                     <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
                       {tr('Tactical motif', 'Motivo táctico')}
@@ -1014,191 +935,21 @@ export function TacticsModule() {
           </div>
         }
       >
-        <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 lg:col-span-5">
-            <h3 class="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] m-0">
-              {tr('New Woodpecker Set', 'Nuevo set Woodpecker')}
-            </h3>
-            <div class="space-y-3">
-              <div class="space-y-1.5">
-                <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="wp-name">
-                  {tr('Set name', 'Nombre del set')}
-                </label>
-                <input
-                  id="wp-name"
-                  type="text"
-                  autocomplete="off"
-                  value={wpName()}
-                  onInput={(e) => setWpName(e.currentTarget.value)}
-                  class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
-                />
-              </div>
-              <div class="grid grid-cols-3 gap-2">
-                <div class="space-y-1.5">
-                  <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="wp-count">
-                    {tr('Count', 'Cantidad')}
-                  </label>
-                  <input
-                    id="wp-count"
-                    type="number"
-                    min={10}
-                    max={300}
-                    value={wpCount()}
-                    onInput={(e) => setWpCount(Number(e.currentTarget.value))}
-                    class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] tabular-nums border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-                <div class="space-y-1.5">
-                  <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="wp-min">
-                    {tr('Min Elo', 'ELO mín.')}
-                  </label>
-                  <input
-                    id="wp-min"
-                    type="number"
-                    step={50}
-                    value={wpMin()}
-                    onInput={(e) => setWpMin(Number(e.currentTarget.value))}
-                    class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] tabular-nums border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-                <div class="space-y-1.5">
-                  <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="wp-max">
-                    {tr('Max Elo', 'ELO máx.')}
-                  </label>
-                  <input
-                    id="wp-max"
-                    type="number"
-                    step={50}
-                    value={wpMax()}
-                    onInput={(e) => setWpMax(Number(e.currentTarget.value))}
-                    class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] px-3 text-[13px] text-[var(--text-primary)] tabular-nums border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void createWoodpeckerSet()}
-                class="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[9px] px-4 text-[13px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.98]"
-                style={{
-                  background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                  color: 'var(--md-sys-color-on-primary)',
-                }}
-              >
-                <Plus class="h-4 w-4" aria-hidden="true" />
-                <span>{tr('Create Set & Cycle 1', 'Crear set y Ciclo 1')}</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="space-y-3 lg:col-span-7">
-            <Show
-              when={wpSets().length > 0}
-              fallback={
-                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-8 text-center">
-                  <span class="text-[13px] text-[var(--text-muted)]">
-                    {tr(
-                      'No Woodpecker sets yet. Create your first block of puzzles on the left.',
-                      'Aún no tienes sets Woodpecker. Crea tu primer bloque a la izquierda.'
-                    )}
-                  </span>
-                </div>
-              }
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              aria-busy="true"
+              class="grid grid-cols-1 gap-4 lg:grid-cols-12"
+              aria-label={tr('Loading Woodpecker sets…', 'Cargando sets Woodpecker…')}
             >
-              <For each={wpSets()}>
-                {(set) => (
-                  <div
-                    class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3"
-                    style={{
-                      'content-visibility': 'auto',
-                      'contain-intrinsic-size': 'auto 124px',
-                    }}
-                  >
-                    <div class="flex items-start justify-between gap-3">
-                      <div class="min-w-0">
-                        <h4 class="text-[14px] font-semibold text-[var(--text-primary)] truncate m-0">
-                          {set.name}
-                        </h4>
-                        <p class="text-[12px] text-[var(--text-muted)] tabular-nums mt-0.5 m-0">
-                          {set.puzzleIds.length} {tr('puzzles', 'puzzles')} · {set.minRating}–{set.maxRating}{' '}
-                          Elo
-                        </p>
-                      </div>
-                      <div class="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void resumeWoodpecker(set)}
-                          class="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-[12px] font-semibold cursor-pointer transition-[filter,transform] duration-150 hover:brightness-105 active:scale-[0.97]"
-                          style={{
-                            background: 'color-mix(in oklab, var(--accent) 90%, var(--bg-surface))',
-                            color: 'var(--md-sys-color-on-primary)',
-                          }}
-                        >
-                          <Play class="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>
-                            {set.cycles.some((c) => c.status === 'active')
-                              ? tr('Continue cycle', 'Continuar ciclo')
-                              : tr('Start next cycle', 'Nuevo ciclo')}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await api.delete(`/api/puzzles/woodpecker/${set.id}`);
-                            await loadWoodpecker();
-                          }}
-                          class="inline-flex h-8 w-8 items-center justify-center rounded-[8px] bg-transparent text-[var(--text-muted)] hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)] transition-[background-color,color,transform] duration-150 active:scale-[0.96] cursor-pointer"
-                          title={tr('Delete set', 'Eliminar set')}
-                          aria-label={tr('Delete Woodpecker set', 'Eliminar set Woodpecker')}
-                        >
-                          <Trash2 class="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div class="grid grid-cols-1 gap-2 sm:grid-cols-3 tabular-nums">
-                      <For each={set.cycles}>
-                        {(c) => {
-                          const pct =
-                            c.solvedCount > 0 ? Math.round((c.correctCount / c.solvedCount) * 100) : 0;
-                          return (
-                            <div class="rounded-[10px] bg-[var(--bg-elevated)] p-2.5 space-y-1">
-                              <div class="flex items-center justify-between gap-2">
-                                <span class="text-[12px] font-semibold text-[var(--text-primary)]">
-                                  {tr('Cycle', 'Ciclo')} {c.cycleNumber}
-                                </span>
-                                <span
-                                  class="rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-medium"
-                                  style={
-                                    c.status === 'completed'
-                                      ? {
-                                          background:
-                                            'color-mix(in oklab, var(--state-good) 14%, var(--bg-surface))',
-                                          color: 'var(--state-good)',
-                                        }
-                                      : {
-                                          background: 'var(--dc-active-bg)',
-                                          color: 'var(--text-primary)',
-                                        }
-                                  }
-                                >
-                                  {c.status === 'completed' ? tr('Done', 'Listo') : tr('Active', 'En curso')}
-                                </span>
-                              </div>
-                              <div class="text-[11.5px] text-[var(--text-secondary)]">
-                                {c.currentIndex}/{c.totalPuzzles} · {pct}% ·{' '}
-                                {Math.round(c.elapsedSeconds / 60)} min
-                              </div>
-                            </div>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  </div>
-                )}
-              </For>
-            </Show>
-          </div>
-        </div>
+              <div class="rounded-[14px] bg-[var(--bg-surface)] h-60 opacity-70 lg:col-span-5" />
+              <div class="rounded-[14px] bg-[var(--bg-surface)] h-60 opacity-55 lg:col-span-7" />
+            </div>
+          }
+        >
+          <WoodpeckerView onStartCycle={handleStartWoodpeckerCycle} />
+        </Suspense>
       </Show>
     </div>
   );

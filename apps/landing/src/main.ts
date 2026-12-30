@@ -1,30 +1,10 @@
-import 'devand-ui/reset.css';
-import 'devand-ui/styles.css';
 import './styles/landing.css';
 
-import {
-  type ColorScheme,
-  closeModal,
-  createToastHost,
-  ensureLiquidGooFilter,
-  hydrateIcons,
-  initPrettyChoice,
-  initTheme,
-  openModal,
-  positionPopoverFallback,
-  renderIcon,
-  runViewTransition,
-  THEMES,
-  type ThemeController,
-  type ThemeId,
-  wireAccessibleDialog,
-} from 'devand-ui';
+import type { ColorScheme, ThemeId } from 'devand-ui';
 
 import {
-  ARCHITECTURE_SPECS,
   BOARD_THEMES,
   type BoardCategory,
-  COPY,
   CURATED_POSITIONS,
   CURATED_PRESETS,
   EXPLORER_PREVIEW_MOVES,
@@ -32,15 +12,22 @@ import {
   GITHUB_REPO_URL,
   HERO_CAPTURE,
   type Lang,
+  LOCALE_EN,
+  type LocaleData,
   NAG_SYMBOLS,
   PIECE_SETS,
   PRODUCT_CAPTURES,
-  QUICK_START_STEPS,
-  TRAINING_RHYTHM,
 } from './data/content';
+import {
+  createToastHost,
+  initLandingTheme,
+  initPrettyChoice,
+  type LandingThemeController,
+  ORDERED_THEMES,
+  positionPopoverFallback,
+} from './lib/ui-primitives';
 
 const LANG_STORAGE_KEY = 'devandchess-landing-lang';
-const ORDERED_THEMES = [...THEMES].sort((a, b) => a.order - b.order);
 const BOARD_CATEGORIES: readonly BoardCategory[] = ['all', 'classic', 'wood', 'modern', 'soft'];
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
@@ -148,31 +135,32 @@ function renderWindowControlsSvg(): string {
     </svg>`;
 }
 
-function renderBoardSwatchesHtml(state: AppState): string {
+function renderBoardSwatchesHtml(state: AppState, loc: LocaleData): string {
   const visibleBoards =
     state.boardCategory === 'all'
       ? BOARD_THEMES
       : BOARD_THEMES.filter((b) => b.category === state.boardCategory);
 
   return visibleBoards
-    .map(
-      (board) => `
+    .map((board) => {
+      const names = loc.boardLabels[board.id] ?? { label: board.id, shortLabel: board.id };
+      return `
       <button
         type="button"
         class="dc-board-swatch"
         data-board-theme="${escapeHtml(board.id)}"
         aria-pressed="${board.id === state.boardId ? 'true' : 'false'}"
-        title="${escapeHtml(board.label[state.lang])}"
+        title="${escapeHtml(names.label)}"
       >
         <span class="dc-board-swatch__mini" style="--sw-light: ${board.light}; --sw-dark: ${board.dark}"></span>
-        <span class="dc-board-swatch__name">${escapeHtml(board.shortLabel[state.lang])}</span>
-      </button>`
-    )
+        <span class="dc-board-swatch__name">${escapeHtml(names.shortLabel)}</span>
+      </button>`;
+    })
     .join('');
 }
 
-function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string {
-  const t = COPY[state.lang];
+function buildAppHtml(state: AppState, loc: LocaleData, resolvedScheme: 'light' | 'dark'): string {
+  const t = loc.copy;
   const lang = state.lang;
   const darkHeroAttrs =
     resolvedScheme === 'dark'
@@ -210,7 +198,7 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
         <span class="dc-preset-btn__preview" style="--sw-light: ${board.light}; --sw-dark: ${board.dark}">
           <img src="/pieces/${escapeHtml(preset.pieceSetId)}/wN.svg" alt="" width="28" height="28" loading="lazy" decoding="async" />
         </span>
-        <span class="dc-preset-btn__name">${escapeHtml(preset.label[lang])}</span>
+        <span class="dc-preset-btn__name">${escapeHtml(loc.presetLabels[preset.id] ?? preset.id)}</span>
       </button>`;
   }).join('');
 
@@ -246,13 +234,13 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
         class="pretty-choice ${pos.id === state.positionId ? 'is-selected' : ''}"
         data-value="${escapeHtml(pos.id)}"
         aria-pressed="${pos.id === state.positionId ? 'true' : 'false'}"
-      >${escapeHtml(pos.label[lang])}</button>`
+      >${escapeHtml(loc.positionMeta[pos.id]?.label ?? pos.id)}</button>`
   ).join('');
 
   const explorerRowsHtml = EXPLORER_PREVIEW_MOVES.map(
     (row) => `
       <div class="dc-explorer-row">
-        <span class="dc-explorer-san">${escapeHtml(row.san[lang])}</span>
+        <span class="dc-explorer-san">${escapeHtml(row.san)}</span>
         <span class="dc-explorer-games">${escapeHtml(row.games)}</span>
         <div class="dc-wdl-bar" aria-label="${row.whitePct}% / ${row.drawPct}% / ${row.blackPct}%">
           <span class="dc-wdl-bar__w" style="inline-size: ${row.whitePct}%">${row.whitePct}%</span>
@@ -273,34 +261,39 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
       >${escapeHtml(sym)}</button>`
   ).join('');
 
-  const trainingRowsHtml = TRAINING_RHYTHM.map(
-    (item) => `
+  const trainingRowsHtml = loc.trainingItems
+    .map(
+      (item) => `
       <div class="dc-ledger__row">
         <div class="dc-ledger__top">
-          <span class="dc-ledger__title">${escapeHtml(item.title[lang])}</span>
-          <span class="dc-ledger__meta">${escapeHtml(item.meta[lang])}</span>
+          <span class="dc-ledger__title">${escapeHtml(item.title)}</span>
+          <span class="dc-ledger__meta">${escapeHtml(item.meta)}</span>
         </div>
-        <p class="dc-ledger__detail">${escapeHtml(item.detail[lang])}</p>
+        <p class="dc-ledger__detail">${escapeHtml(item.detail)}</p>
       </div>`
-  ).join('');
+    )
+    .join('');
 
-  const specRowsHtml = ARCHITECTURE_SPECS.map(
-    (row) => `
+  const specRowsHtml = loc.architectureSpecs
+    .map(
+      (row) => `
       <div class="dc-spec-row">
-        <dt>${escapeHtml(row.label[lang])}</dt>
-        <dd>${escapeHtml(row.value[lang])}</dd>
+        <dt>${escapeHtml(row.label)}</dt>
+        <dd>${escapeHtml(row.value)}</dd>
       </div>`
-  ).join('');
+    )
+    .join('');
 
-  const capturesHtml = PRODUCT_CAPTURES.map(
-    (cap) => `
+  const capturesHtml = PRODUCT_CAPTURES.map((cap, idx) => {
+    const capLoc = loc.captures[idx] ?? LOCALE_EN.captures[idx];
+    return `
       <figure class="dc-capture-figure">
         <div class="dc-capture-mat">
           <picture class="dc-picture dc-img-dark">
             <source type="image/webp" srcset="${escapeHtml(cap.srcDarkWebp)}" />
             <img
               src="${escapeHtml(cap.srcDark)}"
-              alt="${escapeHtml(cap.alt[lang])}"
+              alt="${escapeHtml(capLoc.alt)}"
               width="1440"
               height="900"
               loading="lazy"
@@ -311,7 +304,7 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
             <source type="image/webp" srcset="${escapeHtml(cap.srcLightWebp)}" />
             <img
               src="${escapeHtml(cap.srcLight)}"
-              alt="${escapeHtml(cap.alt[lang])}"
+              alt="${escapeHtml(capLoc.alt)}"
               width="1440"
               height="900"
               loading="lazy"
@@ -320,11 +313,11 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
           </picture>
         </div>
         <figcaption class="dc-capture-caption">
-          <strong>${escapeHtml(cap.title[lang])}</strong>
-          <span>${escapeHtml(cap.caption[lang])}</span>
+          <strong>${escapeHtml(capLoc.title)}</strong>
+          <span>${escapeHtml(capLoc.caption)}</span>
         </figcaption>
-      </figure>`
-  ).join('');
+      </figure>`;
+  }).join('');
 
   const currentAlphaItemsHtml = t.changelog.currentItems
     .map((item) => `<li>${escapeHtml(item)}</li>`)
@@ -340,28 +333,6 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
     )
     .join('');
 
-  const quickStartHtml = QUICK_START_STEPS.map(
-    (step) => `
-      <div class="dc-cmd-block">
-        <div class="dc-cmd-block__head">
-          <span class="dc-cmd-block__label">${escapeHtml(step.label[lang])}</span>
-          <span class="dc-copy-wrap">
-            <button
-              type="button"
-              class="style-7 slim btn-icon-swap"
-              data-copy-target="cmd-${escapeHtml(step.id)}"
-              aria-label="${escapeHtml(t.modal.copy)} ${escapeHtml(step.label[lang])}"
-            >
-              ${renderIcon('content_copy', { size: 15, className: 'swap-icon' })}
-              <span class="swap-label">${escapeHtml(t.modal.copy)}</span>
-            </button>
-            <span class="dc-sr-only" role="status" aria-live="polite"></span>
-          </span>
-        </div>
-        <pre class="dc-cmd-block__code"><code id="cmd-${escapeHtml(step.id)}">${escapeHtml(step.command)}</code></pre>
-      </div>`
-  ).join('');
-
   const c1PointsHtml = t.chapters.c1Points
     .map((p) => `<li><strong>${escapeHtml(p.lead)}</strong> ${escapeHtml(p.text)}</li>`)
     .join('');
@@ -374,8 +345,8 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
     .map((p) => `<li><strong>${escapeHtml(p.lead)}</strong> ${escapeHtml(p.text)}</li>`)
     .join('');
 
-  const sfPv = lang === 'es' ? '4. c3 Cf6 5. d3 d6 6. O-O' : '4. c3 Nf6 5. d3 d6 6. O-O';
-  const lc0Pv = lang === 'es' ? '4. O-O Cf6 5. d3 d6 6. c3' : '4. O-O Nf6 5. d3 d6 6. c3';
+  const sfPv = loc.sfPv;
+  const lc0Pv = loc.lc0Pv;
   const maiaPv = '4. c3 (44%) · 4. O-O (29%) · 4. d3 (18%)';
 
   return `
@@ -551,7 +522,7 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
                     <img
                       class="dc-app-window__img"
                       src="${HERO_CAPTURE.srcDark}"
-                      alt="${escapeHtml(HERO_CAPTURE.alt[lang])}"
+                      alt="${escapeHtml(loc.heroAlt)}"
                       width="1440"
                       height="900"
                       ${darkHeroAttrs}
@@ -562,7 +533,7 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
                     <img
                       class="dc-app-window__img"
                       src="${HERO_CAPTURE.srcLight}"
-                      alt="${escapeHtml(HERO_CAPTURE.alt[lang])}"
+                      alt="${escapeHtml(loc.heroAlt)}"
                       width="1440"
                       height="900"
                       ${lightHeroAttrs}
@@ -653,7 +624,7 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
                 </div>
 
                 <div class="dc-board-swatches" id="board-theme-grid">
-                  ${renderBoardSwatchesHtml(state)}
+                  ${renderBoardSwatchesHtml(state, loc)}
                 </div>
               </div>
 
@@ -829,69 +800,7 @@ function buildAppHtml(state: AppState, resolvedScheme: 'light' | 'dark'): string
         </div>
       </div>
     </footer>
-
-    <dialog
-      id="quickstart-dialog"
-      class="du-dialog du-dialog--stage"
-      closedby="any"
-      aria-labelledby="quickstart-title"
-    >
-      <div class="modal-window-container">
-        <div class="modal-window d2-modal-surface">
-          <div class="dc-modal-head">
-            <div>
-              <h2 id="quickstart-title" class="dc-modal-title">${escapeHtml(t.modal.title)}</h2>
-              <p class="dc-modal-subtitle">${escapeHtml(t.modal.subtitle)}</p>
-            </div>
-            <button
-              type="button"
-              id="btn-close-quickstart"
-              class="style-7 for-icon small rounded"
-              aria-label="${escapeHtml(t.modal.closeAria)}"
-            >
-              ${renderIcon('close', { size: 18 })}
-            </button>
-          </div>
-
-          <div class="dc-modal-req">
-            <strong>${escapeHtml(t.modal.requirementsLabel)}:</strong> ${escapeHtml(t.modal.requirementsText)}
-          </div>
-
-          <div class="dc-cmd-list">${quickStartHtml}</div>
-
-          <div class="dc-modal-footer">
-            <a
-              class="style-7 rounded primary-container on-primary-container-text"
-              href="${GITHUB_REPO_URL}"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              ${escapeHtml(t.modal.viewSource)}
-            </a>
-            <button type="button" id="btn-done-quickstart" class="style-7 rounded">
-              ${escapeHtml(t.modal.close)}
-            </button>
-          </div>
-        </div>
-      </div>
-    </dialog>
   `;
-}
-
-function legacyCopy(text: string): boolean {
-  const previousFocus = document.activeElement as HTMLElement | null;
-  const field = document.createElement('textarea');
-  field.value = text;
-  field.setAttribute('readonly', '');
-  field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
-  document.body.append(field);
-  field.select();
-  try {
-    return document.execCommand('copy');
-  } finally {
-    field.remove();
-    previousFocus?.focus({ preventScroll: true });
-  }
 }
 
 function mountApp(): void {
@@ -911,15 +820,33 @@ function mountApp(): void {
     activeNag: '!',
   };
 
-  ensureLiquidGooFilter();
   const toast = createToastHost({ maxToasts: 3 });
 
-  let themeCtrl: ThemeController | null = null;
+  const locales: Partial<Record<Lang, LocaleData>> = { en: LOCALE_EN };
+  const getLocale = (): LocaleData => locales[state.lang] ?? LOCALE_EN;
+  const ensureLocale = async (lang: Lang): Promise<LocaleData> => {
+    const cached = locales[lang];
+    if (cached) return cached;
+    const mod = await import('./data/locale-es');
+    locales.es = mod.LOCALE_ES;
+    return mod.LOCALE_ES;
+  };
+
+  type ModalRuntime = typeof import('./lib/modal-runtime');
+
+  let modalRuntimePromise: Promise<ModalRuntime> | null = null;
+  const loadModalRuntime = (): Promise<ModalRuntime> => {
+    if (!modalRuntimePromise) {
+      modalRuntimePromise = import('./lib/modal-runtime');
+    }
+    return modalRuntimePromise;
+  };
+
+  let themeCtrl: LandingThemeController | null = null;
   let activeCleanups: Array<() => void> = [];
-  let lastAnnouncement = '';
 
   function syncDocumentHead(): void {
-    const t = COPY[state.lang];
+    const t = getLocale().copy;
     document.documentElement.lang = state.lang;
     document.title = t.metaTitle;
     const descMeta = document.querySelector('meta[name="description"]');
@@ -930,11 +857,7 @@ function mountApp(): void {
 
   function syncThemeUi(themeId: ThemeId, scheme: ColorScheme, resolved: 'light' | 'dark'): void {
     document.documentElement.dataset.resolvedScheme = resolved;
-    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
-    if (themeColorMeta) {
-      themeColorMeta.setAttribute('content', resolved === 'light' ? '#fbf9fc' : '#000000');
-    }
-    const t = COPY[state.lang];
+    const t = getLocale().copy;
     const def = ORDERED_THEMES.find((item) => item.id === themeId) ?? ORDERED_THEMES[0];
 
     const themeDotEl = document.getElementById('active-theme-dot');
@@ -969,11 +892,10 @@ function mountApp(): void {
     });
   }
 
-  themeCtrl = initTheme({
+  themeCtrl = initLandingTheme({
     storageKey: 'devandchess-landing-theme',
     defaultTheme: 'obsidian',
     defaultScheme: 'dark',
-    syncMeta: true,
     onChange: (next) => {
       syncThemeUi(next.theme, next.scheme, next.resolvedScheme);
     },
@@ -986,24 +908,26 @@ function mountApp(): void {
     activeCleanups = [];
 
     syncDocumentHead();
+    const loc = getLocale();
     const resolvedScheme = themeCtrl ? themeCtrl.getResolvedScheme() : 'dark';
-    root!.innerHTML = buildAppHtml(state, resolvedScheme);
-    hydrateIcons(root!);
+    root!.innerHTML = buildAppHtml(state, loc, resolvedScheme);
 
     if (themeCtrl) {
       syncThemeUi(themeCtrl.getTheme(), themeCtrl.getScheme(), themeCtrl.getResolvedScheme());
     }
 
-    const t = COPY[state.lang];
+    const t = loc.copy;
 
-    // 1. Language switcher (instantaneous EN | ES)
+    // 1. Language switcher (instantaneous EN | lazy ES)
     root!.querySelectorAll<HTMLButtonElement>('[data-lang-option]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextLang = btn.dataset.langOption as Lang | undefined;
         if (!nextLang || nextLang === state.lang) return;
         state.lang = nextLang;
         saveLang(nextLang);
-        render();
+        void ensureLocale(nextLang).then(() => {
+          if (state.lang === nextLang) render();
+        });
       });
     });
 
@@ -1016,7 +940,7 @@ function mountApp(): void {
       themeCtrl.setTheme(id, { transition: true, persist: true });
       const def = ORDERED_THEMES.find((item) => item.id === id);
       toast.show({
-        message: COPY[state.lang].toasts.themeApplied(def?.label ?? id),
+        message: getLocale().copy.toasts.themeApplied(def?.label ?? id),
         variant: 'info',
         duration: 1800,
       });
@@ -1056,32 +980,28 @@ function mountApp(): void {
       }
     });
 
-    // 3. Alpha Install Modal (#liquidModalGoo & radial-origin) + Split Button
-    const quickstartDialog = document.getElementById('quickstart-dialog') as HTMLDialogElement | null;
-    if (quickstartDialog) {
-      const stopDialog = wireAccessibleDialog(quickstartDialog);
-      activeCleanups.push(stopDialog);
-    }
-
-    const openQuickstart = (originEl: HTMLElement | null, variant: 'liquid-goo' | 'radial-origin') => {
-      if (!quickstartDialog) return;
-      openModal(quickstartDialog, { originEl, variant });
+    // 3. Alpha Install Modal (#liquidModalGoo & radial-origin) — lazy-loaded on first click + Split Button
+    const openQuickstart = async (originEl: HTMLElement | null, variant: 'liquid-goo' | 'radial-origin') => {
+      const runtime = await loadModalRuntime();
+      const currentLoc = getLocale();
+      runtime.openQuickstartModal({
+        originEl,
+        variant,
+        modalCopy: currentLoc.copy.modal,
+        quickStartLabels: currentLoc.quickStartLabels,
+        githubRepoUrl: GITHUB_REPO_URL,
+        onCopySuccess: (message) => {
+          toast.show({ message, variant: 'success', duration: 2000 });
+        },
+      });
     };
 
     document.getElementById('btn-open-quickstart')?.addEventListener('click', (event) => {
-      openQuickstart(event.currentTarget as HTMLElement, 'liquid-goo');
+      void openQuickstart(event.currentTarget as HTMLElement, 'liquid-goo');
     });
 
     document.getElementById('btn-footer-quickstart')?.addEventListener('click', (event) => {
-      openQuickstart(event.currentTarget as HTMLElement, 'radial-origin');
-    });
-
-    document.getElementById('btn-close-quickstart')?.addEventListener('click', () => {
-      if (quickstartDialog) void closeModal(quickstartDialog);
-    });
-
-    document.getElementById('btn-done-quickstart')?.addEventListener('click', () => {
-      if (quickstartDialog) void closeModal(quickstartDialog);
+      void openQuickstart(event.currentTarget as HTMLElement, 'radial-origin');
     });
 
     const splitToggle = document.getElementById('btn-split-menu-toggle');
@@ -1103,7 +1023,7 @@ function mountApp(): void {
         }
         const action = option.dataset.splitAction;
         if (action === 'quickstart') {
-          openQuickstart(splitToggle, 'radial-origin');
+          void openQuickstart(splitToggle, 'radial-origin');
         } else if (action === 'source') {
           window.open(GITHUB_REPO_URL, '_blank', 'noopener,noreferrer');
         } else if (action === 'changelog') {
@@ -1112,67 +1032,7 @@ function mountApp(): void {
       });
     });
 
-    // 4. Accessible .btn-icon-swap clipboard buttons (Modern Web Guidance copy-button pattern)
-    const copyTimers = new WeakMap<HTMLButtonElement, number>();
-    root!.querySelectorAll<HTMLButtonElement>('.btn-icon-swap[data-copy-target]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const targetId = btn.dataset.copyTarget ?? '';
-        const targetEl = document.getElementById(targetId);
-        const text = targetEl?.textContent?.trim() ?? '';
-        if (!text) return;
-
-        let ok = true;
-        try {
-          await navigator.clipboard.writeText(text);
-        } catch {
-          ok = legacyCopy(text);
-        }
-
-        const existingTimer = copyTimers.get(btn);
-        if (existingTimer) window.clearTimeout(existingTimer);
-
-        const labelEl = btn.querySelector('.swap-label');
-        const statusEl = btn.nextElementSibling;
-        const msg = ok ? COPY[state.lang].modal.copied : COPY[state.lang].modal.copyFailed;
-        const announced = msg === lastAnnouncement ? `${msg}\u00A0` : msg;
-        lastAnnouncement = msg;
-
-        btn.classList.add('is-swapping');
-        window.setTimeout(() => {
-          const iconEl = btn.querySelector('.swap-icon');
-          if (iconEl) {
-            iconEl.outerHTML = renderIcon(ok ? 'check' : 'error', {
-              size: 15,
-              filled: ok,
-              className: 'swap-icon',
-            });
-          }
-          if (labelEl) labelEl.textContent = msg;
-          if (statusEl) statusEl.textContent = announced;
-          btn.classList.remove('is-swapping');
-
-          if (ok) {
-            toast.show({ message: COPY[state.lang].modal.copyToast, variant: 'success', duration: 2000 });
-          }
-
-          const resetTimer = window.setTimeout(() => {
-            btn.classList.add('is-swapping');
-            window.setTimeout(() => {
-              const curIcon = btn.querySelector('.swap-icon');
-              if (curIcon) {
-                curIcon.outerHTML = renderIcon('content_copy', { size: 15, className: 'swap-icon' });
-              }
-              if (labelEl) labelEl.textContent = COPY[state.lang].modal.copy;
-              if (statusEl) statusEl.textContent = '';
-              btn.classList.remove('is-swapping');
-            }, 120);
-          }, 1700);
-          copyTimers.set(btn, resetTimer);
-        }, 120);
-      });
-    });
-
-    // 5. Interactive NAG selector inside Chapter 1
+    // 4. Interactive NAG selector inside Chapter 1
     const nagGroup = document.getElementById('nag-preview-group');
     const nagStatus = document.getElementById('nag-preview-status');
     nagGroup?.addEventListener('click', (event) => {
@@ -1220,7 +1080,9 @@ function mountApp(): void {
       const activeBoard = BOARD_THEMES.find((b) => b.id === state.boardId) ?? BOARD_THEMES[0];
       liveBoardEl.style.setProperty('--board-light', activeBoard.light);
       liveBoardEl.style.setProperty('--board-dark', activeBoard.dark);
-      if (activeBoardNameEl) activeBoardNameEl.textContent = activeBoard.label[state.lang];
+      if (activeBoardNameEl) {
+        activeBoardNameEl.textContent = loc.boardLabels[activeBoard.id]?.label ?? activeBoard.id;
+      }
     }
 
     function applyPieceSet(): void {
@@ -1279,11 +1141,14 @@ function mountApp(): void {
 
       liveBoardEl.innerHTML = cells.join('');
 
-      if (boardEcoEl) boardEcoEl.textContent = activePos.eco[state.lang];
-      if (boardEvalEl) {
-        boardEvalEl.textContent = `Stockfish ${activePos.evalLabel} · ${t.customizer.bestPrefix}: ${activePos.bestMove[state.lang]}`;
+      const posMeta = loc.positionMeta[activePos.id];
+      if (boardEcoEl && posMeta) boardEcoEl.textContent = posMeta.eco;
+      if (boardEvalEl && posMeta) {
+        boardEvalEl.textContent = `Stockfish ${activePos.evalLabel} · ${t.customizer.bestPrefix}: ${posMeta.bestMove}`;
       }
-      if (activeBoardNameEl) activeBoardNameEl.textContent = activeBoard.label[state.lang];
+      if (activeBoardNameEl) {
+        activeBoardNameEl.textContent = loc.boardLabels[activeBoard.id]?.label ?? activeBoard.id;
+      }
       if (activePieceNameEl) activePieceNameEl.textContent = activePieceSet.label;
     }
 
@@ -1321,7 +1186,7 @@ function mountApp(): void {
       state.pieceSetId = preset.pieceSetId;
       if (state.boardCategory !== 'all') {
         state.boardCategory = 'all';
-        if (boardThemeGrid) boardThemeGrid.innerHTML = renderBoardSwatchesHtml(state);
+        if (boardThemeGrid) boardThemeGrid.innerHTML = renderBoardSwatchesHtml(state, loc);
         boardCategoryBar?.querySelectorAll<HTMLButtonElement>('.dc-cat-pill').forEach((pill) => {
           pill.setAttribute('aria-pressed', pill.dataset.boardCategory === 'all' ? 'true' : 'false');
         });
@@ -1331,14 +1196,10 @@ function mountApp(): void {
       applyBoardTheme();
       applyPieceSet();
       if (themeCtrl) {
-        const ctrl = themeCtrl;
-        runViewTransition(() => {
-          ctrl.setScheme(preset.scheme, { transition: false, persist: true });
-          ctrl.setTheme(preset.uiTheme, { transition: false, persist: true });
-        });
+        themeCtrl.setBoth(preset.uiTheme, preset.scheme, { transition: true, persist: true });
       }
       toast.show({
-        message: COPY[state.lang].toasts.presetApplied(preset.label[state.lang]),
+        message: getLocale().copy.toasts.presetApplied(loc.presetLabels[preset.id] ?? preset.id),
         variant: 'info',
         duration: 1800,
       });
@@ -1353,7 +1214,7 @@ function mountApp(): void {
         item.setAttribute('aria-pressed', item.dataset.boardCategory === cat ? 'true' : 'false');
       });
       if (boardThemeGrid) {
-        boardThemeGrid.innerHTML = renderBoardSwatchesHtml(state);
+        boardThemeGrid.innerHTML = renderBoardSwatchesHtml(state, loc);
       }
     });
 
@@ -1403,7 +1264,11 @@ function mountApp(): void {
     });
   }
 
-  render();
+  if (state.lang === 'es') {
+    void ensureLocale('es').then(() => render());
+  } else {
+    render();
+  }
 }
 
 mountApp();

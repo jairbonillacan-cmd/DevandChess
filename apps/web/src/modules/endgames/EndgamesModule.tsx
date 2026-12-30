@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 import { CheckCircle2, Crown, HelpCircle, Microscope, RotateCcw, Sparkles, Table2 } from 'lucide-solid';
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
-import { DuMatrixThinking, DuPrettyTabs, DuRollingNumber } from '../../components/devand/DevandPrimitives';
+import { DuMatrixThinking, DuRollingNumber } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
@@ -276,16 +276,31 @@ export function EndgamesModule() {
 
   return (
     <div class="space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2.5">
-        <DuPrettyTabs
-          size="sm"
-          ariaLabel={tr('Endgame categories', 'Categorías de finales')}
-          value={category()}
-          onChange={setCategory}
-          options={categories()}
-        />
+      {/* Whisper-quiet 28px inline category filter pills — ZERO double-nested DuPrettyTabs! */}
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <fieldset
+          aria-label={tr('Endgame categories', 'Categorías de finales')}
+          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <For each={categories()}>
+            {(cat) => {
+              const active = () => category() === cat.id;
+              return (
+                <button
+                  type="button"
+                  class="dc-toggle-pill shrink-0 whitespace-nowrap"
+                  data-active={active() ? 'true' : 'false'}
+                  aria-pressed={active() ? 'true' : 'false'}
+                  onClick={() => setCategory(cat.id)}
+                >
+                  {cat.label}
+                </button>
+              );
+            }}
+          </For>
+        </fieldset>
 
-        <span class="rounded-[7px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-secondary)] tabular-nums">
+        <span class="rounded-[7px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-2.5 py-0.5 text-[12px] font-medium text-[var(--text-secondary)] tabular-nums">
           {tr('Mastered', 'Dominados')}{' '}
           <strong class="ml-0.5 text-[var(--accent)]">
             <DuRollingNumber value={completedCount()} /> / {lessons().length}
@@ -295,7 +310,7 @@ export function EndgamesModule() {
 
       <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
         {/* Lesson List Sidebar — Tonal Elevation, Zero Wireframe */}
-        <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-2 max-h-[590px] overflow-y-auto space-y-0.5 xl:col-span-3">
+        <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-2 max-h-[590px] overflow-y-auto space-y-0.5 xl:col-span-3">
           <For each={filtered()}>
             {(lesson) => {
               const isActive = () => selected()?.id === lesson.id;
@@ -332,75 +347,80 @@ export function EndgamesModule() {
           </For>
         </div>
 
-        {/* Center Board + Compact Segmented Strength & Action Bar (ZERO Native <select>!) */}
+        {/* Center Board + Compact Segmented Strength & Action Bar */}
         <div class="flex flex-col items-center gap-2.5 xl:col-span-5">
-          <Show when={selected()}>
-            {(lesson) => (
-              <ChessboardSolid
-                fen={fen()}
-                orientation={lesson().playerColor}
-                movableColor={thinking() ? null : lesson().playerColor}
-                lastMove={lastMove()}
-                arrows={arrows()}
-                onMove={(f, t, p) => void handleMove(f, t, p)}
-                maxWidth={520}
-              />
-            )}
-          </Show>
+          <div
+            class="flex w-full flex-col gap-2.5"
+            style={{ 'max-width': 'min(calc(100dvh - 210px), 540px)' }}
+          >
+            <Show when={selected()}>
+              {(lesson) => (
+                <ChessboardSolid
+                  fen={fen()}
+                  orientation={lesson().playerColor}
+                  movableColor={thinking() ? null : lesson().playerColor}
+                  lastMove={lastMove()}
+                  arrows={arrows()}
+                  onMove={(f, t, p) => void handleMove(f, t, p)}
+                  maxWidth={540}
+                />
+              )}
+            </Show>
 
-          <div class="flex w-full max-w-[520px] flex-wrap items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] px-3 py-2">
-            <div class="flex items-center gap-2">
-              <span class="text-[11.5px] font-medium text-[var(--text-secondary)]">Stockfish</span>
-              <fieldset
-                aria-label={tr('Stockfish endgame strength', 'Fuerza de Stockfish')}
-                class="inline-flex items-center gap-0.5 rounded-[8px] bg-[var(--bg-elevated)] p-0.5 border-0 m-0 min-w-0"
-              >
-                <For each={STOCKFISH_LEVELS}>
-                  {(lvl) => {
-                    const isSelected = () => botElo() === lvl.elo;
-                    return (
-                      <button
-                        type="button"
-                        title={tr(lvl.titleEn, lvl.titleEs)}
-                        aria-pressed={isSelected() ? 'true' : 'false'}
-                        onClick={() => setBotElo(lvl.elo)}
-                        class={`h-7 rounded-[6px] px-2 text-[11.5px] font-medium tabular-nums cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
-                          isSelected()
-                            ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                            : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {lvl.label}
-                      </button>
-                    );
+            <div class="flex w-full flex-wrap items-center justify-between gap-2 rounded-[11px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] px-3 py-2">
+              <div class="flex items-center gap-2">
+                <span class="text-[11.5px] font-medium text-[var(--text-secondary)]">Stockfish</span>
+                <fieldset
+                  aria-label={tr('Stockfish endgame strength', 'Fuerza de Stockfish')}
+                  class="inline-flex items-center gap-0.5 rounded-[8px] bg-[var(--bg-elevated)] p-0.5 border-0 m-0 min-w-0"
+                >
+                  <For each={STOCKFISH_LEVELS}>
+                    {(lvl) => {
+                      const isSelected = () => botElo() === lvl.elo;
+                      return (
+                        <button
+                          type="button"
+                          title={tr(lvl.titleEn, lvl.titleEs)}
+                          aria-pressed={isSelected() ? 'true' : 'false'}
+                          onClick={() => setBotElo(lvl.elo)}
+                          class={`h-7 rounded-[6px] px-2 text-[11.5px] font-medium tabular-nums cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
+                            isSelected()
+                              ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                              : 'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {lvl.label}
+                        </button>
+                      );
+                    }}
+                  </For>
+                </fieldset>
+              </div>
+
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const s = selected();
+                    if (s) selectLesson(s);
                   }}
-                </For>
-              </fieldset>
-            </div>
-
-            <div class="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const s = selected();
-                  if (s) selectLesson(s);
-                }}
-                class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
-              >
-                <RotateCcw class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
-                <span>{tr('Reset', 'Reiniciar')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const s = selected();
-                  if (s) openInAnalysis({ fen: fen(), title: s.title });
-                }}
-                class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
-              >
-                <Microscope class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
-                <span>{tr('Analyze', 'Analizar')}</span>
-              </button>
+                  class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                >
+                  <RotateCcw class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                  <span>{tr('Reset', 'Reiniciar')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const s = selected();
+                    if (s) openInAnalysis({ fen: fen(), title: s.title });
+                  }}
+                  class="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+                >
+                  <Microscope class="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+                  <span>{tr('Analyze', 'Analizar')}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -410,7 +430,7 @@ export function EndgamesModule() {
           <Show when={selected()}>
             {(lesson) => (
               <>
-                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3">
+                <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3">
                   <div class="flex items-center justify-between gap-2">
                     <span class="inline-flex items-center gap-1.5 rounded-[7px] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent)]">
                       <Crown class="h-3.5 w-3.5" aria-hidden="true" />
@@ -502,14 +522,14 @@ export function EndgamesModule() {
                 </div>
 
                 <Show when={loadingSyzygy()}>
-                  <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-3.5">
+                  <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3.5">
                     <DuMatrixThinking label={tr('Querying Syzygy tablebase…', 'Consultando Syzygy…')} />
                   </div>
                 </Show>
 
                 <Show when={syzygy()}>
                   {(syz) => (
-                    <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-2.5">
+                    <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-2.5">
                       <h4 class="text-[13px] font-semibold text-[var(--text-primary)] m-0">
                         {tr('Syzygy Tablebase (up to 7 pieces)', 'Tablebase Syzygy (hasta 7 piezas)')}
                       </h4>

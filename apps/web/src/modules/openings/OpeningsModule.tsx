@@ -1,29 +1,40 @@
 import {
   describeIntervalEs,
-  type EcoOpening,
   type FsrsCardRecord,
   type FsrsGrade,
   formatSan,
-  type OpeningExplorerResult,
   type RepertoireNode,
   type RepertoireRecord,
   uciToSan,
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { BookMarked, CheckCircle2, Compass, Play, Plus, Search, Trash2, XCircle } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { BookMarked, CheckCircle2, Play, Plus, Trash2, XCircle } from 'lucide-solid';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+  Suspense,
+} from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
-import { WdlBar } from '../../components/board/WdlBar';
-import { DuPrettyChoice, DuPrettyDetails, DuPrettyTabs } from '../../components/devand/DevandPrimitives';
-import { api, apiRequest, fetchExplorerCached, getCachedExplorer, isAbortError } from '../../lib/api';
-import { lang, localeTag, tr } from '../../lib/i18n';
+import { api, apiRequest, isAbortError } from '../../lib/api';
+import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
-import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
+import { boardPrefs, profile, showToast } from '../../store/appStore';
 
-interface ExplorerCompat extends OpeningExplorerResult {
-  offline?: boolean;
-  opening?: { eco: string; name: string };
-}
+const EcoExplorerView = lazy(() => import('./EcoExplorerView').then((m) => ({ default: m.EcoExplorerView })));
+
+type OpeningsTab = 'repertoires' | 'drill' | 'explorer';
+
+const OPENINGS_MODES: ReadonlyArray<{ id: OpeningsTab; labelEn: string; labelEs: string }> = [
+  { id: 'repertoires', labelEn: 'My Repertoires', labelEs: 'Mis repertorios' },
+  { id: 'drill', labelEn: 'FSRS Drill', labelEs: 'Practicar FSRS' },
+  { id: 'explorer', labelEn: 'ECO & Explorer', labelEs: 'Explorador ECO' },
+];
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -35,7 +46,7 @@ export function OpeningsModule() {
   let repsAbort: AbortController | null = null;
   let treeAbort: AbortController | null = null;
 
-  const [tab, setTab] = createSignal<'repertoires' | 'drill' | 'explorer'>('repertoires');
+  const [tab, setTab] = createSignal<OpeningsTab>('repertoires');
   const [repertoires, setRepertoires] = createSignal<RepertoireRecord[]>([]);
   const [selectedRepId, setSelectedRepId] = createSignal('');
   const [activeRep, setActiveRep] = createSignal<RepertoireRecord | null>(null);
@@ -51,12 +62,6 @@ export function OpeningsModule() {
   const [drillFen, setDrillFen] = createSignal(START_FEN);
   const [drillStatus, setDrillStatus] = createSignal<'solving' | 'wrong' | 'solved'>('solving');
   const [drillHint, setDrillHint] = createSignal<BoardArrow[]>([]);
-
-  const [expFen, setExpFen] = createSignal(START_FEN);
-  const [expSource, setExpSource] = createSignal<'lichess' | 'masters'>('lichess');
-  const [expData, setExpData] = createSignal<ExplorerCompat | null>(null);
-  const [ecoSearch, setEcoSearch] = createSignal('');
-  const [ecoResults, setEcoResults] = createSignal<EcoOpening[]>([]);
 
   const loadRepertoires = async () => {
     repsAbort?.abort();
@@ -115,49 +120,6 @@ export function OpeningsModule() {
   createEffect(() => {
     const id = selectedRepId();
     if (id) void loadRepertoireTree(id);
-  });
-
-  createEffect(() => {
-    if (tab() !== 'explorer') return;
-    const fen = expFen();
-    const src = expSource();
-    const cached = getCachedExplorer(fen, src);
-    if (cached) {
-      setExpData(cached as ExplorerCompat);
-      return;
-    }
-    const ac = new AbortController();
-    void fetchExplorerCached(fen, src, { signal: ac.signal, laneKey: 'openings-explorer' })
-      .then((d) => {
-        if (!ac.signal.aborted && !disposed) setExpData(d as ExplorerCompat);
-      })
-      .catch(() => {});
-    onCleanup(() => {
-      ac.abort();
-    });
-  });
-
-  createEffect(() => {
-    if (tab() !== 'explorer') return;
-    const q = ecoSearch();
-    const ac = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await apiRequest<{ openings: EcoOpening[] }>(
-          `/api/openings/eco/search?q=${encodeURIComponent(q)}&limit=20`,
-          { signal: ac.signal }
-        );
-        if (!ac.signal.aborted && !disposed) setEcoResults(res.openings);
-      } catch (err) {
-        if (!isAbortError(err)) {
-          // ignore search error
-        }
-      }
-    }, 160);
-    onCleanup(() => {
-      ac.abort();
-      window.clearTimeout(timer);
-    });
   });
 
   const currentNode = createMemo(() => nodes().find((n) => n.id === currentNodeId()) ?? nodes()[0]);
@@ -310,42 +272,59 @@ export function OpeningsModule() {
 
   return (
     <div class="space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2.5">
-        <DuPrettyTabs
-          size="sm"
-          ariaLabel={tr('Openings sections', 'Secciones de aperturas')}
-          value={tab()}
-          onChange={(next) =>
-            next === 'drill' && drillCards().length === 0 && selectedRepId()
-              ? void startDrill(selectedRepId())
-              : setTab(next)
-          }
-          options={[
-            { id: 'repertoires', label: tr('My Repertoires', 'Mis repertorios') },
-            { id: 'drill', label: tr('FSRS Drill', 'Practicar FSRS') },
-            { id: 'explorer', label: tr('ECO & Explorer', 'Explorador ECO') },
-          ]}
-        />
+      {/* Whisper-quiet 28px inline mode pills — ZERO double-nested DuPrettyTabs! */}
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <fieldset
+          aria-label={tr('Openings sections', 'Secciones de aperturas')}
+          class="dc-toggle-group h-7 border-0 m-0 min-w-0 max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <For each={OPENINGS_MODES}>
+            {(mode) => {
+              const active = () => tab() === mode.id;
+              return (
+                <button
+                  type="button"
+                  class="dc-toggle-pill shrink-0 whitespace-nowrap"
+                  data-active={active() ? 'true' : 'false'}
+                  aria-pressed={active() ? 'true' : 'false'}
+                  onPointerOver={() => {
+                    if (mode.id === 'explorer') void EcoExplorerView.preload();
+                  }}
+                  onFocus={() => {
+                    if (mode.id === 'explorer') void EcoExplorerView.preload();
+                  }}
+                  onClick={() =>
+                    mode.id === 'drill' && drillCards().length === 0 && selectedRepId()
+                      ? void startDrill(selectedRepId())
+                      : setTab(mode.id)
+                  }
+                >
+                  {lang() === 'es' ? mode.labelEs : mode.labelEn}
+                </button>
+              );
+            }}
+          </For>
+        </fieldset>
       </div>
 
       {/* TAB 1: REPERTOIRES */}
       <Show when={tab() === 'repertoires'}>
         <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
           <div class="space-y-3 xl:col-span-3">
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-3 space-y-2.5 overflow-hidden">
-              <div class="text-[12.5px] font-semibold text-[var(--text-primary)] px-0.5">
+            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-2.5 space-y-1.5 overflow-hidden">
+              <div class="text-[12px] font-semibold text-[var(--text-secondary)] px-1.5 py-0.5">
                 {tr('Repertoires', 'Repertorios')}
               </div>
-              <div class="space-y-1.5 min-w-0">
+              <div class="space-y-0.5 min-w-0">
                 <For each={repertoires()}>
                   {(r) => {
                     const active = () => r.id === selectedRepId();
                     return (
                       <div
-                        class={`min-w-0 overflow-hidden rounded-[10px] p-2.5 space-y-1.5 transition-[background-color,box-shadow] duration-150 ${
+                        class={`min-w-0 overflow-hidden rounded-[9px] px-2.5 py-2 space-y-1 transition-[background-color,box-shadow] duration-150 ${
                           active()
-                            ? 'bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--accent)]'
-                            : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)]'
+                            ? 'bg-[var(--dc-active-soft)] ring-1 ring-inset ring-[var(--dc-active-border)]'
+                            : 'bg-transparent hover:bg-[var(--bg-hover)]'
                         }`}
                       >
                         <button
@@ -363,7 +342,7 @@ export function OpeningsModule() {
                               {r.name}
                             </span>
                           </span>
-                          <span class="rounded-[6px] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] shrink-0 tabular-nums">
+                          <span class="rounded-[6px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] shrink-0 tabular-nums">
                             {r.dueCount ?? 0}
                           </span>
                         </button>
@@ -374,7 +353,7 @@ export function OpeningsModule() {
                           <button
                             type="button"
                             onClick={() => void startDrill(r.id)}
-                            class="inline-flex h-6 items-center gap-1 rounded-[6px] bg-transparent px-1.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-surface)] shrink-0 transition-colors cursor-pointer"
+                            class="inline-flex h-6 items-center gap-1 rounded-[6px] bg-transparent px-1.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-elevated)] shrink-0 transition-colors cursor-pointer"
                           >
                             <Play class="h-3 w-3" aria-hidden="true" />
                             <span>{tr('Drill', 'Practicar')}</span>
@@ -387,7 +366,7 @@ export function OpeningsModule() {
               </div>
             </div>
 
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-3 space-y-2.5">
+            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-3 space-y-2.5">
               <div class="text-[12.5px] font-semibold text-[var(--text-primary)]">
                 {tr('New repertoire', 'Nuevo repertorio')}
               </div>
@@ -453,11 +432,11 @@ export function OpeningsModule() {
               orientation={activeRep()?.color ?? 'white'}
               arrows={treeArrows()}
               onMove={(f, t, p) => void handleTreeBoardMove(f, t, p)}
-              maxWidth={510}
+              maxWidth={540}
             />
           </div>
 
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 xl:col-span-4">
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5 xl:col-span-4">
             <Show when={activeRep()}>
               {(rep) => (
                 <>
@@ -493,7 +472,7 @@ export function OpeningsModule() {
                     </Show>
                   </div>
 
-                  <div class="rounded-[10px] bg-[var(--bg-elevated)] p-3 space-y-2">
+                  <div class="space-y-1.5 pt-2.5 border-t border-[var(--border-subtle)]">
                     <div class="text-[11px] font-medium text-[var(--text-muted)]">
                       {tr('Current line', 'Línea actual')}
                     </div>
@@ -511,7 +490,7 @@ export function OpeningsModule() {
                               class={`h-7 rounded-[7px] px-2 text-[12px] font-medium tabular-nums cursor-pointer transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97] ${
                                 isCurrent()
                                   ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] ring-1 ring-inset ring-[var(--dc-active-border)]'
-                                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                               }`}
                               style={{ 'font-family': i() === 0 ? undefined : 'var(--app-mono-font)' }}
                             >
@@ -525,7 +504,7 @@ export function OpeningsModule() {
                     </div>
                   </div>
 
-                  <div class="space-y-2">
+                  <div class="space-y-2 pt-2.5 border-t border-[var(--border-subtle)]">
                     <div class="text-[12px] font-medium text-[var(--text-secondary)]">
                       {tr('Continuations (move on board to add)', 'Continuaciones (mueve para extender)')}
                     </div>
@@ -601,10 +580,10 @@ export function OpeningsModule() {
               movableColor={drillFen().split(' ')[1] === 'b' ? 'black' : 'white'}
               arrows={drillHint()}
               onMove={handleDrillMove}
-              maxWidth={520}
+              maxWidth={540}
             />
           </div>
-          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3.5 lg:col-span-6">
+          <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-subtle)] p-4 space-y-3.5 lg:col-span-6">
             <Show
               when={activeDrillCard()}
               fallback={
@@ -730,191 +709,26 @@ export function OpeningsModule() {
         </div>
       </Show>
 
-      {/* TAB 3: ECO & EXPLORER */}
+      {/* TAB 3: LAZY ECO & EXPLORER */}
       <Show when={tab() === 'explorer'}>
-        <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-          <div class="space-y-2.5 xl:col-span-5">
-            <div class="flex justify-center">
-              <ChessboardSolid
-                fen={expFen()}
-                onMove={(from, to, promo) => {
-                  const c = new Chess(expFen());
-                  const m = c.move({ from, to, promotion: promo ?? 'q' });
-                  if (m) {
-                    setExpFen(c.fen());
-                    playChessSound('move', soundOn());
-                  }
-                }}
-                maxWidth={480}
-              />
-            </div>
-            <div class="mx-auto flex w-full max-w-[480px] flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setExpFen(START_FEN)}
-                class="inline-flex h-8 items-center rounded-[8px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[background-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
-              >
-                {tr('Starting position', 'Posición inicial')}
-              </button>
-              <DuPrettyChoice
-                ariaLabel={tr('Explorer source', 'Fuente del explorador')}
-                value={expSource()}
-                onChange={setExpSource}
-                options={[
-                  { id: 'lichess', label: 'Lichess' },
-                  { id: 'masters', label: tr('Masters', 'Maestros') },
-                ]}
-              />
-            </div>
-          </div>
-
-          <div class="space-y-3 xl:col-span-7">
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-3">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <h3 class="text-[13px] font-semibold text-[var(--text-primary)] flex items-center gap-2 m-0">
-                  <Compass class="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
-                  <span>{tr('Opening statistics', 'Estadísticas de apertura')}</span>
-                </h3>
-                <Show when={expData()?.opening}>
-                  {(op) => (
-                    <span class="rounded-[7px] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-primary)]">
-                      {op().eco} · {op().name}
-                    </span>
-                  )}
-                </Show>
-              </div>
-
-              <Show
-                when={(expData()?.moves?.length ?? 0) > 0}
-                fallback={
-                  <p class="text-[12px] text-[var(--text-muted)] m-0">
-                    {tr(
-                      'No explorer games for this position. Offline ECO search remains available below.',
-                      'Sin estadísticas para esta posición; el buscador ECO offline sigue disponible abajo.'
-                    )}
-                  </p>
-                }
-              >
-                <div class="space-y-0.5">
-                  <For each={(expData()?.moves ?? []).slice(0, 8)}>
-                    {(m) => {
-                      const tot = Math.max(1, m.white + m.draws + m.black);
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const c = new Chess(expFen());
-                            if (c.move(m.san)) setExpFen(c.fen());
-                          }}
-                          class="flex w-full items-center gap-2.5 rounded-[8px] bg-transparent hover:bg-[var(--bg-hover)] px-2.5 py-1.5 text-left transition-colors cursor-pointer"
-                        >
-                          <span
-                            class="w-12 text-[12.5px] font-semibold text-[var(--text-primary)]"
-                            style={{ 'font-family': 'var(--app-mono-font)' }}
-                          >
-                            {formatSan(m.san, notation())}
-                          </span>
-                          <span class="w-20 text-right text-[11.5px] text-[var(--text-muted)] tabular-nums">
-                            {tot.toLocaleString(localeTag())}
-                          </span>
-                          <div class="flex-1">
-                            <WdlBar white={m.white} draws={m.draws} black={m.black} />
-                          </div>
-                          <span class="w-12 text-right text-[11.5px] text-[var(--text-muted)] tabular-nums">
-                            {m.averageRating ?? '—'}
-                          </span>
-                        </button>
-                      );
-                    }}
-                  </For>
-                </div>
-
-                <Show when={(expData()?.topGames?.length ?? 0) > 0}>
-                  <DuPrettyDetails
-                    summary={`${tr('Notable games', 'Partidas notables')} (${expData()?.topGames.length})`}
-                  >
-                    <div class="space-y-1 pt-1">
-                      <For each={(expData()?.topGames ?? []).slice(0, 5)}>
-                        {(g) => (
-                          <div class="flex items-center justify-between gap-2 rounded-[8px] bg-[var(--bg-elevated)] px-3 py-1.5">
-                            <span class="truncate text-[12px] text-[var(--text-primary)] min-w-0">
-                              <strong>{g.white.name}</strong> vs <strong>{g.black.name}</strong>
-                              {g.year ? ` (${g.year})` : ''}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openInAnalysis({
-                                  pgn: g.pgn || undefined,
-                                  fen: g.pgn ? undefined : expFen(),
-                                  title: `${g.white.name} - ${g.black.name}`,
-                                  newTab: true,
-                                })
-                              }
-                              class="inline-flex h-6 items-center rounded-[6px] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] px-2 text-[11px] font-medium text-[var(--text-primary)] shrink-0 transition-colors cursor-pointer"
-                            >
-                              {tr('Analyze', 'Analizar')}
-                            </button>
-                          </div>
-                        )}
-                      </For>
-                    </div>
-                  </DuPrettyDetails>
-                </Show>
-              </Show>
-            </div>
-
-            <div class="rounded-[14px] bg-[var(--bg-surface)] ring-1 ring-inset ring-[var(--border-hairline)] p-4 space-y-2.5">
-              <div class="relative">
-                <Search
-                  class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--text-muted)]"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  autocomplete="off"
-                  aria-label={tr('Search offline ECO openings', 'Buscar aperturas ECO offline')}
-                  value={ecoSearch()}
-                  onInput={(e) => setEcoSearch(e.currentTarget.value)}
-                  placeholder={tr(
-                    'Search 3,865 offline ECO openings (e.g. Sicilian, C50)…',
-                    'Buscar en 3,865 aperturas ECO offline (ej. Siciliana, C50)…'
-                  )}
-                  class="w-full h-9 rounded-[9px] bg-[var(--bg-elevated)] pl-9 pr-3 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border-0 ring-1 ring-inset ring-transparent focus:ring-[var(--accent)] focus:outline-none"
-                />
-              </div>
-              <div class="max-h-56 overflow-y-auto space-y-0.5">
-                <For each={ecoResults()}>
-                  {(op) => (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const c = new Chess();
-                        try {
-                          c.loadPgn(op.pgn);
-                          setExpFen(c.fen());
-                        } catch {
-                          // ignore
-                        }
-                      }}
-                      class="flex w-full min-w-0 items-center gap-2.5 rounded-[8px] bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer border-0"
-                    >
-                      <span class="rounded-[5px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent)] shrink-0 tabular-nums">
-                        {op.eco}
-                      </span>
-                      <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--text-primary)]">
-                        {lang() === 'es' ? op.nameEs || op.name : op.name}
-                      </span>
-                      <span class="max-w-[160px] shrink-0 truncate text-[11.5px] text-[var(--text-muted)]">
-                        {op.pgn}
-                      </span>
-                    </button>
-                  )}
-                </For>
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              aria-busy="true"
+              class="grid grid-cols-1 gap-4 xl:grid-cols-12"
+              aria-label={tr('Loading opening explorer…', 'Cargando explorador de aperturas…')}
+            >
+              <div class="rounded-[14px] bg-[var(--bg-surface)] aspect-square w-full max-w-[500px] justify-self-center opacity-70 xl:col-span-5" />
+              <div class="space-y-3 xl:col-span-7">
+                <div class="rounded-[14px] bg-[var(--bg-surface)] h-56 opacity-70" />
+                <div class="rounded-[14px] bg-[var(--bg-surface)] h-48 opacity-55" />
               </div>
             </div>
-          </div>
-        </div>
+          }
+        >
+          <EcoExplorerView />
+        </Suspense>
       </Show>
     </div>
   );

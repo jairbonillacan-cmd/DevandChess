@@ -50,6 +50,10 @@
     --accent-soft: color-mix(in oklab, var(--md-sys-color-primary-container) 14%, transparent);
     --accent-ink: var(--md-sys-color-on-primary-container);
 
+    /* Harmonized slate mini-board swatch colors (zero glaring white bars in dark mode) */
+    --dc-mini-l: light-dark(#d8dfe5, #838f9d);
+    --dc-mini-d: light-dark(#93a5b3, #505966);
+
     /* Three-engine accents calibrated for all 19 Light/Dark themes */
     --engine-sf: light-dark(#146c2e, #6dd58c);
     --engine-lc0: light-dark(#6c2bd9, #d2bcff);
@@ -113,6 +117,14 @@
     outline-offset: 2px;
   }
 
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
   code,
   kbd,
   pre {
@@ -163,22 +175,37 @@
       box-shadow: 0 0 0 1px var(--border-subtle);
     }
 
-    .app-container:has(.app-nav) .app-view:has(> .app-view-content) > .app-header {
-      min-block-size: 52px;
-      padding: 8px 20px;
+    /* Crisp, understated 44px studio top bar — beats all 7 nav styles in devand-ui cleanly */
+    .app-main .app-container:has(.app-nav) .app-view:has(> .app-view-content) > .app-header {
+      min-block-size: 44px;
+      block-size: 44px;
+      padding: 0 18px;
       border-block-end: 1px solid var(--border-subtle);
+      background: color-mix(in oklab, var(--md-sys-color-background) 84%, transparent);
+      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
       box-shadow: none;
     }
 
-    .app-container:has(.app-nav) .app-header-title {
-      font-size: 15.5px;
-      font-weight: 600;
-      letter-spacing: -0.02em;
+    @media (prefers-reduced-transparency: reduce) {
+      .app-main .app-container:has(.app-nav) .app-view:has(> .app-view-content) > .app-header {
+        background: var(--md-sys-color-background);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+    }
+
+    .app-main .app-container:has(.app-nav) .app-header .app-header-title {
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: -0.012em;
       line-height: 1.2;
+      color: var(--md-sys-color-on-surface-variant);
+      margin: 0;
     }
 
     .app-view-content {
-      padding: 16px 20px 24px;
+      padding: 12px 18px 20px;
     }
 
     /* Locked-viewport Analysis Studio on xl desktop (zero outer scroll) */
@@ -187,7 +214,7 @@
         overflow: hidden;
       }
       .app-view-content:has(.dc-analysis-studio) {
-        padding: 10px 20px 12px;
+        padding: 8px 16px 10px;
         overflow: hidden;
         flex: 1 1 0%;
         min-block-size: 0;
@@ -268,17 +295,19 @@
   }
 
   @media only screen and (max-width: 680px) {
-    .app-view:has(> .app-view-content) > .app-header {
+    .app-main .app-view:has(> .app-view-content) > .app-header {
       flex-wrap: nowrap;
-      min-block-size: 52px;
+      min-block-size: 48px;
       gap: 8px;
-      padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
+      padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px;
       border-block-end: 1px solid var(--border-subtle);
     }
-    .app-header-title {
-      font-size: 15.5px;
+    .app-main .app-header .app-header-title {
+      font-size: 14.5px;
       font-weight: 600;
-      letter-spacing: -0.02em;
+      letter-spacing: -0.015em;
+      color: var(--md-sys-color-on-surface);
+      margin: 0;
     }
     .app-view-content {
       padding: 12px 14px calc(92px + env(safe-area-inset-bottom, 0px));
@@ -511,9 +540,9 @@
   .dc-tool-btn--search {
     background: var(--bg-elevated);
     color: var(--md-sys-color-on-surface-variant);
-    min-inline-size: 176px;
+    min-inline-size: 162px;
     justify-content: space-between;
-    padding: 0 7px 0 10px;
+    padding: 0 6px 0 9px;
   }
   .dc-tool-btn--icon { inline-size: 30px; padding: 0; }
   .dc-tool-btn--compact { block-size: 28px; padding: 0 8px; font-size: 12px; }
@@ -558,9 +587,9 @@
   .dc-lang-switch {
     display: inline-flex;
     align-items: center;
-    block-size: 30px;
+    block-size: 28px;
     padding: 2px;
-    border-radius: 8px;
+    border-radius: 7px;
     border: none;
     background: transparent;
     gap: 1px;
@@ -569,11 +598,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-inline-size: 26px;
-    block-size: 24px;
+    min-inline-size: 24px;
+    block-size: 22px;
     padding: 0 6px;
     border: none;
-    border-radius: 6px;
+    border-radius: 5px;
     background: transparent;
     color: var(--md-sys-color-outline);
     font-size: 11px;
@@ -584,6 +613,38 @@
   .dc-lang-switch__btn[aria-pressed="true"] {
     background: var(--bg-elevated);
     color: var(--md-sys-color-on-surface);
+  }
+
+  /* Tonal collapsible studio drawer (refined radius + quiet hairline) */
+  details.pretty-details {
+    border-radius: 12px;
+    box-shadow: 0 0 0 1px var(--border-subtle) inset;
+  }
+  details.pretty-details > summary {
+    padding: 11px 14px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .pretty-details__panel {
+    padding: 0 14px 14px;
+  }
+
+  /* Harmonized 4-square alternating slate mini-board swatch strip (Dark & Light calibrated) */
+  .dc-piece-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: center;
+    justify-items: center;
+    border-radius: 7px;
+    padding: 4px 2px;
+    background: linear-gradient(
+      90deg,
+      var(--dc-mini-d) 0% 25%,
+      var(--dc-mini-l) 25% 50%,
+      var(--dc-mini-d) 50% 75%,
+      var(--dc-mini-l) 75% 100%
+    );
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 9%, transparent) inset;
   }
 
   /* Dense hairline-divided list rows */
@@ -724,20 +785,25 @@
   .blindfold-board .cg-wrap piece { opacity: 0.035; transition: opacity var(--dc-t); }
   .blindfold-board:hover .cg-wrap piece { opacity: 0.14; }
 
-  /* ==================== UNIFIED ANALYSIS BAR & CONTROLS ==================== */
+  /* ==================== SINGLE-ROW 40PX ANALYSIS WORKSPACE BAR ==================== */
   .dc-analysis-bar {
-    border-radius: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-block-size: 40px;
+    padding: 5px 8px;
+    border-radius: 11px;
     background: var(--bg-surface);
     box-shadow: 0 0 0 1px var(--border-subtle) inset;
-    overflow: hidden;
   }
   .dc-tab-strip {
     display: flex;
     align-items: center;
     gap: 2px;
-    padding: 4px 6px;
-    border-block-end: 1px solid var(--border-subtle);
-    background: var(--dc-veil);
+    min-inline-size: 0;
+    flex: 1 1 200px;
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -747,9 +813,9 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    max-inline-size: 196px;
+    max-inline-size: 210px;
     min-inline-size: 84px;
-    block-size: 27px;
+    block-size: 28px;
     padding: 0 7px 0 10px;
     border-radius: 7px;
     border: none;
@@ -787,10 +853,24 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    min-block-size: 38px;
-    padding: 4px 10px;
+    gap: 4px;
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  @media only screen and (max-width: 680px) {
+    .dc-action-strip {
+      inline-size: 100%;
+    }
+  }
+
+  /* Open hairline-divided rows inside ONE unified tonal surface (zero nested dark boxes) */
+  .dc-engine-section {
+    padding-block-start: 8px;
+    border-block-start: 1px solid var(--border-subtle);
+  }
+  .dc-engine-section:first-child {
+    padding-block-start: 6px;
   }
 
   .dc-wdl-bar {
@@ -810,9 +890,9 @@
     min-inline-size: 0;
     overflow: hidden;
   }
-  .dc-wdl-bar__w { background: #eceae4; color: #16181c; }
-  .dc-wdl-bar__d { background: #8a8784; color: #faf9f6; }
-  .dc-wdl-bar__b { background: #23262c; color: #f3f1eb; }
+  .dc-wdl-bar__w { background: #dedcd4; color: #1c1f26; }
+  .dc-wdl-bar__d { background: #7f838c; color: #f6f5f0; }
+  .dc-wdl-bar__b { background: #25282f; color: #e5e3dc; }
 
   .dc-nag-pill {
     display: inline-flex;
@@ -920,6 +1000,17 @@
     box-shadow: 0 0 0 1px var(--md-sys-color-primary) inset;
   }
 
+  /* Harmonized slate board cell for BoardSetupModal piece palette — wins over .dc-swatch-card */
+  .dc-swatch-card.dc-piece-cell {
+    background: linear-gradient(135deg, var(--dc-mini-l) 0% 50%, var(--dc-mini-d) 50% 100%);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--md-sys-color-on-surface) 9%, transparent) inset;
+  }
+  .dc-swatch-card.dc-piece-cell[data-active="true"] {
+    background: linear-gradient(135deg, var(--dc-mini-l) 0% 50%, var(--dc-mini-d) 50% 100%);
+    border-color: var(--md-sys-color-primary);
+    box-shadow: 0 0 0 1.5px var(--md-sys-color-primary) inset;
+  }
+
   .dc-filter-pill {
     display: inline-flex;
     align-items: center;
@@ -953,6 +1044,10 @@
     .dc-swatch-card:hover,
     .dc-preset-tile:hover {
       background: var(--bg-hover);
+    }
+    .dc-swatch-card.dc-piece-cell:hover {
+      background: linear-gradient(135deg, var(--dc-mini-l) 0% 50%, var(--dc-mini-d) 50% 100%);
+      filter: brightness(1.06);
     }
     .dc-tab:hover { background: var(--bg-elevated); color: var(--md-sys-color-on-surface); }
     .dc-lang-switch__btn:hover,

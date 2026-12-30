@@ -4,6 +4,16 @@ export const LOCALE_ES: LocaleData = {
   heroAlt:
     'Estudio de análisis de DevandChess mostrando partidas en pestañas, Stockfish 19, Lc0 y Maia-3 en paralelo',
   boardLabels: {
+    onebit: { label: '1-Bit Retro', shortLabel: '1-Bit' },
+    grain: { label: 'Grano Editorial', shortLabel: 'Grano' },
+    pocket: { label: 'Pocket LCD', shortLabel: 'Pocket' },
+    rosedither: { label: 'Rosa Dither', shortLabel: 'Rosa' },
+    engraving: { label: 'Grabado 1925', shortLabel: 'Grabado' },
+    risograph: { label: 'Risografía', shortLabel: 'Riso' },
+    blueprint: { label: 'Plano Técnico', shortLabel: 'Blueprint' },
+    phosphor: { label: 'Fósforo CRT', shortLabel: 'CRT' },
+    bauhaus: { label: 'Retícula Bauhaus', shortLabel: 'Bauhaus' },
+    tatami: { label: 'Tatami Kyoto', shortLabel: 'Tatami' },
     hielo: { label: 'Hielo Azul', shortLabel: 'Hielo' },
     oliva: { label: 'Oliva Torneo', shortLabel: 'Oliva' },
     cerezo: { label: 'Cerezo Clásico', shortLabel: 'Cerezo' },
@@ -24,6 +34,12 @@ export const LOCALE_ES: LocaleData = {
     terracota: { label: 'Terracota', shortLabel: 'Terracota' },
   },
   presetLabels: {
+    'stardust-1bit': 'Stardust 1-Bit',
+    'pocket-1989': 'Pocket 1989',
+    'print-grain': 'Grano Editorial',
+    'rose-press': 'Rosa Press',
+    'cyan-blueprint': 'Plano Técnico',
+    'monograph-1925': 'Libro 1925',
     'nordic-ice': 'Hielo Nórdico',
     'tournament-classic': 'Clásico de Torneo',
     'warm-walnut': 'Nogal Cálido',
@@ -79,7 +95,7 @@ export const LOCALE_ES: LocaleData = {
       alt: 'Estudio de personalización de tableros y piezas de DevandChess con conjuntos curados y SVG locales',
       title: 'Estudio de tableros y piezas',
       caption:
-        'Alterna entre 6 conjuntos de un clic, 18 tableros calibrados, 14 sets SVG locales y 19 temas claro y oscuro.',
+        'Alterna entre 12 conjuntos de un clic, 28 tableros (incluyendo 1-bit dither, grabado, risografía y blueprint), 20 sets SVG locales y 19 temas claro y oscuro.',
     },
   ],
   quickStartLabels: [
@@ -124,11 +140,11 @@ export const LOCALE_ES: LocaleData = {
     },
     customizer: {
       title: 'Tu tablero, tus reglas.',
-      desc: 'Elige un conjunto curado o combina 18 superficies de tablero con 14 sets de piezas SVG locales. Cada paleta se adapta con limpieza al modo Claro y Oscuro.',
+      desc: 'Elige un conjunto curado o combina 28 superficies de tablero — incluyendo 1-bit dither, grano editorial, grabado en cobre, risografía, plano técnico y fósforo CRT — con 20 sets de piezas SVG locales.',
       presetsLabel: 'Conjuntos de un clic',
-      presetsHint: 'Ajusta tablero, piezas y paleta del sitio al mismo tiempo',
-      boardsLabel: '18 temas de tablero',
-      piecesLabel: '14 sets de piezas SVG locales',
+      presetsHint: 'Ediciones gráficas originales y estilos clásicos de torneo',
+      boardsLabel: '28 temas de tablero',
+      piecesLabel: '20 sets de piezas SVG locales',
       positionLabel: 'Posición de ejemplo',
       coordsLabel: 'Coordenadas',
       flipLabel: 'Voltear tablero',
@@ -137,6 +153,7 @@ export const LOCALE_ES: LocaleData = {
       clickSquareHint: 'Haz clic en una casilla para marcarla',
       categories: {
         all: 'Todos',
+        artisan: 'Originales',
         classic: 'Clásico',
         wood: 'Madera',
         modern: 'Moderno',
@@ -217,7 +234,7 @@ export const LOCALE_ES: LocaleData = {
       currentItems: [
         'Estudio de análisis multi-pestaña con Stockfish 19, Lc0 DirectML GPU y Maia-3 en paralelo',
         'Explorador embebido de Maestros y Lichess, símbolos NAG, comentarios y editor de posiciones',
-        '14 sets de piezas SVG locales, 18 tableros calibrados, 6 conjuntos de un clic y 19 paletas Claro/Oscuro',
+        '20 sets de piezas SVG locales (incl. 1-Bit Ink, Pixel, Bauhaus y Monografía), 28 tableros (10 ediciones gráficas con textura + 18 calibrados), 12 conjuntos y 19 paletas Claro/Oscuro',
         '50,000 problemas locales con DuckDB Parquet, ciclos Woodpecker, repaso FSRS y 32 finales esenciales',
         'Escáner offline ONNX de diagramas PDF y torneos en vivo con apertura directa en pestañas de análisis',
         'Interfaz bilingüe en inglés y español en la aplicación de escritorio y el sitio web',

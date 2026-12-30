@@ -163,13 +163,13 @@ describe('@escaque/shared', () => {
     expect(coach.explanation).toContain('Ac4');
   });
 
-  it('valida preferencias de tablero/piezas (14 sets, 18 temas, idioma en/es) y mapea temas heredados', () => {
+  it('valida preferencias de tablero/piezas (20 sets, 28 temas, idioma en/es) y mapea temas heredados', () => {
     expect(APP_VERSION).toBe('0.1.0-alpha');
     expect(APP_STAGE).toBe('alpha');
     expect(APP_LANGUAGES).toEqual(['en', 'es']);
     expect(DEFAULT_LANGUAGE).toBe('en');
 
-    expect(PIECE_SETS).toHaveLength(14);
+    expect(PIECE_SETS).toHaveLength(20);
     expect([...PIECE_SETS]).toEqual([
       'cburnett',
       'merida',
@@ -185,13 +185,19 @@ describe('@escaque/shared', () => {
       'dubrovny',
       'kosal',
       'companion',
+      'inkbit',
+      'pixel',
+      'bauhaus',
+      'riohacha',
+      'spatial',
+      'icpieces',
     ]);
     for (const set of PIECE_SETS) {
       expect(isPieceSet(set)).toBe(true);
       expect(normalizePieceSet(set.toUpperCase())).toBe(set);
     }
 
-    expect(BOARD_THEMES).toHaveLength(18);
+    expect(BOARD_THEMES).toHaveLength(28);
     expect([...BOARD_THEMES]).toEqual([
       'hielo',
       'piedra',
@@ -211,6 +217,16 @@ describe('@escaque/shared', () => {
       'lino',
       'oceano',
       'terracota',
+      'onebit',
+      'grain',
+      'pocket',
+      'rosedither',
+      'engraving',
+      'risograph',
+      'blueprint',
+      'phosphor',
+      'bauhaus',
+      'tatami',
     ]);
     for (const theme of BOARD_THEMES) {
       expect(isBoardTheme(theme)).toBe(true);

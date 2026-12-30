@@ -199,3 +199,88 @@
 .piece-set-companion piece.bishop.black { background-image: url("/pieces/companion/bB.svg"); }
 .piece-set-companion piece.knight.black { background-image: url("/pieces/companion/bN.svg"); }
 .piece-set-companion piece.pawn.black { background-image: url("/pieces/companion/bP.svg"); }
+
+/* 15. 1-Bit Ink (Stardust-inspired high-contrast ink) */
+.piece-set-inkbit piece.king.white { background-image: url("/pieces/inkbit/wK.svg"); }
+.piece-set-inkbit piece.queen.white { background-image: url("/pieces/inkbit/wQ.svg"); }
+.piece-set-inkbit piece.rook.white { background-image: url("/pieces/inkbit/wR.svg"); }
+.piece-set-inkbit piece.bishop.white { background-image: url("/pieces/inkbit/wB.svg"); }
+.piece-set-inkbit piece.knight.white { background-image: url("/pieces/inkbit/wN.svg"); }
+.piece-set-inkbit piece.pawn.white { background-image: url("/pieces/inkbit/wP.svg"); }
+.piece-set-inkbit piece.king.black { background-image: url("/pieces/inkbit/bK.svg"); }
+.piece-set-inkbit piece.queen.black { background-image: url("/pieces/inkbit/bQ.svg"); }
+.piece-set-inkbit piece.rook.black { background-image: url("/pieces/inkbit/bR.svg"); }
+.piece-set-inkbit piece.bishop.black { background-image: url("/pieces/inkbit/bB.svg"); }
+.piece-set-inkbit piece.knight.black { background-image: url("/pieces/inkbit/bN.svg"); }
+.piece-set-inkbit piece.pawn.black { background-image: url("/pieces/inkbit/bP.svg"); }
+
+/* 16. Pixel (Retro 8-bit) */
+.piece-set-pixel piece { image-rendering: pixelated; }
+.piece-set-pixel piece.king.white { background-image: url("/pieces/pixel/wK.svg"); }
+.piece-set-pixel piece.queen.white { background-image: url("/pieces/pixel/wQ.svg"); }
+.piece-set-pixel piece.rook.white { background-image: url("/pieces/pixel/wR.svg"); }
+.piece-set-pixel piece.bishop.white { background-image: url("/pieces/pixel/wB.svg"); }
+.piece-set-pixel piece.knight.white { background-image: url("/pieces/pixel/wN.svg"); }
+.piece-set-pixel piece.pawn.white { background-image: url("/pieces/pixel/wP.svg"); }
+.piece-set-pixel piece.king.black { background-image: url("/pieces/pixel/bK.svg"); }
+.piece-set-pixel piece.queen.black { background-image: url("/pieces/pixel/bQ.svg"); }
+.piece-set-pixel piece.rook.black { background-image: url("/pieces/pixel/bR.svg"); }
+.piece-set-pixel piece.bishop.black { background-image: url("/pieces/pixel/bB.svg"); }
+.piece-set-pixel piece.knight.black { background-image: url("/pieces/pixel/bN.svg"); }
+.piece-set-pixel piece.pawn.black { background-image: url("/pieces/pixel/bP.svg"); }
+
+/* 17. Bauhaus (1923 Architectural Geometric) */
+.piece-set-bauhaus piece.king.white { background-image: url("/pieces/bauhaus/wK.svg"); }
+.piece-set-bauhaus piece.queen.white { background-image: url("/pieces/bauhaus/wQ.svg"); }
+.piece-set-bauhaus piece.rook.white { background-image: url("/pieces/bauhaus/wR.svg"); }
+.piece-set-bauhaus piece.bishop.white { background-image: url("/pieces/bauhaus/wB.svg"); }
+.piece-set-bauhaus piece.knight.white { background-image: url("/pieces/bauhaus/wN.svg"); }
+.piece-set-bauhaus piece.pawn.white { background-image: url("/pieces/bauhaus/wP.svg"); }
+.piece-set-bauhaus piece.king.black { background-image: url("/pieces/bauhaus/bK.svg"); }
+.piece-set-bauhaus piece.queen.black { background-image: url("/pieces/bauhaus/bQ.svg"); }
+.piece-set-bauhaus piece.rook.black { background-image: url("/pieces/bauhaus/bR.svg"); }
+.piece-set-bauhaus piece.bishop.black { background-image: url("/pieces/bauhaus/bB.svg"); }
+.piece-set-bauhaus piece.knight.black { background-image: url("/pieces/bauhaus/bN.svg"); }
+.piece-set-bauhaus piece.pawn.black { background-image: url("/pieces/bauhaus/bP.svg"); }
+
+/* 18. Riohacha (Hand-inked Artistic) */
+.piece-set-riohacha piece.king.white { background-image: url("/pieces/riohacha/wK.svg"); }
+.piece-set-riohacha piece.queen.white { background-image: url("/pieces/riohacha/wQ.svg"); }
+.piece-set-riohacha piece.rook.white { background-image: url("/pieces/riohacha/wR.svg"); }
+.piece-set-riohacha piece.bishop.white { background-image: url("/pieces/riohacha/wB.svg"); }
+.piece-set-riohacha piece.knight.white { background-image: url("/pieces/riohacha/wN.svg"); }
+.piece-set-riohacha piece.pawn.white { background-image: url("/pieces/riohacha/wP.svg"); }
+.piece-set-riohacha piece.king.black { background-image: url("/pieces/riohacha/bK.svg"); }
+.piece-set-riohacha piece.queen.black { background-image: url("/pieces/riohacha/bQ.svg"); }
+.piece-set-riohacha piece.rook.black { background-image: url("/pieces/riohacha/bR.svg"); }
+.piece-set-riohacha piece.bishop.black { background-image: url("/pieces/riohacha/bB.svg"); }
+.piece-set-riohacha piece.knight.black { background-image: url("/pieces/riohacha/bN.svg"); }
+.piece-set-riohacha piece.pawn.black { background-image: url("/pieces/riohacha/bP.svg"); }
+
+/* 19. Spatial (Sculpted Geometric) */
+.piece-set-spatial piece.king.white { background-image: url("/pieces/spatial/wK.svg"); }
+.piece-set-spatial piece.queen.white { background-image: url("/pieces/spatial/wQ.svg"); }
+.piece-set-spatial piece.rook.white { background-image: url("/pieces/spatial/wR.svg"); }
+.piece-set-spatial piece.bishop.white { background-image: url("/pieces/spatial/wB.svg"); }
+.piece-set-spatial piece.knight.white { background-image: url("/pieces/spatial/wN.svg"); }
+.piece-set-spatial piece.pawn.white { background-image: url("/pieces/spatial/wP.svg"); }
+.piece-set-spatial piece.king.black { background-image: url("/pieces/spatial/bK.svg"); }
+.piece-set-spatial piece.queen.black { background-image: url("/pieces/spatial/bQ.svg"); }
+.piece-set-spatial piece.rook.black { background-image: url("/pieces/spatial/bR.svg"); }
+.piece-set-spatial piece.bishop.black { background-image: url("/pieces/spatial/bB.svg"); }
+.piece-set-spatial piece.knight.black { background-image: url("/pieces/spatial/bN.svg"); }
+.piece-set-spatial piece.pawn.black { background-image: url("/pieces/spatial/bP.svg"); }
+
+/* 20. IC Pieces (Vintage Book Monograph) */
+.piece-set-icpieces piece.king.white { background-image: url("/pieces/icpieces/wK.svg"); }
+.piece-set-icpieces piece.queen.white { background-image: url("/pieces/icpieces/wQ.svg"); }
+.piece-set-icpieces piece.rook.white { background-image: url("/pieces/icpieces/wR.svg"); }
+.piece-set-icpieces piece.bishop.white { background-image: url("/pieces/icpieces/wB.svg"); }
+.piece-set-icpieces piece.knight.white { background-image: url("/pieces/icpieces/wN.svg"); }
+.piece-set-icpieces piece.pawn.white { background-image: url("/pieces/icpieces/wP.svg"); }
+.piece-set-icpieces piece.king.black { background-image: url("/pieces/icpieces/bK.svg"); }
+.piece-set-icpieces piece.queen.black { background-image: url("/pieces/icpieces/bQ.svg"); }
+.piece-set-icpieces piece.rook.black { background-image: url("/pieces/icpieces/bR.svg"); }
+.piece-set-icpieces piece.bishop.black { background-image: url("/pieces/icpieces/bB.svg"); }
+.piece-set-icpieces piece.knight.black { background-image: url("/pieces/icpieces/bN.svg"); }
+.piece-set-icpieces piece.pawn.black { background-image: url("/pieces/icpieces/bP.svg"); }

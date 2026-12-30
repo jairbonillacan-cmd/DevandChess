@@ -16,11 +16,13 @@ import { lang } from './i18n';
 export type { BoardAnimMs, BoardCoords, BoardPreferences, BoardRadius, BoardTheme, PieceSet };
 export { DEFAULT_BOARD_PREFERENCES, normalizeBoardPreferences, normalizeBoardTheme, normalizePieceSet };
 
-export type BoardThemeCategory = 'classic' | 'wood' | 'modern' | 'soft';
+export type BoardThemeCategory = 'artisan' | 'classic' | 'wood' | 'modern' | 'soft';
+export type StyleGroup = 'original' | 'classic';
 
 export interface PieceSetMeta {
   id: PieceSet;
   label: string;
+  group: StyleGroup;
   subtitleEn: string;
   subtitleEs: string;
 }
@@ -36,6 +38,7 @@ export interface BoardThemeMeta {
 
 export interface CuratedPreset {
   id: string;
+  group: StyleGroup;
   labelEn: string;
   labelEs: string;
   noteEn: string;
@@ -48,23 +51,232 @@ export interface CuratedPreset {
 }
 
 export const PIECE_SET_CATALOG: readonly PieceSetMeta[] = [
-  { id: 'cburnett', label: 'Cburnett', subtitleEn: 'Tournament classic', subtitleEs: 'Clásico torneo' },
-  { id: 'cardinal', label: 'Cardinal', subtitleEn: 'Crisp modern stroke', subtitleEs: 'Trazo moderno' },
-  { id: 'merida', label: 'Merida', subtitleEn: 'Editorial FIDE', subtitleEs: 'Editorial FIDE' },
-  { id: 'fresca', label: 'Fresca', subtitleEn: 'Clean balanced weight', subtitleEs: 'Equilibrio limpio' },
-  { id: 'maestro', label: 'Maestro', subtitleEn: 'Sculpted silhouette', subtitleEs: 'Silueta esculpida' },
-  { id: 'tatiana', label: 'Tatiana', subtitleEn: 'Refined classical', subtitleEs: 'Clásico refinado' },
-  { id: 'staunty', label: 'Staunty', subtitleEn: 'Soft 3D relief', subtitleEs: 'Relieve suave' },
-  { id: 'alpha', label: 'Alpha', subtitleEn: 'High contrast', subtitleEs: 'Alto contraste' },
-  { id: 'california', label: 'California', subtitleEn: 'American club', subtitleEs: 'Club americano' },
-  { id: 'neo', label: 'Neo', subtitleEn: 'Minimal geometric', subtitleEs: 'Geométrico limpio' },
-  { id: 'governor', label: 'Governor', subtitleEn: 'Bold tournament', subtitleEs: 'Torneo sólido' },
-  { id: 'dubrovny', label: 'Dubrovny', subtitleEn: 'Vintage Dubrovnik', subtitleEs: 'Dubrovnik clásico' },
-  { id: 'kosal', label: 'Kosal', subtitleEn: 'Architectural flat', subtitleEs: 'Plano moderno' },
-  { id: 'companion', label: 'Companion', subtitleEn: 'Friendly rounded', subtitleEs: 'Redondeado suave' },
+  // Original & Distinctive
+  {
+    id: 'inkbit',
+    label: '1-Bit Ink',
+    group: 'original',
+    subtitleEn: 'High-contrast dither ink',
+    subtitleEs: 'Tinta 1-bit alto contraste',
+  },
+  {
+    id: 'pixel',
+    label: 'Pixel',
+    group: 'original',
+    subtitleEn: 'Retro 8-bit sprites',
+    subtitleEs: 'Sprites retro 8-bit',
+  },
+  {
+    id: 'bauhaus',
+    label: 'Bauhaus',
+    group: 'original',
+    subtitleEn: '1923 geometric sculpture',
+    subtitleEs: 'Geometría Bauhaus 1923',
+  },
+  {
+    id: 'icpieces',
+    label: 'Monograph',
+    group: 'original',
+    subtitleEn: 'Vintage printed book',
+    subtitleEs: 'Libro impreso clásico',
+  },
+  {
+    id: 'riohacha',
+    label: 'Riohacha',
+    group: 'original',
+    subtitleEn: 'Hand-inked illustration',
+    subtitleEs: 'Ilustración a tinta',
+  },
+  {
+    id: 'spatial',
+    label: 'Spatial',
+    group: 'original',
+    subtitleEn: 'Faceted studio craft',
+    subtitleEs: 'Facetado moderno',
+  },
+  // Classic & Tournament
+  {
+    id: 'cburnett',
+    label: 'Cburnett',
+    group: 'classic',
+    subtitleEn: 'Tournament classic',
+    subtitleEs: 'Clásico torneo',
+  },
+  {
+    id: 'cardinal',
+    label: 'Cardinal',
+    group: 'classic',
+    subtitleEn: 'Crisp modern stroke',
+    subtitleEs: 'Trazo moderno',
+  },
+  {
+    id: 'merida',
+    label: 'Merida',
+    group: 'classic',
+    subtitleEn: 'Editorial FIDE',
+    subtitleEs: 'Editorial FIDE',
+  },
+  {
+    id: 'fresca',
+    label: 'Fresca',
+    group: 'classic',
+    subtitleEn: 'Clean balanced weight',
+    subtitleEs: 'Equilibrio limpio',
+  },
+  {
+    id: 'maestro',
+    label: 'Maestro',
+    group: 'classic',
+    subtitleEn: 'Sculpted silhouette',
+    subtitleEs: 'Silueta esculpida',
+  },
+  {
+    id: 'tatiana',
+    label: 'Tatiana',
+    group: 'classic',
+    subtitleEn: 'Refined classical',
+    subtitleEs: 'Clásico refinado',
+  },
+  {
+    id: 'staunty',
+    label: 'Staunty',
+    group: 'classic',
+    subtitleEn: 'Soft 3D relief',
+    subtitleEs: 'Relieve suave',
+  },
+  {
+    id: 'alpha',
+    label: 'Alpha',
+    group: 'classic',
+    subtitleEn: 'High contrast',
+    subtitleEs: 'Alto contraste',
+  },
+  {
+    id: 'california',
+    label: 'California',
+    group: 'classic',
+    subtitleEn: 'American club',
+    subtitleEs: 'Club americano',
+  },
+  {
+    id: 'neo',
+    label: 'Neo',
+    group: 'classic',
+    subtitleEn: 'Minimal geometric',
+    subtitleEs: 'Geométrico limpio',
+  },
+  {
+    id: 'governor',
+    label: 'Governor',
+    group: 'classic',
+    subtitleEn: 'Bold tournament',
+    subtitleEs: 'Torneo sólido',
+  },
+  {
+    id: 'dubrovny',
+    label: 'Dubrovny',
+    group: 'classic',
+    subtitleEn: 'Vintage Dubrovnik',
+    subtitleEs: 'Dubrovnik clásico',
+  },
+  {
+    id: 'kosal',
+    label: 'Kosal',
+    group: 'classic',
+    subtitleEn: 'Architectural flat',
+    subtitleEs: 'Plano moderno',
+  },
+  {
+    id: 'companion',
+    label: 'Companion',
+    group: 'classic',
+    subtitleEn: 'Friendly rounded',
+    subtitleEs: 'Redondeado suave',
+  },
 ] as const;
 
 export const BOARD_THEME_CATALOG: readonly BoardThemeMeta[] = [
+  // Original & Artisan Textured (Stardust 1-bit / Printmaking / Architectural)
+  {
+    id: 'onebit',
+    labelEn: '1-Bit Mac',
+    labelEs: '1-Bit Retro',
+    category: 'artisan',
+    light: '#f1ede2',
+    dark: '#151513',
+  },
+  {
+    id: 'grain',
+    labelEn: 'Print Grain',
+    labelEs: 'Grano Editorial',
+    category: 'artisan',
+    light: '#dcd8cc',
+    dark: '#73706a',
+  },
+  {
+    id: 'pocket',
+    labelEn: 'Pocket LCD',
+    labelEs: 'Pocket LCD',
+    category: 'artisan',
+    light: '#c4cf9c',
+    dark: '#1f3318',
+  },
+  {
+    id: 'rosedither',
+    labelEn: 'Rose Press',
+    labelEs: 'Rosa Dither',
+    category: 'artisan',
+    light: '#f4e3e0',
+    dark: '#7a2434',
+  },
+  {
+    id: 'engraving',
+    labelEn: 'Copper Engraving',
+    labelEs: 'Grabado 1925',
+    category: 'artisan',
+    light: '#f6f0e4',
+    dark: '#2c261f',
+  },
+  {
+    id: 'risograph',
+    labelEn: 'Risograph',
+    labelEs: 'Risografía',
+    category: 'artisan',
+    light: '#f9f2e4',
+    dark: '#d44a38',
+  },
+  {
+    id: 'blueprint',
+    labelEn: 'Blueprint',
+    labelEs: 'Plano Técnico',
+    category: 'artisan',
+    light: '#dceaf8',
+    dark: '#183e72',
+  },
+  {
+    id: 'phosphor',
+    labelEn: 'CRT Phosphor',
+    labelEs: 'Fósforo CRT',
+    category: 'artisan',
+    light: '#1e3424',
+    dark: '#0d1710',
+  },
+  {
+    id: 'bauhaus',
+    labelEn: 'Bauhaus Grid',
+    labelEs: 'Retícula Bauhaus',
+    category: 'artisan',
+    light: '#f3ede0',
+    dark: '#274372',
+  },
+  {
+    id: 'tatami',
+    labelEn: 'Kyoto Tatami',
+    labelEs: 'Tatami Kyoto',
+    category: 'artisan',
+    light: '#efe9dc',
+    dark: '#5c6d51',
+  },
   // Classic
   {
     id: 'hielo',
@@ -216,8 +428,89 @@ export const BOARD_THEME_CATALOG: readonly BoardThemeMeta[] = [
 ] as const;
 
 export const CURATED_PRESETS: readonly CuratedPreset[] = [
+  // Original & Artisan 1-click looks (Stardust-inspired & editorial graphic editions)
+  {
+    id: 'stardust-1bit',
+    group: 'original',
+    labelEn: 'Stardust 1-Bit',
+    labelEs: 'Stardust 1-Bit',
+    noteEn: '1-Bit Mac dither · 1-Bit Ink · Dark',
+    noteEs: '1-Bit Retro · Tinta 1-Bit · Oscuro',
+    boardTheme: 'onebit',
+    pieceSet: 'inkbit',
+    devandTheme: 'obsidian',
+    scheme: 'dark',
+    swatch: '#151513',
+  },
+  {
+    id: 'pocket-1989',
+    group: 'original',
+    labelEn: 'Pocket 1989',
+    labelEs: 'Pocket 1989',
+    noteEn: 'Pocket LCD dither · Pixel · Dark',
+    noteEs: 'Pocket LCD · Pixel · Oscuro',
+    boardTheme: 'pocket',
+    pieceSet: 'pixel',
+    devandTheme: 'emerald',
+    scheme: 'dark',
+    swatch: '#c4cf9c',
+  },
+  {
+    id: 'print-grain',
+    group: 'original',
+    labelEn: 'Print Grain',
+    labelEs: 'Grano Editorial',
+    noteEn: 'Stippled Grain · Monograph · Light',
+    noteEs: 'Grano · Monografía · Claro',
+    boardTheme: 'grain',
+    pieceSet: 'icpieces',
+    devandTheme: 'mocha',
+    scheme: 'light',
+    swatch: '#8e8a82',
+  },
+  {
+    id: 'rose-press',
+    group: 'original',
+    labelEn: 'Rose Press',
+    labelEs: 'Rosa Press',
+    noteEn: 'Rose dither · 1-Bit Ink · Dark',
+    noteEs: 'Rosa Dither · Tinta 1-Bit · Oscuro',
+    boardTheme: 'rosedither',
+    pieceSet: 'inkbit',
+    devandTheme: 'crimson',
+    scheme: 'dark',
+    swatch: '#7a2434',
+  },
+  {
+    id: 'cyan-blueprint',
+    group: 'original',
+    labelEn: 'Blueprint',
+    labelEs: 'Plano Técnico',
+    noteEn: 'Cyanotype grid · Bauhaus · Dark',
+    noteEs: 'Plano Técnico · Bauhaus · Oscuro',
+    boardTheme: 'blueprint',
+    pieceSet: 'bauhaus',
+    devandTheme: 'cobalt',
+    scheme: 'dark',
+    swatch: '#183e72',
+  },
+  {
+    id: 'monograph-1925',
+    group: 'original',
+    labelEn: '1925 Book',
+    labelEs: 'Libro 1925',
+    noteEn: 'Copper Engraving · Monograph · Light',
+    noteEs: 'Grabado 1925 · Monografía · Claro',
+    boardTheme: 'engraving',
+    pieceSet: 'icpieces',
+    devandTheme: 'amber',
+    scheme: 'light',
+    swatch: '#2c261f',
+  },
+  // Classic 1-click looks
   {
     id: 'nordic-ice',
+    group: 'classic',
     labelEn: 'Nordic Ice',
     labelEs: 'Hielo Nórdico',
     noteEn: 'Ice board · Cburnett · Dark',
@@ -230,6 +523,7 @@ export const CURATED_PRESETS: readonly CuratedPreset[] = [
   },
   {
     id: 'tournament-classic',
+    group: 'classic',
     labelEn: 'Tournament Classic',
     labelEs: 'Clásico Torneo',
     noteEn: 'Olive board · Cardinal · Dark',
@@ -242,6 +536,7 @@ export const CURATED_PRESETS: readonly CuratedPreset[] = [
   },
   {
     id: 'warm-walnut',
+    group: 'classic',
     labelEn: 'Warm Walnut',
     labelEs: 'Nogal Cálido',
     noteEn: 'Cherry wood · Merida · Light',
@@ -254,6 +549,7 @@ export const CURATED_PRESETS: readonly CuratedPreset[] = [
   },
   {
     id: 'midnight-studio',
+    group: 'classic',
     labelEn: 'Midnight Studio',
     labelEs: 'Estudio Nocturno',
     noteEn: 'Obsidian · Maestro · Dark',
@@ -266,6 +562,7 @@ export const CURATED_PRESETS: readonly CuratedPreset[] = [
   },
   {
     id: 'editorial-linen',
+    group: 'classic',
     labelEn: 'Editorial Linen',
     labelEs: 'Lino Editorial',
     noteEn: 'Linen · Fresca · Light',
@@ -278,6 +575,7 @@ export const CURATED_PRESETS: readonly CuratedPreset[] = [
   },
   {
     id: 'royal-indigo',
+    group: 'classic',
     labelEn: 'Royal Indigo',
     labelEs: 'Índigo Real',
     noteEn: 'Indigo · Tatiana · Dark',

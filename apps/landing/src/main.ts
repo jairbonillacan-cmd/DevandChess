@@ -28,7 +28,7 @@ import {
 } from './lib/ui-primitives';
 
 const LANG_STORAGE_KEY = 'devandchess-landing-lang';
-const BOARD_CATEGORIES: readonly BoardCategory[] = ['all', 'classic', 'wood', 'modern', 'soft'];
+const BOARD_CATEGORIES: readonly BoardCategory[] = ['all', 'artisan', 'classic', 'wood', 'modern', 'soft'];
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
 
@@ -152,7 +152,7 @@ function renderBoardSwatchesHtml(state: AppState, loc: LocaleData): string {
         aria-pressed="${board.id === state.boardId ? 'true' : 'false'}"
         title="${escapeHtml(names.label)}"
       >
-        <span class="dc-board-swatch__mini" style="--sw-light: ${board.light}; --sw-dark: ${board.dark}"></span>
+        <span class="dc-board-swatch__mini dc-bt-${escapeHtml(board.id)}" style="--sw-light: ${board.light}; --sw-dark: ${board.dark}"></span>
         <span class="dc-board-swatch__name">${escapeHtml(names.shortLabel)}</span>
       </button>`;
     })
@@ -195,7 +195,7 @@ function buildAppHtml(state: AppState, loc: LocaleData, resolvedScheme: 'light' 
         data-preset-id="${escapeHtml(preset.id)}"
         aria-pressed="${state.presetId === preset.id ? 'true' : 'false'}"
       >
-        <span class="dc-preset-btn__preview" style="--sw-light: ${board.light}; --sw-dark: ${board.dark}">
+        <span class="dc-preset-btn__preview dc-bt-${escapeHtml(board.id)}" style="--sw-light: ${board.light}; --sw-dark: ${board.dark}">
           <img src="/pieces/${escapeHtml(preset.pieceSetId)}/wN.svg" alt="" width="28" height="28" loading="lazy" decoding="async" />
         </span>
         <span class="dc-preset-btn__name">${escapeHtml(loc.presetLabels[preset.id] ?? preset.id)}</span>
@@ -1078,6 +1078,7 @@ function mountApp(): void {
     function applyBoardTheme(): void {
       if (!liveBoardEl) return;
       const activeBoard = BOARD_THEMES.find((b) => b.id === state.boardId) ?? BOARD_THEMES[0];
+      liveBoardEl.dataset.boardId = activeBoard.id;
       liveBoardEl.style.setProperty('--board-light', activeBoard.light);
       liveBoardEl.style.setProperty('--board-dark', activeBoard.dark);
       if (activeBoardNameEl) {
@@ -1088,6 +1089,7 @@ function mountApp(): void {
     function applyPieceSet(): void {
       if (!liveBoardEl) return;
       const activePieceSet = PIECE_SETS.find((p) => p.id === state.pieceSetId) ?? PIECE_SETS[0];
+      liveBoardEl.dataset.pieceSet = activePieceSet.id;
       liveBoardEl.querySelectorAll<HTMLImageElement>('.dc-piece-img[data-piece]').forEach((img) => {
         const piece = img.dataset.piece;
         if (piece) {
@@ -1103,6 +1105,8 @@ function mountApp(): void {
       const activePieceSet = PIECE_SETS.find((p) => p.id === state.pieceSetId) ?? PIECE_SETS[0];
       const activePos = CURATED_POSITIONS.find((p) => p.id === state.positionId) ?? CURATED_POSITIONS[0];
 
+      liveBoardEl.dataset.boardId = activeBoard.id;
+      liveBoardEl.dataset.pieceSet = activePieceSet.id;
       liveBoardEl.style.setProperty('--board-light', activeBoard.light);
       liveBoardEl.style.setProperty('--board-dark', activeBoard.dark);
 

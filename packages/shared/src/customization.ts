@@ -21,6 +21,12 @@ export const PIECE_SETS = [
   'dubrovny',
   'kosal',
   'companion',
+  'inkbit',
+  'pixel',
+  'bauhaus',
+  'riohacha',
+  'spatial',
+  'icpieces',
 ] as const;
 
 export type PieceSet = (typeof PIECE_SETS)[number];
@@ -44,6 +50,16 @@ export const BOARD_THEMES = [
   'lino',
   'oceano',
   'terracota',
+  'onebit',
+  'grain',
+  'pocket',
+  'rosedither',
+  'engraving',
+  'risograph',
+  'blueprint',
+  'phosphor',
+  'bauhaus',
+  'tatami',
 ] as const;
 
 export type BoardTheme = (typeof BOARD_THEMES)[number];

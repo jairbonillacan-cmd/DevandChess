@@ -16,9 +16,9 @@ Initial public early alpha release of DevandChess for Windows.
 - **Multi-Tab Analysis Studio**: Open, compare, duplicate, and rename multiple positions or games simultaneously; PGN/FEN import and export; interactive Board Setup editor; embedded Masters and Lichess Opening Explorer with W/D/L bars; NAG annotations (`! ? !! ?? !? ?!`) and move comments.
 - **Triple Engine Support**: Parallel local analysis and sparring with **Stockfish 19** (CPU), **Leela Chess Zero** (DirectML GPU / CPU-DNNL), and **Maia-3** (ONNX human-like move predictions from 600 to 2600 Elo), plus custom UCI engine registration.
 - **Offline Board & Piece Customization**:
-  - **14 offline SVG piece sets** (168 local SVGs): `cburnett`, `merida`, `alpha`, `staunty`, `california`, `maestro`, `neo`, `cardinal`, `fresca`, `tatiana`, `governor`, `dubrovny`, `kosal`, and `companion`.
-  - **18 curated board themes** across Classic, Wood, Modern, and Soft styles.
-  - **6 one-click look presets** (*Nordic Ice*, *Tournament Classic*, *Warm Walnut*, *Midnight Studio*, *Editorial Linen*, *Royal Indigo*) plus 19 UI palettes in Light and Dark mode.
+  - **20 offline SVG piece sets** (240 local SVGs): 6 original & distinctive editions (`inkbit`, `pixel`, `bauhaus`, `icpieces`, `riohacha`, `spatial`) plus 14 classic/tournament sets (`cburnett`, `merida`, `alpha`, `staunty`, `california`, `maestro`, `neo`, `cardinal`, `fresca`, `tatiana`, `governor`, `dubrovny`, `kosal`, and `companion`).
+  - **28 curated board themes**: 10 textured artisan boards (`1-Bit Mac`, `Print Grain`, `Pocket LCD`, `Rose Press`, `Copper Engraving`, `Risograph`, `Blueprint`, `CRT Phosphor`, `Bauhaus Grid`, and `Kyoto Tatami`) rendered via crisp inline SVG pattern tiles with retro pixel coordinate halos, alongside 18 flat calibrated boards across Classic, Wood, Modern, and Soft styles.
+  - **12 one-click look presets** (6 Original: *Stardust 1-Bit*, *Pocket 1989*, *Print Grain*, *Rose Press*, *Blueprint*, *1925 Book* + 6 Classic: *Nordic Ice*, *Tournament Classic*, *Warm Walnut*, *Midnight Studio*, *Editorial Linen*, *Royal Indigo*) plus 19 UI palettes in Light and Dark mode.
 - **Bilingual Interface (`EN | ES`)**: English default with instant switching to Spanish, plus independent piece notation toggling (`K, Q, R, B, N` ↔ `R, D, T, A, C`).
 - **Offline Training & Library**:
   - **50,000 tactical puzzles** and **3,865 ECO openings** stored locally in DuckDB Parquet.

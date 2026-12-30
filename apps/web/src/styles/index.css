@@ -696,8 +696,23 @@
 
   [class*="board-theme-"] cg-board {
     background-color: var(--sq-l, #dee3e6);
-    background-image: repeating-conic-gradient(var(--sq-d, #8ca2ad) 0% 25%, var(--sq-l, #dee3e6) 0% 50%);
+    background-image: var(
+      --board-tile,
+      repeating-conic-gradient(var(--sq-d, #8ca2ad) 0% 25%, var(--sq-l, #dee3e6) 0% 50%)
+    );
     background-size: 25% 25%;
+  }
+  .dc-board-swatch {
+    background-color: var(--sq-l, #dee3e6);
+    background-image: var(
+      --board-tile,
+      repeating-conic-gradient(var(--sq-d, #8ca2ad) 0% 25%, var(--sq-l, #dee3e6) 0% 50%)
+    );
+    background-size: 100% 100%;
+  }
+  .dc-board-swatch--wide {
+    background-size: 48px 48px;
+    background-repeat: repeat;
   }
   .board-theme-hielo { --sq-l: #dee3e6; --sq-d: #8ca2ad; }
   .board-theme-piedra { --sq-l: #d8d3c8; --sq-d: #6e747d; }
@@ -717,6 +732,133 @@
   .board-theme-lino { --sq-l: #f4efe6; --sq-d: #a89f91; }
   .board-theme-oceano { --sq-l: #d9ebf2; --sq-d: #3e748d; }
   .board-theme-terracota { --sq-l: #f2dfd3; --sq-d: #b86c52; }
+
+  /* ==================== 10 ARTISAN / ORIGINAL TEXTURED BOARD THEMES ==================== */
+  .board-theme-onebit {
+    --sq-l: #f1ede2;
+    --sq-d: #151513;
+    --board-mark: #151513;
+    --board-frame: #090908;
+    --board-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'%3E%3Cdefs%3E%3Cpattern id='d' width='2' height='2' patternUnits='userSpaceOnUse'%3E%3Crect width='2' height='2' fill='%23f1ede2'/%3E%3Crect width='1' height='1' fill='%23151513'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23151513'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='32' height='32' fill='%23f1ede2'/%3E%3Crect x='16' y='0' width='16' height='16' fill='url(%23d)'/%3E%3Crect x='0' y='16' width='16' height='16' fill='url(%23d)'/%3E%3C/svg%3E");
+  }
+  .board-theme-grain {
+    --sq-l: #dcd8cc;
+    --sq-d: #5c5953;
+    --board-mark: #1c1b19;
+    --board-frame: #151412;
+    --board-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'%3E%3Cdefs%3E%3Cpattern id='gl' width='2' height='2' patternUnits='userSpaceOnUse'%3E%3Crect width='2' height='2' fill='%23dcd8cc'/%3E%3Crect width='1' height='1' fill='%23c6c1b3'/%3E%3C/pattern%3E%3Cpattern id='gd' width='2' height='2' patternUnits='userSpaceOnUse'%3E%3Crect width='2' height='2' fill='%238e8a82'/%3E%3Crect width='1' height='1' fill='%23716e67'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23716e67'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='32' height='32' fill='url(%23gl)'/%3E%3Crect x='16' y='0' width='16' height='16' fill='url(%23gd)'/%3E%3Crect x='0' y='16' width='16' height='16' fill='url(%23gd)'/%3E%3C/svg%3E");
+  }
+  .board-theme-pocket {
+    --sq-l: #c4cf9c;
+    --sq-d: #1f3318;
+    --board-mark: #1f3318;
+    --board-frame: #13200f;
+    --board-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'%3E%3Cdefs%3E%3Cpattern id='d' width='2' height='2' patternUnits='userSpaceOnUse'%3E%3Crect width='2' height='2' fill='%23c4cf9c'/%3E%3Crect width='1' height='1' fill='%231f3318'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%231f3318'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='32' height='32' fill='%23c4cf9c'/%3E%3Crect x='16' y='0' width='16' height='16' fill='url(%23d)'/%3E%3Crect x='0' y='16' width='16' height='16' fill='url(%23d)'/%3E%3C/svg%3E");
+  }
+  .board-theme-rosedither {
+    --sq-l: #f4e3e0;
+    --sq-d: #7a2434;
+    --board-mark: #7a2434;
+    --board-frame: #40101a;
+    --board-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'%3E%3Cdefs%3E%3Cpattern id='d' width='2' height='2' patternUnits='userSpaceOnUse'%3E%3Crect width='2' height='2' fill='%23f4e3e0'/%3E%3Crect width='1' height='1' fill='%237a2434'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%237a2434'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='32' height='32' fill='%23f4e3e0'/%3E%3Crect x='16' y='0' width='16' height='16' fill='url(%23d)'/%3E%3Crect x='0' y='16' width='16' height='16' fill='url(%23d)'/%3E%3C/svg%3E");
+  }
+  .board-theme-engraving {
+    --sq-l: #f6f0e4;
+    --sq-d: #2c261f;
+    --board-mark: #2c261f;
+    --board-frame: #201c16;
+    --board-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3Cpattern id='eh' width='6' height='6' patternUnits='userSpaceOnUse' patternTransform='rotate(45)'%3E%3Crect width='6' height='6' fill='%23ede4d3'/%3E%3Cline x1='0' y1='0' x2='0' y2='6' stroke='%232c261f' stroke-width='1.6'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='64' height='64' fill='%23f6f0e4'/%3E%3Crect x='32' y='0' width='32' height='32' fill='url(%23eh)'/%3E%3Crect x='0' y='32' width='32' height='32' fill='url(%23eh)'/%3E%3C/svg%3E");
+  }
+  .board-theme-risograph {
+    --sq-l: #f9f2e4;
+    --sq-d: #b83728;
+    --board-mark: #b83728;
+    --board-frame: #6b1d14;
+    --board-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3Cpattern id='rd' width='8' height='8' patternUnits='userSpaceOnUse'%3E%3Crect width='8' height='8' fill='%23f3ddd0'/%3E%3Ccircle cx='2' cy='2' r='1.55' fill='%23d44a38'/%3E%3Ccircle cx='6' cy='6' r='1.55' fill='%23d44a38'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='64' height='64' fill='%23f9f2e4'/%3E%3Crect x='32' y='0' width='32' height='32' fill='url(%23rd)'/%3E%3Crect x='0' y='32' width='32' height='32' fill='url(%23rd)'/%3E%3C/svg%3E");
+  }
+  .board-theme-blueprint {
+    --sq-l: #dceaf8;
+    --sq-d: #183e72;
+    --board-mark: #2f7ae5;
+    --board-frame: #0f294d;
+    --board-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' shape-rendering='crispEdges'%3E%3Cdefs%3E%3Cpattern id='bl' width='8' height='8' patternUnits='userSpaceOnUse'%3E%3Crect width='8' height='8' fill='%23dceaf8'/%3E%3Cpath d='M8 0H0V8' fill='none' stroke='%23b9d4ee' stroke-width='0.6'/%3E%3C/pattern%3E%3Cpattern id='bd' width='8' height='8' patternUnits='userSpaceOnUse'%3E%3Crect width='8' height='8' fill='%23183e72'/%3E%3Cpath d='M8 0H0V8' fill='none' stroke='%232c5c9a' stroke-width='0.8'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='64' height='64' fill='url(%23bl)'/%3E%3Crect x='32' y='0' width='32' height='32' fill='url(%23bd)'/%3E%3Crect x='0' y='32' width='32' height='32' fill='url(%23bd)'/%3E%3C/svg%3E");
+  }
+  .board-theme-phosphor {
+    --sq-l: #7ef7a0;
+    --sq-d: #0d1710;
+    --board-mark: #7ef7a0;
+    --board-frame: #1c4d2a;
+    --board-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' shape-rendering='crispEdges'%3E%3Cdefs%3E%3Cpattern id='pl' width='4' height='4' patternUnits='userSpaceOnUse'%3E%3Crect width='4' height='4' fill='%231e3424'/%3E%3Crect y='2' width='4' height='1' fill='%23172a1c'/%3E%3C/pattern%3E%3Cpattern id='pd' width='4' height='4' patternUnits='userSpaceOnUse'%3E%3Crect width='4' height='4' fill='%230d1710'/%3E%3Crect y='2' width='4' height='1' fill='%23132518'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='64' height='64' fill='url(%23pl)'/%3E%3Crect x='32' y='0' width='32' height='32' fill='url(%23pd)'/%3E%3Crect x='0' y='32' width='32' height='32' fill='url(%23pd)'/%3E%3C/svg%3E");
+  }
+  .board-theme-bauhaus {
+    --sq-l: #f3ede0;
+    --sq-d: #274372;
+    --board-mark: #e0a324;
+    --board-frame: #192c4d;
+    --board-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3Cpattern id='bh' width='8' height='8' patternUnits='userSpaceOnUse'%3E%3Crect width='8' height='8' fill='%23274372'/%3E%3Cpath d='M0 8L8 0M-2 2L2 -2M6 10L10 6' stroke='%23395b91' stroke-width='1'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='64' height='64' fill='%23f3ede0'/%3E%3Crect x='32' y='0' width='32' height='32' fill='url(%23bh)'/%3E%3Crect x='0' y='32' width='32' height='32' fill='url(%23bh)'/%3E%3C/svg%3E");
+  }
+  .board-theme-tatami {
+    --sq-l: #efe9dc;
+    --sq-d: #5c6d51;
+    --board-mark: #3f4e36;
+    --board-frame: #36422e;
+    --board-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' shape-rendering='crispEdges'%3E%3Cdefs%3E%3Cpattern id='tl' width='8' height='4' patternUnits='userSpaceOnUse'%3E%3Crect width='8' height='4' fill='%23efe9dc'/%3E%3Crect y='2' width='8' height='1' fill='%23e6dfd0'/%3E%3C/pattern%3E%3Cpattern id='td' width='4' height='8' patternUnits='userSpaceOnUse'%3E%3Crect width='4' height='8' fill='%23607154'/%3E%3Crect x='2' width='1' height='8' fill='%23536348'/%3E%3Crect y='4' width='4' height='1' fill='%236b7d5e'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='64' height='64' fill='url(%23tl)'/%3E%3Crect x='32' y='0' width='32' height='32' fill='url(%23td)'/%3E%3Crect x='0' y='32' width='32' height='32' fill='url(%23td)'/%3E%3C/svg%3E");
+  }
+
+  /* Crisp pixel rendering, hard Stardust piece shadow, frame & inset pixel markers for dither/retro boards */
+  :is(.board-theme-onebit, .board-theme-grain, .board-theme-pocket, .board-theme-rosedither, .board-theme-phosphor) cg-board,
+  .dc-board-swatch:is(.board-theme-onebit, .board-theme-grain, .board-theme-pocket, .board-theme-rosedither, .board-theme-phosphor) {
+    image-rendering: pixelated;
+  }
+  .escaque-board-frame:is(.board-theme-onebit, .board-theme-grain, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-phosphor) {
+    box-shadow: 0 0 0 2px var(--board-frame, #000), 0 14px 32px -12px rgba(0, 0, 0, 0.52);
+  }
+  :is(.board-theme-onebit, .board-theme-grain, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-phosphor) .cg-wrap piece {
+    filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.34));
+  }
+  :is(.board-theme-onebit, .board-theme-grain, .board-theme-pocket, .board-theme-rosedither, .board-theme-blueprint, .board-theme-phosphor) .cg-wrap coords {
+    font-family: var(--app-mono-font);
+    font-weight: 700;
+    font-size: 9.5px;
+  }
+  /* Stardust-style crisp ink halo around coordinates sitting on dithered / hatched / halftone dark squares */
+  :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph) .cg-wrap coords.ranks coord:nth-child(odd),
+  :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph) .cg-wrap coords.files coord:nth-child(odd),
+  :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph) .cg-wrap coords.ranks.black coord:nth-child(even),
+  :is(.board-theme-onebit, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph) .cg-wrap coords.files.black coord:nth-child(even) {
+    text-shadow:
+      1px 0 0 var(--sq-d),
+      -1px 0 0 var(--sq-d),
+      0 1px 0 var(--sq-d),
+      0 -1px 0 var(--sq-d),
+      1px 1px 0 var(--sq-d),
+      -1px -1px 0 var(--sq-d),
+      1px -1px 0 var(--sq-d),
+      -1px 1px 0 var(--sq-d);
+  }
+  /* CRT Phosphor keeps bright phosphor-green coords on both dark glass tones */
+  .board-theme-phosphor .cg-wrap coords.ranks coord,
+  .board-theme-phosphor .cg-wrap coords.files coord,
+  .board-theme-phosphor .cg-wrap coords.ranks.black coord,
+  .board-theme-phosphor .cg-wrap coords.files.black coord {
+    color: #7ef7a0;
+    text-shadow: 0 0 6px rgba(126, 247, 160, 0.35);
+  }
+  /* Inset crisp border for last-move on dither/retro/print boards (instead of muddy yellow tint) */
+  :is(.board-theme-onebit, .board-theme-grain, .board-theme-pocket, .board-theme-rosedither, .board-theme-engraving, .board-theme-risograph, .board-theme-phosphor) .cg-wrap square.last-move {
+    background-color: color-mix(in oklab, var(--board-mark, #151513) 14%, transparent);
+    box-shadow: inset 0 0 0 3px var(--board-mark, #151513);
+  }
+  .board-theme-bauhaus .cg-wrap square.last-move {
+    background-color: rgba(224, 163, 36, 0.34);
+    box-shadow: inset 0 0 0 2px #e0a324;
+  }
+  .board-theme-phosphor .cg-wrap square.move-dest {
+    background: radial-gradient(rgba(126, 247, 160, 0.55) 20%, rgba(0, 0, 0, 0) 24%);
+  }
+  .board-theme-phosphor .cg-wrap square.oc.move-dest {
+    background: radial-gradient(transparent 0%, transparent 76%, rgba(126, 247, 160, 0.6) 80%);
+  }
 
   /* Opposite-square-colored museum corner coordinates for BOTH White & Black orientations
      Chessground uses column-reverse on ranks (DOM child 1 = 1 on dark a1) and row on files

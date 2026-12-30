@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45"><defs><filter id="br" x="-12%" y="-12%" width="124%" height="124%"><feDropShadow dx="0" dy="1.2" stdDeviation="0" flood-color="#000000" flood-opacity="0.34"/></filter></defs><g filter="url(#br)">
+      <rect x="9" y="34.5" width="27" height="5" rx="1.2" fill="#181a1f" stroke="#f3efe4" stroke-width="1.9"/>
+      <polygon points="12.5,34.5 8.5,14.5 16.5,22 22.5,11 28.5,22 36.5,14.5 32.5,34.5" fill="#181a1f" stroke="#f3efe4" stroke-width="1.9" stroke-linejoin="round"/>
+      <polygon points="22.5,11 28.5,22 36.5,14.5 32.5,34.5 22.5,34.5" fill="#2d313b"/>
+      <polygon points="12.5,34.5 8.5,14.5 16.5,22 22.5,11 28.5,22 36.5,14.5 32.5,34.5" fill="none" stroke="#f3efe4" stroke-width="1.9" stroke-linejoin="round"/>
+      <circle cx="8.5" cy="12" r="2.3" fill="#181a1f" stroke="#f3efe4" stroke-width="1.7"/>
+      <circle cx="22.5" cy="8.2" r="2.7" fill="#181a1f" stroke="#f3efe4" stroke-width="1.7"/>
+      <circle cx="36.5" cy="12" r="2.3" fill="#181a1f" stroke="#f3efe4" stroke-width="1.7"/>
+      <line x1="13" y1="30.5" x2="32" y2="30.5" stroke="#f3efe4" stroke-width="1.45"/>
+    </g></svg>

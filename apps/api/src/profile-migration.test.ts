@@ -145,7 +145,7 @@ describe('SQLite Legacy user_profile Migration (Escaque -> DevandChess 0.1.0-alp
     expect(parsedPrefs.soundEnabled).toBe(false);
     expect(parsedPrefs.language).toBe('en');
 
-    // Confirm every single one of the 18 board themes passes the upgraded CHECK constraint
+    // Confirm every single one of the 28 board themes passes the upgraded CHECK constraint
     for (const theme of BOARD_THEMES) {
       expect(() => {
         db.prepare('UPDATE user_profile SET board_theme = ? WHERE id = 1').run(theme);
@@ -153,10 +153,10 @@ describe('SQLite Legacy user_profile Migration (Escaque -> DevandChess 0.1.0-alp
     }
 
     const updated = db.prepare('SELECT board_theme FROM user_profile WHERE id = 1').get()!;
-    expect(updated.board_theme).toBe('terracota');
+    expect(updated.board_theme).toBe('tatami');
   });
 
-  it('migra de forma idempotente una DB previa de 10 temas a 18 temas preservando board_prefs_json y añadiendo language', () => {
+  it('migra de forma idempotente una DB previa de 10 temas a 28 temas preservando board_prefs_json y añadiendo language', () => {
     createV2TenThemeDb(V2_TEN_THEME_DB_PATH);
 
     const db = getDb(V2_TEN_THEME_DB_PATH);
@@ -172,8 +172,27 @@ describe('SQLite Legacy user_profile Migration (Escaque -> DevandChess 0.1.0-alp
     expect(parsedPrefs.showDestinations).toBe(false);
     expect(parsedPrefs.language).toBe('en');
 
-    // All 8 newly introduced alpha themes pass the upgraded CHECK constraint
-    for (const newTheme of ['oliva', 'cerezo', 'indigo', 'caoba', 'grafito', 'lino', 'oceano', 'terracota']) {
+    // Newly introduced alpha & artisan themes pass the upgraded CHECK constraint
+    for (const newTheme of [
+      'oliva',
+      'cerezo',
+      'indigo',
+      'caoba',
+      'grafito',
+      'lino',
+      'oceano',
+      'terracota',
+      'onebit',
+      'grain',
+      'pocket',
+      'rosedither',
+      'engraving',
+      'risograph',
+      'blueprint',
+      'phosphor',
+      'bauhaus',
+      'tatami',
+    ]) {
       expect(() => {
         db.prepare('UPDATE user_profile SET board_theme = ? WHERE id = 1').run(newTheme);
       }).not.toThrow();
@@ -186,6 +205,6 @@ describe('SQLite Legacy user_profile Migration (Escaque -> DevandChess 0.1.0-alp
       .prepare('SELECT board_theme, display_name FROM user_profile WHERE id = 1')
       .get()!;
     expect(afterReopen.display_name).toBe('Alpha Tester');
-    expect(afterReopen.board_theme).toBe('terracota');
+    expect(afterReopen.board_theme).toBe('tatami');
   });
 });

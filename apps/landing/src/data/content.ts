@@ -1,7 +1,7 @@
 import type { ResolvedScheme, ThemeId } from 'devand-ui';
 
 export type Lang = 'en' | 'es';
-export type BoardCategory = 'all' | 'classic' | 'wood' | 'modern' | 'soft';
+export type BoardCategory = 'all' | 'artisan' | 'classic' | 'wood' | 'modern' | 'soft';
 
 export interface BoardThemeSpec {
   id: string;
@@ -179,6 +179,16 @@ export const HERO_CAPTURE = {
 } as const;
 
 const RAW_BOARDS: readonly (readonly [string, string, string, Exclude<BoardCategory, 'all'>])[] = [
+  ['onebit', '#f1ede2', '#151513', 'artisan'],
+  ['grain', '#dcd8cc', '#73706a', 'artisan'],
+  ['pocket', '#c4cf9c', '#1f3318', 'artisan'],
+  ['rosedither', '#f4e3e0', '#7a2434', 'artisan'],
+  ['engraving', '#f6f0e4', '#2c261f', 'artisan'],
+  ['risograph', '#f9f2e4', '#d44a38', 'artisan'],
+  ['blueprint', '#dceaf8', '#183e72', 'artisan'],
+  ['phosphor', '#1e3424', '#0d1710', 'artisan'],
+  ['bauhaus', '#f3ede0', '#274372', 'artisan'],
+  ['tatami', '#efe9dc', '#5c6d51', 'artisan'],
   ['hielo', '#dee3e6', '#8ca2ad', 'modern'],
   ['oliva', '#eeeed2', '#769656', 'classic'],
   ['cerezo', '#f0d9b5', '#b58863', 'wood'],
@@ -207,6 +217,12 @@ export const BOARD_THEMES: readonly BoardThemeSpec[] = RAW_BOARDS.map(([id, ligh
 }));
 
 export const PIECE_SETS: readonly PieceSetSpec[] = [
+  { id: 'inkbit', label: '1-Bit Ink' },
+  { id: 'pixel', label: 'Pixel' },
+  { id: 'bauhaus', label: 'Bauhaus' },
+  { id: 'icpieces', label: 'Monograph' },
+  { id: 'riohacha', label: 'Riohacha' },
+  { id: 'spatial', label: 'Spatial' },
   { id: 'cburnett', label: 'Cburnett' },
   { id: 'merida', label: 'Mérida' },
   { id: 'cardinal', label: 'Cardinal' },
@@ -224,6 +240,12 @@ export const PIECE_SETS: readonly PieceSetSpec[] = [
 ];
 
 export const CURATED_PRESETS: readonly CuratedPresetSpec[] = [
+  { id: 'stardust-1bit', boardId: 'onebit', pieceSetId: 'inkbit', uiTheme: 'obsidian', scheme: 'dark' },
+  { id: 'pocket-1989', boardId: 'pocket', pieceSetId: 'pixel', uiTheme: 'emerald', scheme: 'dark' },
+  { id: 'print-grain', boardId: 'grain', pieceSetId: 'icpieces', uiTheme: 'mocha', scheme: 'light' },
+  { id: 'rose-press', boardId: 'rosedither', pieceSetId: 'inkbit', uiTheme: 'crimson', scheme: 'dark' },
+  { id: 'cyan-blueprint', boardId: 'blueprint', pieceSetId: 'bauhaus', uiTheme: 'cobalt', scheme: 'dark' },
+  { id: 'monograph-1925', boardId: 'engraving', pieceSetId: 'icpieces', uiTheme: 'amber', scheme: 'light' },
   { id: 'nordic-ice', boardId: 'hielo', pieceSetId: 'cburnett', uiTheme: 'obsidian', scheme: 'dark' },
   { id: 'tournament-classic', boardId: 'oliva', pieceSetId: 'cardinal', uiTheme: 'emerald', scheme: 'dark' },
   { id: 'warm-walnut', boardId: 'cerezo', pieceSetId: 'merida', uiTheme: 'amber', scheme: 'light' },
@@ -283,6 +305,16 @@ export const LOCALE_EN: LocaleData = {
   heroAlt:
     'DevandChess desktop analysis workspace showing multi-tab games, Stockfish 19, Lc0, and Maia-3 side by side',
   boardLabels: {
+    onebit: { label: '1-Bit Mac', shortLabel: '1-Bit' },
+    grain: { label: 'Print Grain', shortLabel: 'Grain' },
+    pocket: { label: 'Pocket LCD', shortLabel: 'Pocket' },
+    rosedither: { label: 'Rose Press', shortLabel: 'Rose' },
+    engraving: { label: 'Copper Engraving', shortLabel: 'Engraved' },
+    risograph: { label: 'Risograph', shortLabel: 'Riso' },
+    blueprint: { label: 'Blueprint', shortLabel: 'Blueprint' },
+    phosphor: { label: 'CRT Phosphor', shortLabel: 'CRT' },
+    bauhaus: { label: 'Bauhaus Grid', shortLabel: 'Bauhaus' },
+    tatami: { label: 'Kyoto Tatami', shortLabel: 'Tatami' },
     hielo: { label: 'Nordic Ice', shortLabel: 'Ice' },
     oliva: { label: 'Tournament Olive', shortLabel: 'Olive' },
     cerezo: { label: 'Classic Cherry', shortLabel: 'Cherry' },
@@ -303,6 +335,12 @@ export const LOCALE_EN: LocaleData = {
     terracota: { label: 'Terracotta', shortLabel: 'Terracotta' },
   },
   presetLabels: {
+    'stardust-1bit': 'Stardust 1-Bit',
+    'pocket-1989': 'Pocket 1989',
+    'print-grain': 'Print Grain',
+    'rose-press': 'Rose Press',
+    'cyan-blueprint': 'Blueprint',
+    'monograph-1925': '1925 Book',
     'nordic-ice': 'Nordic Ice',
     'tournament-classic': 'Tournament Classic',
     'warm-walnut': 'Warm Walnut',
@@ -357,7 +395,7 @@ export const LOCALE_EN: LocaleData = {
       alt: 'DevandChess board and piece customization studio with curated presets and offline SVG sets',
       title: 'Effortless board & piece studio',
       caption:
-        'Switch among 6 one-click looks, 18 calibrated boards, 14 offline SVG piece sets, and 19 light and dark themes.',
+        'Switch among 12 one-click looks, 28 boards (including 1-bit dither, halftone, blueprint, and engraving), 20 offline SVG piece sets, and 19 light and dark themes.',
     },
   ],
   quickStartLabels: [
@@ -402,11 +440,11 @@ export const LOCALE_EN: LocaleData = {
     },
     customizer: {
       title: 'Your board, your rules.',
-      desc: 'Start with a curated look or combine 18 calibrated board surfaces with 14 offline SVG piece sets. Every palette adapts cleanly to Light and Dark mode.',
+      desc: 'Start with a curated look or combine 28 board surfaces — including 1-bit dither, print grain, copper engraving, risograph, blueprint, and CRT phosphor — with 20 offline SVG piece sets.',
       presetsLabel: 'One-click presets',
-      presetsHint: 'Sets board, pieces, and page palette together',
-      boardsLabel: '18 board themes',
-      piecesLabel: '14 offline SVG piece sets',
+      presetsHint: 'Original graphic editions & timeless tournament looks',
+      boardsLabel: '28 board themes',
+      piecesLabel: '20 offline SVG piece sets',
       positionLabel: 'Sample position',
       coordsLabel: 'Coordinates',
       flipLabel: 'Flip board',
@@ -415,6 +453,7 @@ export const LOCALE_EN: LocaleData = {
       clickSquareHint: 'Click any square to highlight',
       categories: {
         all: 'All',
+        artisan: 'Original',
         classic: 'Classic',
         wood: 'Wood',
         modern: 'Modern',
@@ -495,7 +534,7 @@ export const LOCALE_EN: LocaleData = {
       currentItems: [
         'Multi-tab analysis studio with Stockfish 19, Lc0 DirectML GPU, and Maia-3 side by side',
         'Embedded Masters and Lichess opening explorer, NAG glyphs, comments, and board setup dialog',
-        '14 offline SVG piece sets, 18 calibrated board themes, 6 one-click presets, and 19 Light/Dark UI palettes',
+        '20 offline SVG piece sets (incl. 1-Bit Ink, Pixel, Bauhaus & Monograph), 28 boards (10 textured artisan editions + 18 calibrated), 12 presets, and 19 Light/Dark UI palettes',
         '50,000 local puzzles via DuckDB Parquet, Woodpecker cycles, FSRS review, and 32 essential endgames',
         'Offline ONNX PDF diagram scanner and live tournament broadcasts into analysis tabs',
         'Bilingual English and Spanish interface across the desktop app and website',

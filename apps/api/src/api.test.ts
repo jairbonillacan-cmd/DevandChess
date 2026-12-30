@@ -689,8 +689,8 @@ describe('DevandChess Features (Customization Prefs, Broadcasts, Explorer, Oppon
     expect(afterPartial.soundEnabled).toBe(false);
     expect(afterPartial.language).toBe('es');
 
-    // 3. Every one of the 14 piece sets persists cleanly
-    expect(PIECE_SETS).toHaveLength(14);
+    // 3. Every one of the 20 piece sets persists cleanly
+    expect(PIECE_SETS).toHaveLength(20);
     for (const set of PIECE_SETS) {
       const res = await app.inject({
         method: 'PATCH',
@@ -701,8 +701,8 @@ describe('DevandChess Features (Customization Prefs, Broadcasts, Explorer, Oppon
       expect(JSON.parse(res.body).pieceSet).toBe(set);
     }
 
-    // 4. Every one of the 18 board themes persists cleanly
-    expect(BOARD_THEMES).toHaveLength(18);
+    // 4. Every one of the 28 board themes persists cleanly
+    expect(BOARD_THEMES).toHaveLength(28);
     for (const theme of BOARD_THEMES) {
       const res = await app.inject({
         method: 'PATCH',

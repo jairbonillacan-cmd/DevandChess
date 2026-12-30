@@ -10,6 +10,7 @@ import {
   getBoardThemeMeta,
   PIECE_SET_CATALOG,
   pieceSvgUrl,
+  type StyleGroup,
 } from '../../lib/boardPrefs';
 import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
@@ -32,6 +33,12 @@ export interface BoardStudioProps {
 const PREVIEW_FEN = 'r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w KQ - 4 8';
 
 const PIECE_SET_TAGS: Record<PieceSet, { en: string; es: string }> = {
+  inkbit: { en: '1-Bit Ink', es: 'Tinta 1-Bit' },
+  pixel: { en: '8-Bit Retro', es: 'Retro 8-Bit' },
+  bauhaus: { en: '1923 Modern', es: 'Bauhaus' },
+  icpieces: { en: 'Book Print', es: 'Libro' },
+  riohacha: { en: 'Hand-Inked', es: 'Ilustrado' },
+  spatial: { en: 'Faceted', es: 'Facetado' },
   cburnett: { en: 'Tournament', es: 'Torneo' },
   cardinal: { en: 'Modern', es: 'Moderno' },
   merida: { en: 'Editorial', es: 'Editorial' },
@@ -49,6 +56,12 @@ const PIECE_SET_TAGS: Record<PieceSet, { en: string; es: string }> = {
 };
 
 const PRESET_SHORT: Record<string, { en: string; es: string; tagEn: string; tagEs: string }> = {
+  'stardust-1bit': { en: 'Stardust 1-Bit', es: 'Stardust 1-Bit', tagEn: 'Dither', tagEs: 'Dither' },
+  'pocket-1989': { en: 'Pocket 1989', es: 'Pocket 1989', tagEn: 'Pixel', tagEs: 'Pixel' },
+  'print-grain': { en: 'Print Grain', es: 'Grano', tagEn: 'Stipple', tagEs: 'Grano' },
+  'rose-press': { en: 'Rose Press', es: 'Rosa Press', tagEn: 'Dither', tagEs: 'Dither' },
+  'cyan-blueprint': { en: 'Blueprint', es: 'Blueprint', tagEn: 'Bauhaus', tagEs: 'Bauhaus' },
+  'monograph-1925': { en: '1925 Book', es: 'Libro 1925', tagEn: 'Engraved', tagEs: 'Grabado' },
   'nordic-ice': { en: 'Nordic Ice', es: 'Hielo Azul', tagEn: 'Dark', tagEs: 'Oscuro' },
   'tournament-classic': { en: 'Tournament', es: 'Torneo', tagEn: 'Dark', tagEs: 'Oscuro' },
   'warm-walnut': { en: 'Warm Walnut', es: 'Nogal', tagEn: 'Light', tagEs: 'Claro' },
@@ -60,7 +73,9 @@ const PRESET_SHORT: Record<string, { en: string; es: string; tagEn: string; tagE
 export function BoardStudio(props: BoardStudioProps) {
   const [previewFen, setPreviewFen] = createSignal(PREVIEW_FEN);
   const [previewLast, setPreviewLast] = createSignal<[string, string] | null>(['c7', 'c5']);
-  const [galleryTab, setGalleryTab] = createSignal<'pieces' | 'boards'>('pieces');
+  const [presetGroup, setPresetGroup] = createSignal<StyleGroup>('original');
+  const [galleryTab, setGalleryTab] = createSignal<'pieces' | 'boards'>('boards');
+  const [pieceFilter, setPieceFilter] = createSignal<'all' | StyleGroup>('all');
   const [boardCategory, setBoardCategory] = createSignal<'all' | BoardThemeCategory>('all');
 
   const coordsOptions = createMemo<ReadonlyArray<{ id: BoardCoords; label: string }>>(() => [
@@ -84,11 +99,26 @@ export function BoardStudio(props: BoardStudioProps) {
 
   const categoryFilters = createMemo<ReadonlyArray<{ id: 'all' | BoardThemeCategory; label: string }>>(() => [
     { id: 'all', label: tr('All', 'Todos') },
+    { id: 'artisan', label: tr('Original', 'Originales') },
     { id: 'classic', label: tr('Classic', 'Clásico') },
     { id: 'wood', label: tr('Wood', 'Madera') },
     { id: 'modern', label: tr('Modern', 'Moderno') },
     { id: 'soft', label: tr('Soft', 'Suave') },
   ]);
+
+  const pieceFilters = createMemo<ReadonlyArray<{ id: 'all' | StyleGroup; label: string }>>(() => [
+    { id: 'all', label: tr('All (20)', 'Todos (20)') },
+    { id: 'original', label: tr('Original (6)', 'Originales (6)') },
+    { id: 'classic', label: tr('Classic (14)', 'Clásicos (14)') },
+  ]);
+
+  const visiblePresets = createMemo(() => CURATED_PRESETS.filter((p) => p.group === presetGroup()));
+
+  const visiblePieces = createMemo(() => {
+    const f = pieceFilter();
+    if (f === 'all') return PIECE_SET_CATALOG;
+    return PIECE_SET_CATALOG.filter((p) => p.group === f);
+  });
 
   const visibleBoards = createMemo(() => {
     const cat = boardCategory();
@@ -122,10 +152,32 @@ export function BoardStudio(props: BoardStudioProps) {
     <div class="space-y-3">
       {/* ==================== SINGLE-ROW 6-COLUMN INSTANT LOOK PRESETS ==================== */}
       <section class="content-box surface-container-low gap-6" style={{ padding: '9px 12px' }}>
-        <div class="flex items-center justify-between gap-2">
-          <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
-            {tr('Instant Look Presets', 'Estilos en un clic')}
-          </h3>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5">
+            <h3 class="title-small on-surface-text" style={{ margin: 0 }}>
+              {tr('Instant Look Presets', 'Estilos en un clic')}
+            </h3>
+            <fieldset class="dc-toggle-group" aria-label={tr('Preset collection', 'Colección de presets')}>
+              <button
+                type="button"
+                class="dc-toggle-chip"
+                data-active={presetGroup() === 'original' ? 'true' : 'false'}
+                aria-pressed={presetGroup() === 'original' ? 'true' : 'false'}
+                onClick={() => setPresetGroup('original')}
+              >
+                {tr('Original', 'Originales')}
+              </button>
+              <button
+                type="button"
+                class="dc-toggle-chip"
+                data-active={presetGroup() === 'classic' ? 'true' : 'false'}
+                aria-pressed={presetGroup() === 'classic' ? 'true' : 'false'}
+                onClick={() => setPresetGroup('classic')}
+              >
+                {tr('Classic', 'Clásicos')}
+              </button>
+            </fieldset>
+          </div>
           <span class="body-small outline-text">
             {tr('Board · Pieces · Theme', 'Tablero · Piezas · Tema')}
           </span>
@@ -138,9 +190,8 @@ export function BoardStudio(props: BoardStudioProps) {
               : 'grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6'
           }
         >
-          <For each={CURATED_PRESETS}>
+          <For each={visiblePresets()}>
             {(preset) => {
-              const boardMeta = getBoardThemeMeta(preset.boardTheme);
               const isActive = () =>
                 boardPrefs().boardTheme === preset.boardTheme &&
                 boardPrefs().pieceSet === preset.pieceSet &&
@@ -167,11 +218,9 @@ export function BoardStudio(props: BoardStudioProps) {
                   style={{ padding: '7px 8px' }}
                   title={lang() === 'es' ? preset.noteEs : preset.noteEn}
                 >
-                  <div class="relative grid h-8 w-8 shrink-0 grid-cols-2 overflow-hidden rounded-[7px] shadow-xs">
-                    <span style={{ background: boardMeta.light }} />
-                    <span style={{ background: boardMeta.dark }} />
-                    <span style={{ background: boardMeta.dark }} />
-                    <span style={{ background: boardMeta.light }} />
+                  <div
+                    class={`dc-board-swatch board-theme-${preset.boardTheme} relative h-8 w-8 shrink-0 overflow-hidden rounded-[7px] shadow-xs`}
+                  >
                     <img
                       src={pieceSvgUrl(preset.pieceSet, 'wN')}
                       alt=""
@@ -354,7 +403,7 @@ export function BoardStudio(props: BoardStudioProps) {
           </div>
         </div>
 
-        {/* Right: Clean Toggle Studio (Piece Sets 14 | Board Themes 18) — ZERO bottom-fold chopping! */}
+        {/* Right: Clean Toggle Studio (Board Themes 28 | Piece Sets 20) — ZERO bottom-fold chopping! */}
         <section
           class={`content-box surface-container-low gap-10 ${props.compact ? '' : 'lg:col-span-7'}`}
           style={{ padding: '14px' }}
@@ -367,38 +416,59 @@ export function BoardStudio(props: BoardStudioProps) {
               <button
                 type="button"
                 class="dc-toggle-chip"
-                data-active={galleryTab() === 'pieces' ? 'true' : 'false'}
-                aria-pressed={galleryTab() === 'pieces' ? 'true' : 'false'}
-                onClick={() => setGalleryTab('pieces')}
-              >
-                {tr('Piece Sets (14)', 'Sets de Piezas (14)')}
-              </button>
-              <button
-                type="button"
-                class="dc-toggle-chip"
                 data-active={galleryTab() === 'boards' ? 'true' : 'false'}
                 aria-pressed={galleryTab() === 'boards' ? 'true' : 'false'}
                 onClick={() => setGalleryTab('boards')}
               >
-                {tr('Board Themes (18)', 'Temas de Tablero (18)')}
+                {tr('Board Themes (28)', 'Tableros (28)')}
+              </button>
+              <button
+                type="button"
+                class="dc-toggle-chip"
+                data-active={galleryTab() === 'pieces' ? 'true' : 'false'}
+                aria-pressed={galleryTab() === 'pieces' ? 'true' : 'false'}
+                onClick={() => setGalleryTab('pieces')}
+              >
+                {tr('Piece Sets (20)', 'Piezas (20)')}
               </button>
             </fieldset>
 
             <span class="body-small outline-text tabular-nums shrink-0">
-              {galleryTab() === 'pieces' ? '14 SVG' : `${visibleBoards().length}/18`}
+              {galleryTab() === 'pieces'
+                ? `${visiblePieces().length}/20 SVG`
+                : `${visibleBoards().length}/28`}
             </span>
           </div>
 
-          {/* GALLERY 1: 14 PIECE SETS WITH HARMONIZED ALTERNATING SLATE CHECKERBOARD STRIP */}
+          {/* GALLERY 1: 20 PIECE SETS WITH HARMONIZED ALTERNATING SLATE CHECKERBOARD STRIP */}
           <Show when={galleryTab() === 'pieces'}>
+            <fieldset
+              class="flex flex-wrap items-center gap-1.5"
+              aria-label={tr('Filter piece sets by style', 'Filtrar piezas por estilo')}
+              style={{ border: 'none', padding: 0, margin: 0 }}
+            >
+              <For each={pieceFilters()}>
+                {(f) => (
+                  <button
+                    type="button"
+                    aria-pressed={pieceFilter() === f.id ? 'true' : 'false'}
+                    onClick={() => setPieceFilter(f.id)}
+                    class="dc-filter-pill"
+                  >
+                    {f.label}
+                  </button>
+                )}
+              </For>
+            </fieldset>
+
             <div
               class={
                 props.compact
-                  ? 'grid grid-cols-2 gap-2 sm:grid-cols-3'
-                  : 'grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4'
+                  ? 'grid max-h-[340px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3'
+                  : 'grid max-h-[412px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 xl:grid-cols-4'
               }
             >
-              <For each={PIECE_SET_CATALOG}>
+              <For each={visiblePieces()}>
                 {(set) => {
                   const selected = () => boardPrefs().pieceSet === set.id;
                   return (
@@ -422,7 +492,7 @@ export function BoardStudio(props: BoardStudioProps) {
                           height="26"
                           loading="lazy"
                           decoding="async"
-                          class="h-6 w-6 object-contain"
+                          class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
                         />
                         <img
                           src={pieceSvgUrl(set.id, 'wQ')}
@@ -431,7 +501,7 @@ export function BoardStudio(props: BoardStudioProps) {
                           height="26"
                           loading="lazy"
                           decoding="async"
-                          class="h-6 w-6 object-contain"
+                          class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
                         />
                         <img
                           src={pieceSvgUrl(set.id, 'wN')}
@@ -440,7 +510,7 @@ export function BoardStudio(props: BoardStudioProps) {
                           height="26"
                           loading="lazy"
                           decoding="async"
-                          class="h-6 w-6 object-contain"
+                          class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
                         />
                         <img
                           src={pieceSvgUrl(set.id, 'bN')}
@@ -449,7 +519,7 @@ export function BoardStudio(props: BoardStudioProps) {
                           height="26"
                           loading="lazy"
                           decoding="async"
-                          class="h-6 w-6 object-contain"
+                          class={`h-6 w-6 object-contain ${set.id === 'pixel' ? '[image-rendering:pixelated]' : ''}`}
                         />
                       </div>
                       <div class="min-w-0">
@@ -462,18 +532,15 @@ export function BoardStudio(props: BoardStudioProps) {
               </For>
             </div>
 
-            {/* Quiet footer cue to switch directly to the 18 Board Themes */}
+            {/* Quiet footer cue to switch directly to the 28 Board Themes */}
             <div
               class="flex flex-wrap items-center justify-between gap-2 pt-2.5"
               style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
             >
               <div class="flex items-center gap-2.5 min-w-0">
-                <div class="grid h-6 w-6 shrink-0 grid-cols-2 overflow-hidden rounded-[5px]">
-                  <span style={{ background: activeBoardMeta().light }} />
-                  <span style={{ background: activeBoardMeta().dark }} />
-                  <span style={{ background: activeBoardMeta().dark }} />
-                  <span style={{ background: activeBoardMeta().light }} />
-                </div>
+                <div
+                  class={`dc-board-swatch board-theme-${activeBoardMeta().id} h-6 w-6 shrink-0 overflow-hidden rounded-[5px]`}
+                />
                 <span class="body-small on-surface-variant-text truncate">
                   {tr('Active board:', 'Tablero activo:')}{' '}
                   <strong class="on-surface-text font-medium">{getBoardThemeLabel(activeBoardMeta())}</strong>
@@ -484,13 +551,13 @@ export function BoardStudio(props: BoardStudioProps) {
                 onClick={() => setGalleryTab('boards')}
                 class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0"
               >
-                <span>{tr('Browse 18 board themes', 'Ver 18 tableros')}</span>
+                <span>{tr('Browse 28 board themes', 'Ver 28 tableros')}</span>
                 <ChevronRight class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
               </button>
             </div>
           </Show>
 
-          {/* GALLERY 2: 18 BOARD THEMES WITH CATEGORY FILTERS */}
+          {/* GALLERY 2: 28 BOARD THEMES (10 ORIGINAL TEXTURED + 18 FLAT CALIBRATED) */}
           <Show when={galleryTab() === 'boards'}>
             <fieldset
               class="flex flex-wrap items-center gap-1.5"
@@ -511,7 +578,7 @@ export function BoardStudio(props: BoardStudioProps) {
               </For>
             </fieldset>
 
-            <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+            <div class="grid max-h-[452px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3 md:grid-cols-4">
               <For each={visibleBoards()}>
                 {(theme) => {
                   const selected = () => boardPrefs().boardTheme === theme.id;
@@ -529,17 +596,42 @@ export function BoardStudio(props: BoardStudioProps) {
                       }}
                       class="dc-swatch-card dc-cv-item"
                     >
-                      <div class="grid h-12 w-full grid-cols-2 overflow-hidden rounded-lg">
-                        <span style={{ background: theme.light }} />
-                        <span style={{ background: theme.dark }} />
-                        <span style={{ background: theme.dark }} />
-                        <span style={{ background: theme.light }} />
-                      </div>
+                      <div
+                        class={`dc-board-swatch dc-board-swatch--wide board-theme-${theme.id} h-12 w-full overflow-hidden rounded-lg`}
+                      />
                       <div class="label-small on-surface-text leading-tight">{label()}</div>
                     </button>
                   );
                 }}
               </For>
+            </div>
+
+            {/* Quiet footer cue to switch directly to the 20 Piece Sets */}
+            <div
+              class="flex flex-wrap items-center justify-between gap-2 pt-2.5"
+              style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+            >
+              <div class="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={pieceSvgUrl(activePieceMeta().id, 'wN')}
+                  alt=""
+                  width="22"
+                  height="22"
+                  class="h-5 w-5 shrink-0 object-contain"
+                />
+                <span class="body-small on-surface-variant-text truncate">
+                  {tr('Active pieces:', 'Piezas activas:')}{' '}
+                  <strong class="on-surface-text font-medium">{activePieceMeta().label}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGalleryTab('pieces')}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0"
+              >
+                <span>{tr('Browse 20 piece sets', 'Ver 20 sets de piezas')}</span>
+                <ChevronRight class="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+              </button>
             </div>
           </Show>
         </section>

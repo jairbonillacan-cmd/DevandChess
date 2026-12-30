@@ -107,11 +107,21 @@ export function runSafeViewTransition(commit: () => void, opts?: { onFinished?: 
   }
 
   try {
-    const vt = doc.startViewTransition(commit);
-    if (opts?.onFinished && vt?.finished) {
-      void vt.finished.finally(() => {
-        opts.onFinished?.();
-      });
+    const vt = doc.startViewTransition(commit) as {
+      ready?: Promise<unknown>;
+      updateCallbackDone?: Promise<unknown>;
+      finished?: Promise<unknown>;
+    };
+    vt?.ready?.catch(() => {});
+    vt?.updateCallbackDone?.catch(() => {});
+    if (vt?.finished) {
+      vt.finished
+        .catch(() => {})
+        .finally(() => {
+          opts?.onFinished?.();
+        });
+    } else {
+      opts?.onFinished?.();
     }
   } catch {
     commit();

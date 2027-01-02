@@ -218,7 +218,7 @@ function resolveStaticCacheControl(relPath: string): string {
   const rel = normalized.startsWith(WEB_DIST_NORMALIZED)
     ? normalized.slice(WEB_DIST_NORMALIZED.length)
     : normalized;
-  if (rel.startsWith('assets/') || rel.startsWith('pieces/')) {
+  if (rel.startsWith('assets/') || rel.startsWith('pieces/') || rel.startsWith('sounds/')) {
     return 'public, max-age=31536000, immutable';
   }
   if (rel.startsWith('brand/')) {
@@ -786,7 +786,7 @@ export async function createEscaqueApp(opts: CreateEscaqueAppOptions = {}): Prom
           return true;
         }
         reply.header('Content-Length', stat.size);
-        reply.send(fs.createReadStream(absPath));
+        reply.code(200).send(fs.createReadStream(absPath));
         return true;
       }
 
@@ -823,7 +823,7 @@ export async function createEscaqueApp(opts: CreateEscaqueAppOptions = {}): Prom
         return true;
       }
 
-      reply.send(body);
+      reply.code(200).send(body);
       return true;
     };
 
@@ -857,6 +857,7 @@ export async function createEscaqueApp(opts: CreateEscaqueAppOptions = {}): Prom
     app.get('/assets/*', serveWildcardStatic);
     app.get('/pieces/*', serveWildcardStatic);
     app.get('/brand/*', serveWildcardStatic);
+    app.get('/sounds/*', serveWildcardStatic);
 
     app.setNotFoundHandler(async (req, reply) => {
       if (req.url.startsWith('/api/') || req.url.startsWith('/ws/')) {

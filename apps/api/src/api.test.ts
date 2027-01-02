@@ -1894,4 +1894,59 @@ describe('Performance & Caching Invariants (SQLite Pragmas, Cache-Control, Compr
       getDb().prepare('DELETE FROM syzygy_cache').run();
     }
   });
+
+  it('persiste soundPack, voiceAnnouncer y soundVolume en /api/profile con validación estricta', async () => {
+    const patchOk = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { soundPack: 'marble', voiceAnnouncer: false, soundVolume: 64 },
+    });
+    expect(patchOk.statusCode).toBe(200);
+    const updated = JSON.parse(patchOk.body);
+    expect(updated.soundPack).toBe('marble');
+    expect(updated.voiceAnnouncer).toBe(false);
+    expect(updated.soundVolume).toBe(64);
+
+    const badPack = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { soundPack: 'chiptune' },
+    });
+    expect(badPack.statusCode).toBe(400);
+
+    const badVol = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { soundVolume: 250 },
+    });
+    expect(badVol.statusCode).toBe(400);
+
+    // Restore defaults cleanly
+    const restore = await app.inject({
+      method: 'PATCH',
+      url: '/api/profile',
+      payload: { soundPack: 'wood', voiceAnnouncer: true, soundVolume: 82 },
+    });
+    expect(restore.statusCode).toBe(200);
+  });
+
+  it('sirve /sounds/* (foley WAV y voces Gemini TTS MP3) con 200, MIME de audio y Cache-Control immutable', async () => {
+    const wavRes = await app.inject({ method: 'GET', url: '/sounds/sfx/wood/move_a.wav' });
+    expect(wavRes.statusCode).toBe(200);
+    expect(wavRes.headers['content-type']).toBe('audio/wav');
+    expect(wavRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(wavRes.rawPayload.byteLength).toBeGreaterThan(1024);
+
+    const enRes = await app.inject({ method: 'GET', url: '/sounds/voice/en/check.mp3' });
+    expect(enRes.statusCode).toBe(200);
+    expect(enRes.headers['content-type']).toBe('audio/mpeg');
+    expect(enRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(enRes.rawPayload.byteLength).toBeGreaterThan(1024);
+
+    const esRes = await app.inject({ method: 'GET', url: '/sounds/voice/es/check.mp3' });
+    expect(esRes.statusCode).toBe(200);
+    expect(esRes.headers['content-type']).toBe('audio/mpeg');
+    expect(esRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(esRes.rawPayload.byteLength).toBeGreaterThan(1024);
+  });
 });

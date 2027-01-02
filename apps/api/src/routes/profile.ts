@@ -19,18 +19,23 @@ import {
   isPieceSet,
   isPieceShadow,
   isPieceTint,
+  isSoundPack,
   type LlmProvider,
   type NotationStyle,
   normalizeBoardPreferences,
   normalizeBoardTheme,
   normalizePieceOverrides,
   normalizePieceScale,
+  normalizeSoundVolume,
   PIECE_SCALE_MAX,
   PIECE_SCALE_MIN,
   PIECE_SETS,
   PIECE_SHADOW_OPTIONS,
   PIECE_TINT_OPTIONS,
   resolveBoardTheme,
+  SOUND_PACK_OPTIONS,
+  SOUND_VOLUME_MAX,
+  SOUND_VOLUME_MIN,
   type UiTheme,
   type UserProfile,
 } from '@escaque/shared';
@@ -113,6 +118,9 @@ function mapProfile(row: Record<string, unknown>): UserProfile {
     pieceOverrides: prefs.pieceOverrides,
     uiTheme: String(row.ui_theme) as UiTheme,
     soundEnabled: prefs.soundEnabled,
+    soundPack: prefs.soundPack,
+    voiceAnnouncer: prefs.voiceAnnouncer,
+    soundVolume: prefs.soundVolume,
     lichessUsername: String(row.lichess_username ?? ''),
     chesscomUsername: String(row.chesscom_username ?? ''),
     llmProvider: String(row.llm_provider ?? 'none') as LlmProvider,
@@ -189,6 +197,9 @@ export async function registerProfileRoutes(app: FastifyInstance): Promise<void>
       showDestinations: current.showDestinations,
       showLastMove: current.showLastMove,
       soundEnabled: current.soundEnabled,
+      soundPack: current.soundPack,
+      voiceAnnouncer: current.voiceAnnouncer,
+      soundVolume: current.soundVolume,
       language: current.language,
       customLightSquare: current.customLightSquare,
       customDarkSquare: current.customDarkSquare,
@@ -321,6 +332,43 @@ export async function registerProfileRoutes(app: FastifyInstance): Promise<void>
         return sendApiError(reply, 400, 'INVALID_ARGS', 'soundEnabled debe ser booleano.');
       }
       nextPrefs.soundEnabled = body.soundEnabled;
+      prefsDirty = true;
+    }
+
+    if (body.soundPack !== undefined) {
+      const normalized =
+        typeof body.soundPack === 'string' ? body.soundPack.trim().toLowerCase() : body.soundPack;
+      if (!isSoundPack(normalized)) {
+        return sendApiError(
+          reply,
+          400,
+          'INVALID_ARGS',
+          `Invalid soundPack. Allowed values: ${SOUND_PACK_OPTIONS.join(', ')}.`
+        );
+      }
+      nextPrefs.soundPack = normalized;
+      prefsDirty = true;
+    }
+
+    if (body.voiceAnnouncer !== undefined) {
+      if (typeof body.voiceAnnouncer !== 'boolean') {
+        return sendApiError(reply, 400, 'INVALID_ARGS', 'voiceAnnouncer must be a boolean.');
+      }
+      nextPrefs.voiceAnnouncer = body.voiceAnnouncer;
+      prefsDirty = true;
+    }
+
+    if (body.soundVolume !== undefined) {
+      const num = typeof body.soundVolume === 'number' ? body.soundVolume : Number(body.soundVolume);
+      if (!Number.isFinite(num) || num < SOUND_VOLUME_MIN || num > SOUND_VOLUME_MAX) {
+        return sendApiError(
+          reply,
+          400,
+          'INVALID_ARGS',
+          `soundVolume must be between ${SOUND_VOLUME_MIN} and ${SOUND_VOLUME_MAX}.`
+        );
+      }
+      nextPrefs.soundVolume = normalizeSoundVolume(num, nextPrefs.soundVolume);
       prefsDirty = true;
     }
 

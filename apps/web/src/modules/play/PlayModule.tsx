@@ -735,7 +735,17 @@ export function PlayModule() {
     setSummaryOriginEl(originEl ?? boardWrapEl ?? null);
     setSummaryVariant('liquid-goo');
     setSummaryModalOpen(true);
-    playChessSound('finish', soundOn());
+    const isCheckmate = reason === tr('Checkmate', 'Jaque mate');
+    const humanWon =
+      (playerColor() === 'white' && finalRes === '1-0') || (playerColor() === 'black' && finalRes === '0-1');
+    const finishCue = isCheckmate
+      ? 'checkmate'
+      : finalRes === '1/2-1/2'
+        ? 'draw'
+        : humanWon
+          ? 'victory'
+          : 'finish';
+    playChessSound(finishCue, soundOn());
 
     const chess = new Chess(startFen);
     for (const s of sanHistory) {
@@ -799,6 +809,9 @@ export function PlayModule() {
             );
             return 0;
           }
+          if (s === 20 && playerColor() === 'white') {
+            playChessSound('lowtime', soundOn());
+          }
           return s - 1;
         });
       } else {
@@ -811,6 +824,9 @@ export function PlayModule() {
               baseFen()
             );
             return 0;
+          }
+          if (s === 20 && playerColor() === 'black') {
+            playChessSound('lowtime', soundOn());
           }
           return s - 1;
         });
@@ -869,16 +885,20 @@ export function PlayModule() {
           if (mv.color === 'w') setWhiteSec((s) => s + incSeconds);
           else setBlackSec((s) => s + incSeconds);
 
-          playChessSound(
-            chess.inCheck()
-              ? 'check'
-              : mv.captured
-                ? 'capture'
-                : mv.flags.includes('k') || mv.flags.includes('q')
-                  ? 'castle'
-                  : 'move',
-            soundOn()
-          );
+          if (!chess.isCheckmate()) {
+            playChessSound(
+              chess.inCheck()
+                ? 'check'
+                : mv.promotion
+                  ? 'promote'
+                  : mv.captured
+                    ? 'capture'
+                    : mv.flags.includes('k') || mv.flags.includes('q')
+                      ? 'castle'
+                      : 'move',
+              soundOn()
+            );
+          }
 
           if (chess.isCheckmate()) {
             gameEndedOnBotMove = true;
@@ -1032,16 +1052,20 @@ export function PlayModule() {
     if (mv.color === 'w') setWhiteSec((s) => s + incSeconds);
     else setBlackSec((s) => s + incSeconds);
 
-    playChessSound(
-      chess.inCheck()
-        ? 'check'
-        : mv.captured
-          ? 'capture'
-          : mv.flags.includes('k') || mv.flags.includes('q')
-            ? 'castle'
-            : 'move',
-      soundOn()
-    );
+    if (!chess.isCheckmate()) {
+      playChessSound(
+        chess.inCheck()
+          ? 'check'
+          : mv.promotion
+            ? 'promote'
+            : mv.captured
+              ? 'capture'
+              : mv.flags.includes('k') || mv.flags.includes('q')
+                ? 'castle'
+                : 'move',
+        soundOn()
+      );
+    }
 
     if (chess.isCheckmate()) {
       await finishGame(mv.color === 'w' ? '1-0' : '0-1', tr('Checkmate', 'Jaque mate'), nextSan, baseFen());
@@ -1132,7 +1156,7 @@ export function PlayModule() {
         if (disposed || ac.signal.aborted || sessionId !== gameSessionId) return;
 
         if (check.isBlunder || check.warning) {
-          playChessSound('wrong', soundOn());
+          playChessSound('blunder', soundOn());
           setCoachAlert({
             from,
             to,
@@ -1597,7 +1621,10 @@ export function PlayModule() {
                   interactive={boardInteractive()}
                   movableColor={playerColor()}
                   premovable={canPremoveNow()}
-                  onPremoveSet={(from, to) => setQueuedPremove({ from, to })}
+                  onPremoveSet={(from, to) => {
+                    setQueuedPremove({ from, to });
+                    playChessSound('premove', soundOn());
+                  }}
                   onPremoveCancel={() => setQueuedPremove(null)}
                   premoveClearTick={premoveClearTick()}
                   lastMove={displayLastMove()}

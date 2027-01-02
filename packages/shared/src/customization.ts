@@ -94,6 +94,11 @@ export type BoardHighlightStyle = (typeof BOARD_HIGHLIGHT_OPTIONS)[number];
 export const PIECE_SHADOW_OPTIONS = ['theme', 'none', 'soft', 'crisp', 'elevated'] as const;
 export type PieceShadow = (typeof PIECE_SHADOW_OPTIONS)[number];
 
+export const SOUND_PACK_OPTIONS = ['wood', 'marble', 'soft'] as const;
+export type SoundPack = (typeof SOUND_PACK_OPTIONS)[number];
+export const SOUND_VOLUME_MIN = 0;
+export const SOUND_VOLUME_MAX = 100;
+
 export const PIECE_TINT_OPTIONS = [
   'none',
   'ivory',
@@ -147,6 +152,9 @@ export interface BoardPreferences {
   showDestinations: boolean;
   showLastMove: boolean;
   soundEnabled: boolean;
+  soundPack: SoundPack;
+  voiceAnnouncer: boolean;
+  soundVolume: number;
   language: AppLanguage;
   customLightSquare: string | null;
   customDarkSquare: string | null;
@@ -171,6 +179,9 @@ export const DEFAULT_BOARD_PREFERENCES: Readonly<BoardPreferences> = {
   showDestinations: true,
   showLastMove: true,
   soundEnabled: true,
+  soundPack: 'wood',
+  voiceAnnouncer: true,
+  soundVolume: 82,
   language: DEFAULT_LANGUAGE,
   customLightSquare: null,
   customDarkSquare: null,
@@ -196,6 +207,7 @@ const BOARD_TEXTURE_LOOKUP = new Set<string>(BOARD_TEXTURE_OPTIONS);
 const BOARD_FRAME_LOOKUP = new Set<string>(BOARD_FRAME_OPTIONS);
 const BOARD_HIGHLIGHT_LOOKUP = new Set<string>(BOARD_HIGHLIGHT_OPTIONS);
 const PIECE_SHADOW_LOOKUP = new Set<string>(PIECE_SHADOW_OPTIONS);
+const SOUND_PACK_LOOKUP = new Set<string>(SOUND_PACK_OPTIONS);
 const PIECE_TINT_LOOKUP = new Set<string>(PIECE_TINT_OPTIONS);
 const PIECE_SLOT_LOOKUP = new Set<string>(PIECE_SLOTS);
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
@@ -242,6 +254,10 @@ export function isBoardHighlightStyle(value: unknown): value is BoardHighlightSt
 
 export function isPieceShadow(value: unknown): value is PieceShadow {
   return typeof value === 'string' && PIECE_SHADOW_LOOKUP.has(value);
+}
+
+export function isSoundPack(value: unknown): value is SoundPack {
+  return typeof value === 'string' && SOUND_PACK_LOOKUP.has(value);
 }
 
 export function isPieceTint(value: unknown): value is PieceTint {
@@ -389,6 +405,29 @@ export function normalizePieceShadow(
   return PIECE_SHADOW_LOOKUP.has(normalized) ? (normalized as PieceShadow) : fallback;
 }
 
+export function normalizeSoundPack(
+  value: unknown,
+  fallback: SoundPack = DEFAULT_BOARD_PREFERENCES.soundPack
+): SoundPack {
+  if (typeof value !== 'string') return fallback;
+  const normalized = value.trim().toLowerCase();
+  return SOUND_PACK_LOOKUP.has(normalized) ? (normalized as SoundPack) : fallback;
+}
+
+export function normalizeSoundVolume(
+  value: unknown,
+  fallback: number = DEFAULT_BOARD_PREFERENCES.soundVolume
+): number {
+  const num =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value)
+        : Number.NaN;
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(SOUND_VOLUME_MIN, Math.min(SOUND_VOLUME_MAX, Math.round(num)));
+}
+
 export function normalizePieceTint(
   value: unknown,
   fallback: PieceTint = DEFAULT_BOARD_PREFERENCES.whitePieceTint
@@ -448,6 +487,9 @@ export function normalizeBoardPreferences(
       typeof raw.showDestinations === 'boolean' ? raw.showDestinations : defaults.showDestinations,
     showLastMove: typeof raw.showLastMove === 'boolean' ? raw.showLastMove : defaults.showLastMove,
     soundEnabled: typeof raw.soundEnabled === 'boolean' ? raw.soundEnabled : defaults.soundEnabled,
+    soundPack: normalizeSoundPack(raw.soundPack, defaults.soundPack),
+    voiceAnnouncer: typeof raw.voiceAnnouncer === 'boolean' ? raw.voiceAnnouncer : defaults.voiceAnnouncer,
+    soundVolume: normalizeSoundVolume(raw.soundVolume, defaults.soundVolume),
     language: normalizeLanguage(raw.language, defaults.language),
     customLightSquare:
       raw.customLightSquare !== undefined

@@ -12,6 +12,7 @@ import type {
   PieceSet,
   PieceShadow,
   PieceTint,
+  SoundPack,
 } from './customization.js';
 
 export type NotationStyle = 'es' | 'en';
@@ -79,6 +80,9 @@ export interface UserProfile {
   pieceOverrides: PieceOverridesMap;
   uiTheme: UiTheme;
   soundEnabled: boolean;
+  soundPack: SoundPack;
+  voiceAnnouncer: boolean;
+  soundVolume: number;
   lichessUsername: string;
   chesscomUsername: string;
   llmProvider: LlmProvider;

@@ -15,10 +15,11 @@ import {
   type PieceSlot,
   type PieceSlotOverride,
   type PieceTint,
+  type SoundPack,
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
 import { ArrowLeftRight, Check, Copy, FlipVertical2, RotateCcw, Volume2 } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
 import {
   applyBoardAppearanceCss,
   BLACK_TINT_OPTIONS,
@@ -43,7 +44,7 @@ import {
   type StyleGroup,
 } from '../../lib/boardPrefs';
 import { lang, tr } from '../../lib/i18n';
-import { playChessSound } from '../../lib/sound';
+import { configureChessAudio, playChessSound, previewChessAudio, prewarmSoundPack } from '../../lib/sound';
 import {
   applyCuratedPreset,
   boardPrefs,
@@ -217,11 +218,12 @@ export function BoardStudio(props: BoardStudioProps) {
 
   let slotRackEl: HTMLFieldSetElement | undefined;
   let typeRackEl: HTMLFieldSetElement | undefined;
-  let testAudioTimer: number | undefined;
 
-  onCleanup(() => {
-    window.clearTimeout(testAudioTimer);
-  });
+  const soundPackOptions = createMemo<ReadonlyArray<{ id: SoundPack; label: string }>>(() => [
+    { id: 'wood', label: tr('Wood', 'Madera') },
+    { id: 'marble', label: tr('Marble', 'Mármol') },
+    { id: 'soft', label: tr('Soft', 'Suave') },
+  ]);
 
   // Keep live preview board appearance CSS synchronously applied on every tweak (zero microtask frame lag)
   createEffect(() => {
@@ -769,9 +771,12 @@ export function BoardStudio(props: BoardStudioProps) {
               <button
                 type="button"
                 onClick={() => {
-                  playChessSound('capture', true);
-                  window.clearTimeout(testAudioTimer);
-                  testAudioTimer = window.setTimeout(() => playChessSound('check', true), 180);
+                  const p = boardPrefs();
+                  previewChessAudio({
+                    pack: p.soundPack,
+                    voiceAnnouncer: p.voiceAnnouncer,
+                    volume: p.soundVolume,
+                  });
                 }}
                 class="dc-tool-btn dc-tool-btn--compact"
               >
@@ -813,6 +818,41 @@ export function BoardStudio(props: BoardStudioProps) {
                   options={radiusOptions()}
                 />
               </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="body-small on-surface-variant-text">{tr('Sound pack', 'Sonidos')}</span>
+                <DuPrettyChoice
+                  compact
+                  ariaLabel={tr('Chess sound pack', 'Paquete de sonidos de ajedrez')}
+                  value={boardPrefs().soundPack}
+                  onChange={(val) => {
+                    configureChessAudio({ pack: val });
+                    prewarmSoundPack(val);
+                    playChessSound('move', true, { pack: val, voice: false });
+                    void updateBoardPrefs({ soundPack: val });
+                  }}
+                  options={soundPackOptions()}
+                />
+              </div>
+
+              <Show when={boardPrefs().soundEnabled}>
+                <div class="pt-0.5">
+                  <DuMagneticSlider
+                    label={tr('Volume', 'Volumen')}
+                    ariaLabel={tr('Audio volume', 'Volumen de audio')}
+                    min={0}
+                    max={100}
+                    step={2}
+                    snapPoints={[0, 50, 82, 100]}
+                    value={boardPrefs().soundVolume}
+                    formatValue={(v) => `${v}%`}
+                    onChange={(v) => {
+                      configureChessAudio({ volume: v });
+                      void updateBoardPrefs({ soundVolume: v });
+                    }}
+                  />
+                </div>
+              </Show>
             </div>
 
             <div
@@ -837,7 +877,17 @@ export function BoardStudio(props: BoardStudioProps) {
                 label={tr('Board audio', 'Sonido')}
                 class="whitespace-nowrap"
               />
-              <div class="flex items-center justify-end">
+              <DuSwitch
+                checked={boardPrefs().voiceAnnouncer}
+                disabled={!boardPrefs().soundEnabled}
+                onChange={(checked) => {
+                  configureChessAudio({ voiceAnnouncer: checked });
+                  void updateBoardPrefs({ voiceAnnouncer: checked });
+                }}
+                label={tr('Voice (TTS)', 'Voz (TTS)')}
+                class="whitespace-nowrap"
+              />
+              <div class="sm:col-span-2 flex items-center justify-end pt-0.5">
                 <DuHoldButton
                   compact
                   holdDurationMs={750}

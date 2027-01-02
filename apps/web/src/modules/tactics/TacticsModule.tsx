@@ -495,7 +495,23 @@ export function TacticsModule() {
     if (nextIdx >= activePuz.movesUci.length || chess.isCheckmate()) {
       const cleanSolve = !failedOnce();
       setStatus('solved');
-      playChessSound('correct', soundOn());
+      const nextStreak = cleanSolve
+        ? (tab() === 'storm' && stormActive() ? stormStreak() : sessionStreak()) + 1
+        : 0;
+      const voiceMilestone =
+        cleanSolve && (nextStreak === 3 || nextStreak === 5 || nextStreak === 10)
+          ? 'streak'
+          : chess.isCheckmate()
+            ? 'checkmate'
+            : 'correct';
+      playChessSound('correct', soundOn(), {
+        voice:
+          tab() === 'storm' && stormActive()
+            ? voiceMilestone === 'streak'
+              ? 'streak'
+              : false
+            : voiceMilestone,
+      });
       const elapsedMs = Date.now() - startTimeMs;
 
       const wp = activeWp();

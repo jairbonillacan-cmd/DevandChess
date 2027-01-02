@@ -516,7 +516,7 @@ export function EndgamesModule() {
             `Jaque mate en ${formatMoveCount(totalPlayerMoves)}. Final dominado.`
           )
         );
-        playChessSound('finish', soundOn());
+        playChessSound('victory', soundOn());
         queueMicrotask(() => {
           triggerSpringPop(outcomeEl);
           triggerSpringPop(masteredBadgeEl);
@@ -544,7 +544,7 @@ export function EndgamesModule() {
         setStatusMsg(
           tr('Draw held accurately. Defensive endgame mastered.', 'Tablas conseguidas con precisión.')
         );
-        playChessSound('finish', soundOn());
+        playChessSound('draw', soundOn());
         queueMicrotask(() => {
           triggerSpringPop(outcomeEl);
           triggerSpringPop(masteredBadgeEl);

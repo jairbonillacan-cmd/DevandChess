@@ -68,7 +68,7 @@ import {
 import { api, apiRequest, getCachedEco, isAbortError, lookupEcoCached } from '../../lib/api';
 import { engineWs } from '../../lib/engineWs';
 import { formatPlayerDisplayName, lang, tr } from '../../lib/i18n';
-import { playChessSound } from '../../lib/sound';
+import { playChessSound, playVoiceCue } from '../../lib/sound';
 import {
   boardPrefs,
   consumeAnalysisTransfer,
@@ -1074,6 +1074,9 @@ export function AnalysisModule() {
       status: 'prompt',
       hintShown: false,
     });
+    if (soundOn()) {
+      playVoiceCue('mistake_retry');
+    }
   };
 
   const advanceMistakeDrill = () => {
@@ -1082,7 +1085,7 @@ export function AnalysisModule() {
     const nextIdx = d.index + 1;
     if (nextIdx >= d.items.length) {
       setMistakeDrill({ ...d, status: 'complete', hintShown: false });
-      playChessSound('finish', soundOn());
+      playChessSound('victory', soundOn());
       return;
     }
     const nextMove = d.items[nextIdx];
@@ -1111,7 +1114,7 @@ export function AnalysisModule() {
       if (drill.status === 'solved' || drill.status === 'revealed') return;
       const expectedUci = (target.bestMoveUci ?? '').toLowerCase();
       if (uci.toLowerCase() === expectedUci || (expectedUci.length === 4 && uci.startsWith(expectedUci))) {
-        playChessSound('move', soundOn());
+        playChessSound('correct', soundOn(), { voice: 'correct' });
         setMistakeDrill({
           ...drill,
           solvedCount: drill.solvedCount + 1,
@@ -1131,7 +1134,17 @@ export function AnalysisModule() {
     }
 
     playChessSound(
-      chess.inCheck() ? 'check' : move.captured ? 'capture' : move.san.startsWith('O-O') ? 'castle' : 'move',
+      chess.isCheckmate()
+        ? 'checkmate'
+        : chess.inCheck()
+          ? 'check'
+          : move.promotion
+            ? 'promote'
+            : move.captured
+              ? 'capture'
+              : move.san.startsWith('O-O')
+                ? 'castle'
+                : 'move',
       soundOn()
     );
 

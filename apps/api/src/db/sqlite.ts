@@ -213,14 +213,25 @@ function openNativeSqlite(dbPath: string): SqliteAdapter {
 
 let dbInstance: SqliteAdapter | null = null;
 let currentDbPath = DB_PATH;
+let cachedSchemaSql: string | null = null;
+let directoriesEnsured = false;
+
+// Bump base version whenever schema.sql tables/indexes or migrations change.
+// Encoding BOARD_THEMES.length guarantees automatic CHECK constraint migration if themes grow.
+const CURRENT_SCHEMA_VERSION = 300 + BOARD_THEMES.length;
 
 function loadSchemaSql(): string {
+  if (cachedSchemaSql !== null) {
+    return cachedSchemaSql;
+  }
   const sameDir = path.join(__dirname, 'schema.sql');
   if (fs.existsSync(sameDir)) {
-    return fs.readFileSync(sameDir, 'utf8');
+    cachedSchemaSql = fs.readFileSync(sameDir, 'utf8');
+    return cachedSchemaSql;
   }
   const srcFallback = path.resolve(__dirname, '..', '..', 'src', 'db', 'schema.sql');
-  return fs.readFileSync(srcFallback, 'utf8');
+  cachedSchemaSql = fs.readFileSync(srcFallback, 'utf8');
+  return cachedSchemaSql;
 }
 
 function migrateUserProfileSchema(db: SqliteAdapter): void {
@@ -648,15 +659,63 @@ function seedInitialData(db: SqliteAdapter): void {
   }
 }
 
+function refreshBuiltinEnginePathsIfNeeded(db: SqliteAdapter): void {
+  const rows = db
+    .prepare("SELECT id, binary_path, weights_path FROM engines WHERE id IN ('stockfish-19', 'lc0-directml')")
+    .all() as Array<{ id: string; binary_path: string; weights_path: string }>;
+
+  const sfRow = rows.find((r) => String(r.id) === 'stockfish-19');
+  const lc0Row = rows.find((r) => String(r.id) === 'lc0-directml');
+
+  const sfMissing = !sfRow?.binary_path || !fs.existsSync(String(sfRow.binary_path));
+  const lc0BinMissing = !lc0Row?.binary_path || !fs.existsSync(String(lc0Row.binary_path));
+  const lc0WeightsMissing = !lc0Row?.weights_path || !fs.existsSync(String(lc0Row.weights_path));
+
+  if (sfMissing) {
+    const sfPath = findStockfishBinary() ?? '';
+    if (sfPath && sfRow) {
+      db.prepare("UPDATE engines SET binary_path = ? WHERE id = 'stockfish-19'").run(sfPath);
+    } else if (!sfRow) {
+      db.prepare(`
+        INSERT OR IGNORE INTO engines (id, name, kind, binary_path, weights_path, backend, threads, hash_mb, multi_pv, nodes_limit, is_default, version)
+        VALUES ('stockfish-19', 'Stockfish 19 NNUE', 'stockfish', ?, '', 'cpu-avx2', 4, 512, 3, 0, 1, '19')
+      `).run(sfPath);
+    }
+  }
+
+  if (lc0BinMissing || lc0WeightsMissing) {
+    const lc0Path = lc0BinMissing ? (findLc0Binary() ?? '') : String(lc0Row?.binary_path ?? '');
+    const lc0Weights = lc0WeightsMissing ? (findLc0Weights() ?? '') : String(lc0Row?.weights_path ?? '');
+    if (lc0Row) {
+      if (
+        (lc0Path && lc0Path !== String(lc0Row.binary_path)) ||
+        (lc0Weights && lc0Weights !== String(lc0Row.weights_path))
+      ) {
+        db.prepare("UPDATE engines SET binary_path = ?, weights_path = ? WHERE id = 'lc0-directml'").run(
+          lc0Path || String(lc0Row.binary_path),
+          lc0Weights || String(lc0Row.weights_path)
+        );
+      }
+    } else {
+      db.prepare(`
+        INSERT OR IGNORE INTO engines (id, name, kind, binary_path, weights_path, backend, threads, hash_mb, multi_pv, nodes_limit, is_default, version)
+        VALUES ('lc0-directml', 'Leela Chess Zero (DirectML GPU)', 'lc0', ?, ?, 'onnx-dml', 2, 0, 2, 800, 0, 'v0.32.1')
+      `).run(lc0Path, lc0Weights);
+    }
+  }
+}
+
 function applySqlitePragmas(db: SqliteAdapter): void {
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA synchronous = NORMAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
-  db.exec('PRAGMA busy_timeout = 5000;');
-  db.exec('PRAGMA cache_size = -16000;');
-  db.exec('PRAGMA temp_store = MEMORY;');
-  db.exec('PRAGMA mmap_size = 67108864;');
-  db.exec('PRAGMA wal_autocheckpoint = 1000;');
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
+    PRAGMA cache_size = -16000;
+    PRAGMA temp_store = MEMORY;
+    PRAGMA mmap_size = 67108864;
+    PRAGMA wal_autocheckpoint = 1000;
+  `);
 }
 
 export function getDb(overridePath?: string): SqliteAdapter {
@@ -669,7 +728,10 @@ export function getDb(overridePath?: string): SqliteAdapter {
     dbInstance = null;
     invalidateAllApiCaches();
   }
-  ensureDirectories();
+  if (!directoriesEnsured) {
+    ensureDirectories();
+    directoriesEnsured = true;
+  }
   const dir = path.dirname(targetPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -677,10 +739,20 @@ export function getDb(overridePath?: string): SqliteAdapter {
   currentDbPath = targetPath;
   const db = openNativeSqlite(targetPath);
   applySqlitePragmas(db);
-  db.exec(loadSchemaSql());
-  migrateUserProfileSchema(db);
-  ensureGamePositionsSchema(db);
-  seedInitialData(db);
+
+  const uvRow = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
+  const schemaVersion = Number(uvRow?.user_version ?? 0);
+
+  if (schemaVersion !== CURRENT_SCHEMA_VERSION) {
+    db.exec(loadSchemaSql());
+    migrateUserProfileSchema(db);
+    ensureGamePositionsSchema(db);
+    seedInitialData(db);
+    db.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION};`);
+  } else {
+    refreshBuiltinEnginePathsIfNeeded(db);
+  }
+
   dbInstance = db;
   return db;
 }

@@ -14,12 +14,16 @@ const WINDOW_TITLE = 'DevandChess';
 const WINDOW_WIDTH = 1480;
 const WINDOW_HEIGHT = 920;
 const HEALTH_TIMEOUT_MS = 20_000;
-const HEALTH_POLL_INITIAL_MS = 50;
+const HEALTH_POLL_INITIAL_MS = 25;
 const HEALTH_POLL_BACKOFF_FACTOR = 1.25;
-const HEALTH_POLL_MAX_MS = 120;
-const HEALTH_PROBE_TIMEOUT_MS = 300;
-const FAST_PATH_PROBE_MS = 150;
-const MIN_SPLASH_MS = 120;
+const HEALTH_POLL_MAX_MS = 75;
+const HEALTH_PROBE_TIMEOUT_MS = 250;
+const FAST_PATH_PROBE_MS = 100;
+const MIN_SPLASH_MS = 0;
+// Electrobun's BrowserView constructor schedules initial loadHTML after 100ms;
+// wait only the remaining sliver on cold spawn so loadURL is never overwritten.
+const ELECTROBUN_LOAD_HTML_SETTLE_MS = 110;
+const COLD_SPLASH_HANDOFF_MS = Math.max(MIN_SPLASH_MS, ELECTROBUN_LOAD_HTML_SETTLE_MS);
 const MAX_STDERR_CHARS = 3500;
 
 let apiProcess: Bun.Subprocess | null = null;
@@ -119,6 +123,8 @@ function buildEnrichedEnv(repoRoot: string): Record<string, string> {
 
   env.HOST = API_HOST;
   env.PORT = String(API_PORT);
+  env.DEVANDCHESS_HOST = API_HOST;
+  env.DEVANDCHESS_PORT = String(API_PORT);
   env.ESCAQUE_HOST = API_HOST;
   env.ESCAQUE_PORT = String(API_PORT);
   env.ESCAQUE_ROOT_DIR = repoRoot;
@@ -344,22 +350,44 @@ function escapeHtml(value: string): string {
     .replaceAll('"', '&quot;');
 }
 
+function setSplashStage(mainWindow: BrowserWindow, stage: 'engines' | 'ready', label: string): void {
+  if (windowClosed) return;
+  try {
+    mainWindow.webview.executeJavascript(
+      `window.__setSplashStage && window.__setSplashStage(${JSON.stringify(stage)}, ${JSON.stringify(label)});`
+    );
+  } catch {
+    // Ignore transient script injection errors if the webview is navigating or closing.
+  }
+}
+
 function renderSplashHtml(): string {
+  const safeEndpoint = `${escapeHtml(API_HOST)}:${API_PORT}`;
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="color-scheme" content="dark" />
-<title>DevandChess · Alpha</title>
+<title>DevandChess</title>
 <style>
   :root {
     color-scheme: dark;
-    --bg: #090b10;
-    --surface: #11141c;
-    --border: rgba(255, 255, 255, 0.08);
-    --text: #f3f5f8;
-    --muted: #8b93a5;
-    --accent: #60a5fa;
+    --bg: #000000;
+    --bg-center: #0b0e14;
+    --bg-mid: #040507;
+    --surface: #101012;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-soft: rgba(255, 255, 255, 0.06);
+    --fg: #f3f4f6;
+    --muted: #989da8;
+    --subtle: rgba(255, 255, 255, 0.34);
+    --accent: #9fb8e4;
+    --ready: #6ee7b7;
+    --tile-light: #dfe4ee;
+    --tile-dark: #2c3342;
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   }
   * { box-sizing: border-box; }
   html, body {
@@ -367,9 +395,9 @@ function renderSplashHtml(): string {
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: radial-gradient(65% 55% at 50% 42%, #131826 0%, var(--bg) 100%);
-    color: var(--text);
-    font-family: "Inter", "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: radial-gradient(56% 48% at 50% 44%, var(--bg-center) 0%, var(--bg-mid) 58%, var(--bg) 100%);
+    color: var(--fg);
+    font-family: "DM Sans", "Inter Tight", "Segoe UI", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     user-select: none;
   }
@@ -377,92 +405,311 @@ function renderSplashHtml(): string {
     display: grid;
     place-items: center;
     padding: 32px;
+    position: relative;
   }
   .shell {
     display: flex;
     flex-direction: column;
     align-items: center;
     text-align: center;
-    gap: 18px;
-    animation: fadeIn 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+    gap: 20px;
+    animation: splashEnter 220ms var(--ease-out) both;
   }
-  .mark-wrap {
-    width: 88px;
-    height: 88px;
-    border-radius: 22px;
+  .crest-frame {
+    width: 74px;
+    height: 74px;
+    border-radius: 19px;
     display: grid;
     place-items: center;
-    background: rgba(255, 255, 255, 0.025);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+    background: var(--surface);
+    box-shadow:
+      0 22px 54px rgba(0, 0, 0, 0.78),
+      0 0 0 1px var(--border);
   }
-  .mark {
-    width: 82px;
-    height: 82px;
+  .crest {
+    width: 74px;
+    height: 74px;
     display: block;
-    border-radius: 19px;
+  }
+  .brand {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
   }
   .wordmark {
     margin: 0;
-    font-size: 24px;
+    font-family: "Inter Tight", "DM Sans", "Segoe UI", system-ui, sans-serif;
+    font-size: 23px;
     font-weight: 600;
-    letter-spacing: -0.025em;
-    color: var(--text);
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+    color: var(--fg);
   }
-  .subtitle {
-    margin: -10px 0 4px;
-    font-size: 13px;
+  .tagline {
+    margin: 0;
+    font-size: 12.5px;
     font-weight: 400;
+    line-height: 1.4;
     color: var(--muted);
-    letter-spacing: 0.01em;
+    letter-spacing: -0.005em;
   }
+  .loader-cluster {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    margin-top: 2px;
+  }
+  .chess-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 10px);
+    grid-template-rows: repeat(3, 10px);
+    gap: 3px;
+    padding: 5px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--border-soft);
+  }
+  .tile {
+    width: 10px;
+    height: 10px;
+    border-radius: 2.5px;
+    opacity: 0.34;
+    transform: scale(0.92);
+    animation: chessTileWave 1.5s var(--ease-in-out) infinite;
+    will-change: transform, opacity;
+  }
+  .tile-l {
+    background: var(--tile-light);
+  }
+  .tile-d {
+    background: var(--tile-dark);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  }
+  .d0 { animation-delay: 0ms; }
+  .d1 { animation-delay: 85ms; }
+  .d2 { animation-delay: 170ms; }
+  .d3 { animation-delay: 255ms; }
+  .d4 { animation-delay: 340ms; }
   .track {
-    width: 220px;
-    height: 3px;
+    width: 204px;
+    height: 2px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.09);
     overflow: hidden;
     position: relative;
   }
   .bar {
     position: absolute;
-    inset: 0 auto 0 0;
-    width: 42%;
+    inset: 0;
     border-radius: 999px;
-    background: linear-gradient(90deg, rgba(96, 165, 250, 0.2), var(--accent), rgba(147, 197, 253, 0.95));
-    animation: sweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    background: linear-gradient(
+      90deg,
+      rgba(159, 184, 228, 0.12) 0%,
+      var(--accent) 44%,
+      rgba(243, 244, 246, 0.96) 56%,
+      rgba(159, 184, 228, 0.12) 100%
+    );
+    transform-origin: left center;
+    transform: translateX(-35%) scaleX(0.35);
+    animation: hairlineShimmer 1.45s var(--ease-in-out) infinite;
+    will-change: transform, opacity;
   }
-  .status {
+  .status-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 18px;
+  }
+  .status-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    opacity: 0.72;
+    animation: statusPulse 1.5s var(--ease-in-out) infinite;
+    transition: background-color 160ms var(--ease-out), opacity 160ms var(--ease-out);
+  }
+  .status-text {
     margin: 0;
     font-size: 12px;
-    color: #6b7385;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    transition: color 160ms var(--ease-out), opacity 160ms var(--ease-out);
+  }
+  .endpoint {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+    font-family: "Geist Mono", "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    line-height: 1;
+    color: var(--subtle);
+    letter-spacing: 0.01em;
     font-variant-numeric: tabular-nums;
   }
-  @keyframes sweep {
-    0% { transform: translateX(-110%); }
-    100% { transform: translateX(260%); }
+  .shell.is-ready .tile {
+    animation: none;
+    opacity: 0.94;
+    transform: scale(1);
+    transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
   }
-  @keyframes fadeIn {
-    from { opacity: 0; transform: translateY(6px) scale(0.985); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
+  .shell.is-ready .bar {
+    animation: none;
+    background: var(--accent);
+    opacity: 1;
+    transform: translateX(0%) scaleX(1);
+    transition: transform 180ms var(--ease-out), opacity 180ms var(--ease-out);
+  }
+  .shell.is-ready .status-dot {
+    animation: none;
+    background: var(--ready);
+    opacity: 1;
+  }
+  .shell.is-ready .status-text {
+    color: var(--fg);
+  }
+  @keyframes splashEnter {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  @keyframes chessTileWave {
+    0%, 100% {
+      opacity: 0.28;
+      transform: scale(0.92);
+    }
+    42% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    74% {
+      opacity: 0.44;
+      transform: scale(0.95);
+    }
+  }
+  @keyframes hairlineShimmer {
+    0% {
+      transform: translateX(-35%) scaleX(0.35);
+      opacity: 0.55;
+    }
+    48% {
+      transform: translateX(24%) scaleX(0.52);
+      opacity: 1;
+    }
+    100% {
+      transform: translateX(100%) scaleX(0.3);
+      opacity: 0.48;
+    }
+  }
+  @keyframes statusPulse {
+    0%, 100% { opacity: 0.38; }
+    50% { opacity: 0.95; }
+  }
+  @keyframes reducedFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes reducedCalmPulse {
+    0%, 100% { opacity: 0.42; }
+    50% { opacity: 0.86; }
+  }
+  @keyframes reducedBarPulse {
+    0%, 100% { opacity: 0.32; }
+    50% { opacity: 0.72; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .shell { animation: none; }
-    .bar { animation: none; width: 55%; left: 22.5%; }
+    .shell {
+      animation: reducedFadeIn 180ms var(--ease-out) both;
+    }
+    .tile {
+      transform: none;
+      animation: reducedCalmPulse 2.2s ease-in-out infinite;
+    }
+    .bar {
+      transform: translateX(0%) scaleX(1);
+      background: var(--accent);
+      animation: reducedBarPulse 2.2s ease-in-out infinite;
+    }
+    .status-dot {
+      animation-duration: 2.2s;
+    }
+    .shell.is-ready .tile,
+    .shell.is-ready .bar {
+      transform: none;
+    }
+  }
+  @media (forced-colors: active) {
+    .chess-grid,
+    .tile,
+    .track,
+    .bar {
+      forced-color-adjust: none;
+    }
+    .tile-l { background: CanvasText; }
+    .tile-d { background: Canvas; border: 1px solid CanvasText; }
+    .bar { background: Highlight; }
   }
 </style>
 </head>
 <body>
-  <main class="shell">
-    <div class="mark-wrap">
-      <img class="mark" src="${DEVANDCHESS_LOGO_DATA_URI}" alt="DevandChess" />
+  <main class="shell" id="splash-shell">
+    <div class="crest-frame">
+      <img class="crest" src="${DEVANDCHESS_LOGO_DATA_URI}" alt="DevandChess" width="74" height="74" />
     </div>
-    <h1 class="wordmark">DevandChess</h1>
-    <p class="subtitle">Early Alpha · Local-first chess studio</p>
-    <div class="track" role="progressbar" aria-label="Starting DevandChess">
-      <div class="bar"></div>
+    <div class="brand">
+      <h1 class="wordmark">DevandChess</h1>
+      <p class="tagline">Local-first chess studio</p>
     </div>
-    <p class="status">Starting local engines on ${escapeHtml(API_HOST)}:${API_PORT}…</p>
+    <div class="loader-cluster">
+      <div class="chess-grid" aria-hidden="true">
+        <span class="tile tile-l d0"></span>
+        <span class="tile tile-d d1"></span>
+        <span class="tile tile-l d2"></span>
+        <span class="tile tile-d d1"></span>
+        <span class="tile tile-l d2"></span>
+        <span class="tile tile-d d3"></span>
+        <span class="tile tile-l d2"></span>
+        <span class="tile tile-d d3"></span>
+        <span class="tile tile-l d4"></span>
+      </div>
+      <div class="track" role="progressbar" aria-label="Starting DevandChess">
+        <div class="bar"></div>
+      </div>
+      <div class="status-row" role="status" aria-live="polite" aria-atomic="true">
+        <span class="status-dot" aria-hidden="true"></span>
+        <p class="status-text" id="splash-status">Starting local engines…</p>
+      </div>
+    </div>
   </main>
+  <p class="endpoint" aria-hidden="true">${safeEndpoint}</p>
+  <script>
+    window.__setSplashStage = function (stage, label) {
+      var shell = document.getElementById('splash-shell');
+      var status = document.getElementById('splash-status');
+      if (status && typeof label === 'string') {
+        status.textContent = label;
+      }
+      if (shell) {
+        if (stage === 'ready') {
+          shell.classList.add('is-ready');
+        } else {
+          shell.classList.remove('is-ready');
+        }
+      }
+    };
+  </script>
 </body>
 </html>`;
 }
@@ -618,18 +865,24 @@ function renderStartupErrorHtml(errorMessage: string, repoRoot: string, webDistP
     cursor: pointer;
     transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms ease, border-color 140ms ease;
   }
-  button:active { transform: scale(0.98); }
+  button:active { transform: scale(0.97); }
   .btn-primary {
     background: var(--accent);
     color: #07101e;
   }
-  .btn-primary:hover { background: #7bb6fb; }
   .btn-ghost {
     background: rgba(255, 255, 255, 0.04);
     border-color: var(--border);
     color: var(--text);
   }
-  .btn-ghost:hover { background: rgba(255, 255, 255, 0.08); }
+  @media (hover: hover) and (pointer: fine) {
+    .btn-primary:hover { background: #7bb6fb; }
+    .btn-ghost:hover { background: rgba(255, 255, 255, 0.08); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    button { transition: background-color 140ms ease, border-color 140ms ease; }
+    button:active { transform: none; }
+  }
   .probe-msg {
     font-size: 12px;
     color: var(--muted);
@@ -785,7 +1038,7 @@ async function main(): Promise<void> {
   const repoRoot = resolveRepoRoot();
   const webDistPresent = hasBuiltWebDist(repoRoot);
 
-  // Fast path: if DevandChess API is already running and web dist exists, load directly
+  // Fast path: if DevandChess API is already running and web dist exists, load directly (MIN_SPLASH_MS = 0)
   if (webDistPresent && (await isApiHealthy(FAST_PATH_PROBE_MS))) {
     const mainWindow = new BrowserWindow({
       title: WINDOW_TITLE,
@@ -804,7 +1057,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Cold-start path: spawn API concurrently while Edge WebView2 initializes the dark splash
+  // Cold-start path: spawn API concurrently while Edge WebView2 initializes the obsidian splash
   const apiReadyPromise = webDistPresent ? ensureApiServer(repoRoot, true) : null;
   // Prevent premature unhandledRejection if detectApiCommand fails before try/await
   apiReadyPromise?.catch(() => {});
@@ -836,11 +1089,12 @@ async function main(): Promise<void> {
 
     // Ensure Electrobun's initial 100ms loadHTML constructor timer has settled before navigating
     const elapsed = Date.now() - splashShownAt;
-    if (elapsed < MIN_SPLASH_MS) {
-      await Bun.sleep(MIN_SPLASH_MS - elapsed);
+    if (elapsed < COLD_SPLASH_HANDOFF_MS) {
+      await Bun.sleep(COLD_SPLASH_HANDOFF_MS - elapsed);
     }
     if (windowClosed) return;
 
+    setSplashStage(mainWindow, 'ready', 'Ready');
     mainWindow.webview.loadURL(API_URL);
   } catch (error) {
     stopApiServer();
@@ -850,8 +1104,8 @@ async function main(): Promise<void> {
     console.error(`[DevandChess Desktop] ${message}`);
 
     const elapsed = Date.now() - splashShownAt;
-    if (elapsed < MIN_SPLASH_MS) {
-      await Bun.sleep(MIN_SPLASH_MS - elapsed);
+    if (elapsed < COLD_SPLASH_HANDOFF_MS) {
+      await Bun.sleep(COLD_SPLASH_HANDOFF_MS - elapsed);
     }
     if (windowClosed) return;
 

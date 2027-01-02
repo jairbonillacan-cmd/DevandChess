@@ -15,26 +15,27 @@
     <script>
       (function () {
         var root = document.documentElement;
+        /* [lBg, dBg, lFg, dFg, lAcc, dAcc, lMut, dMut, lTile, dTile] — 19 devand-ui themes */
         var themes = {
-          graphite: ['#fcf8f8', '#141313'],
-          obsidian: ['#fbf9fc', '#000000'],
-          crimson: ['#fff8f7', '#1e0f0e'],
-          amber: ['#fff8f5', '#1b110a'],
-          mint: ['#f1fded', '#0c160d'],
-          cobalt: ['#faf8ff', '#10131c'],
-          indigo: ['#fbf8ff', '#12131c'],
-          violet: ['#fef7ff', '#15121d'],
-          orchid: ['#fff7fa', '#1a101b'],
-          blush: ['#FFF9FB', '#1D171C'],
-          slate: ['#fbf9fc', '#131316'],
-          emerald: ['#f4fcf0', '#0e150f'],
-          tangerine: ['#FFF9F0', '#1A1A1A'],
-          glacier: ['#f6faff', '#0f1418'],
-          sapphire: ['#faf8ff', '#10131c'],
-          aurora: ['#f8fcff', '#01121a'],
-          mocha: ['#FAF5F0', '#211A15'],
-          clover: ['#F0FAF5', '#0A120D'],
-          forest: ['#f9faf3', '#111410'],
+          graphite: ['#fcf8f8', '#141313', '#1c1b1b', '#e5e2e1', '#4d4f50', '#dfdfde', '#444748', '#b8bbbb', '#e5e2e1', '#2a2a2a'],
+          obsidian: ['#fbf9fc', '#000000', '#1b1b1e', '#e4e2e5', '#17181c', '#eceef2', '#44474e', '#9e9fa8', '#e4e2e5', '#202022'],
+          crimson: ['#fff8f7', '#1e0f0e', '#271716', '#fadcd8', '#b5121b', '#ff8f86', '#5b403d', '#d9b4af', '#f5d4d0', '#372624'],
+          amber: ['#fff8f5', '#1b110a', '#241912', '#f3dfd2', '#9e5000', '#ffb57a', '#564335', '#d4b8a6', '#f0d9ca', '#332820'],
+          mint: ['#f1fded', '#0c160d', '#141e14', '#dae6d6', '#006e2c', '#00e563', '#3b4b3b', '#b3c7b1', '#d6e6d2', '#222c22'],
+          cobalt: ['#faf8ff', '#10131c', '#191b24', '#e1e2ee', '#0049bd', '#7ba3ff', '#424656', '#b8bdd1', '#dfe2f4', '#272a33'],
+          indigo: ['#fbf8ff', '#12131c', '#1a1b24', '#e2e1ef', '#203ce0', '#9aa6ff', '#444656', '#bcbdd4', '#e0e1f3', '#282933'],
+          violet: ['#fef7ff', '#15121d', '#1e1a25', '#e8dff0', '#6610dc', '#c4a6ff', '#4a4456', '#c4bad2', '#e7ddf0', '#2c2834'],
+          orchid: ['#fff7fa', '#1a101b', '#231823', '#f0dded', '#9300af', '#f096ff', '#534153', '#cfb7ce', '#eedaea', '#322632'],
+          blush: ['#FFF9FB', '#1D171C', '#362A34', '#F5E8EF', '#b34a8e', '#ff9fd0', '#5D4B58', '#d0bec9', '#f0e2e8', '#362E34'],
+          slate: ['#fbf9fc', '#131316', '#1b1b1e', '#e4e2e5', '#1b1b1e', '#b4c7ed', '#44474e', '#b9bbc4', '#e4e2e5', '#292a2c'],
+          emerald: ['#f4fcf0', '#0e150f', '#161d17', '#dde5da', '#006d34', '#53e081', '#3d4a3e', '#b4c4b3', '#d9e5d5', '#242c25'],
+          tangerine: ['#FFF9F0', '#1A1A1A', '#211A15', '#F2EFE0', '#cc6200', '#ffbe73', '#59534D', '#c4bcb4', '#ece6da', '#333333'],
+          glacier: ['#f6faff', '#0f1418', '#171c21', '#dee3e9', '#006590', '#78c8ff', '#3e4850', '#b5c1cc', '#dce4ed', '#252b2f'],
+          sapphire: ['#faf8ff', '#10131c', '#191b24', '#e1e2ee', '#0049bd', '#7ba3ff', '#424656', '#b8bdd1', '#dfe2f4', '#272a33'],
+          aurora: ['#f8fcff', '#01121a', '#001f25', '#e0f4ff', '#006874', '#22d3ee', '#3f484b', '#b7c4c9', '#cde4eb', '#263945'],
+          mocha: ['#FAF5F0', '#211A15', '#332C27', '#F3EEE9', '#6B4A31', '#C4A68D', '#5B5550', '#d4cfc9', '#e5ddd5', '#3A332E'],
+          clover: ['#F0FAF5', '#0A120D', '#0A1A12', '#DEF2E5', '#008a24', '#7ff59c', '#424A46', '#b8c0bc', '#d4e5db', '#212A25'],
+          forest: ['#f9faf3', '#111410', '#191c18', '#e2e3dc', '#184f1d', '#92cc8a', '#42493f', '#b9c2b4', '#dfe3d8', '#282b26'],
         };
         var navs = {
           'style-1': 1,
@@ -44,6 +45,14 @@
           'style-5': 1,
           'style-6': 1,
           'style-7': 1,
+        };
+        var setBootVars = function (palette, isDark) {
+          var i = isDark ? 1 : 0;
+          root.style.setProperty('--boot-bg', palette[i]);
+          root.style.setProperty('--boot-fg', palette[2 + i]);
+          root.style.setProperty('--boot-accent', palette[4 + i]);
+          root.style.setProperty('--boot-muted', palette[6 + i]);
+          root.style.setProperty('--boot-tile', palette[8 + i]);
         };
         try {
           var savedLang = localStorage.getItem('devandchess-lang');
@@ -79,26 +88,237 @@
           root.dataset.navStyle = navStyle;
           root.style.setProperty('--motion-scale', String(motionScale));
 
+          var isDark =
+            scheme === 'dark' ||
+            (scheme === 'system' &&
+              typeof window.matchMedia === 'function' &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var palette = themes[theme] || themes.obsidian;
+          setBootVars(palette, isDark);
+
           var csMeta = document.querySelector('meta[name="color-scheme"]');
           if (csMeta) csMeta.setAttribute('content', scheme === 'system' ? 'light dark' : scheme);
 
-          var bgPair = themes[theme] || themes.obsidian;
           var lightMeta = document.querySelector(
             'meta[name="theme-color"][media="(prefers-color-scheme: light)"]'
           );
           var darkMeta = document.querySelector(
             'meta[name="theme-color"][media="(prefers-color-scheme: dark)"]'
           );
-          if (lightMeta) lightMeta.setAttribute('content', scheme === 'dark' ? bgPair[1] : bgPair[0]);
-          if (darkMeta) darkMeta.setAttribute('content', scheme === 'light' ? bgPair[0] : bgPair[1]);
+          if (lightMeta) lightMeta.setAttribute('content', scheme === 'dark' ? palette[1] : palette[0]);
+          if (darkMeta) darkMeta.setAttribute('content', scheme === 'light' ? palette[0] : palette[1]);
         } catch (_) {
           root.dataset.theme = 'obsidian';
           root.dataset.scheme = 'dark';
           root.dataset.navStyle = 'style-4';
           root.style.setProperty('--motion-scale', '1');
+          setBootVars(themes.obsidian, true);
         }
       })();
     </script>
+    <style id="dc-boot-style">
+      #dc-boot-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background-color: var(--boot-bg, #000000);
+        color: var(--boot-fg, #e4e2e5);
+        font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        contain: strict;
+        user-select: none;
+        will-change: opacity, transform;
+      }
+      #dc-boot-loader.is-leaving {
+        opacity: 0;
+        transform: scale(1.02);
+        pointer-events: none;
+        transition:
+          opacity 220ms cubic-bezier(0.23, 1, 0.32, 1),
+          transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      #dc-boot-loader .dc-boot-stage {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        max-inline-size: 240px;
+      }
+      #dc-boot-loader .dc-boot-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 13px);
+        grid-template-rows: repeat(3, 13px);
+        gap: 3.5px;
+        padding: 7px;
+        margin-block-end: 4px;
+        border-radius: 14px;
+        background: color-mix(in oklab, var(--boot-tile, #202022) 48%, var(--boot-bg, #000000));
+        box-shadow: 0 0 0 1px color-mix(in oklab, var(--boot-fg, #e4e2e5) 11%, transparent) inset;
+      }
+      #dc-boot-loader .dc-boot-sq {
+        display: block;
+        inline-size: 13px;
+        block-size: 13px;
+        border-radius: 3.5px;
+        will-change: transform, opacity;
+      }
+      #dc-boot-loader .dc-boot-sq--a {
+        background: var(--boot-accent, #eceef2);
+        animation: dc-boot-wave-a calc(1.36s * var(--motion-scale, 1)) cubic-bezier(0.77, 0, 0.175, 1) infinite;
+      }
+      #dc-boot-loader .dc-boot-sq--b {
+        background: color-mix(in oklab, var(--boot-fg, #e4e2e5) 22%, var(--boot-tile, #202022));
+        animation: dc-boot-wave-b calc(1.36s * var(--motion-scale, 1)) cubic-bezier(0.77, 0, 0.175, 1) infinite;
+      }
+      #dc-boot-loader .dc-boot-d0 { animation-delay: calc(-0.52s * var(--motion-scale, 1)); }
+      #dc-boot-loader .dc-boot-d1 { animation-delay: calc(-0.445s * var(--motion-scale, 1)); }
+      #dc-boot-loader .dc-boot-d2 { animation-delay: calc(-0.37s * var(--motion-scale, 1)); }
+      #dc-boot-loader .dc-boot-d3 { animation-delay: calc(-0.295s * var(--motion-scale, 1)); }
+      #dc-boot-loader .dc-boot-d4 { animation-delay: calc(-0.22s * var(--motion-scale, 1)); }
+      #dc-boot-loader .dc-boot-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #dc-boot-loader .dc-boot-crest {
+        display: block;
+        inline-size: 20px;
+        block-size: 20px;
+        flex-shrink: 0;
+        transform: translateY(-0.5px);
+      }
+      #dc-boot-loader .dc-boot-wordmark {
+        font-size: 15.5px;
+        font-weight: 600;
+        letter-spacing: -0.022em;
+        line-height: 1;
+        color: var(--boot-fg, #e4e2e5);
+      }
+      #dc-boot-loader .dc-boot-track {
+        inline-size: 128px;
+        block-size: 2px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: color-mix(in oklab, var(--boot-muted, #9e9fa8) 24%, transparent);
+      }
+      #dc-boot-loader .dc-boot-bar {
+        display: block;
+        inline-size: 100%;
+        block-size: 100%;
+        border-radius: 999px;
+        background: var(--boot-accent, #eceef2);
+        transform-origin: left center;
+        will-change: transform, opacity;
+        animation: dc-boot-shimmer calc(1.28s * var(--motion-scale, 1)) cubic-bezier(0.77, 0, 0.175, 1) infinite;
+      }
+      @keyframes dc-boot-wave-a {
+        0%, 100% {
+          opacity: 0.3;
+          transform: scale(0.92);
+        }
+        36% {
+          opacity: 0.98;
+          transform: scale(1);
+        }
+        72% {
+          opacity: 0.42;
+          transform: scale(0.94);
+        }
+      }
+      @keyframes dc-boot-wave-b {
+        0%, 100% {
+          opacity: 0.24;
+          transform: scale(0.92);
+        }
+        36% {
+          opacity: 0.74;
+          transform: scale(1);
+        }
+        72% {
+          opacity: 0.32;
+          transform: scale(0.94);
+        }
+      }
+      @keyframes dc-boot-shimmer {
+        0% {
+          transform: translateX(-28%) scaleX(0.28);
+          opacity: 0.52;
+        }
+        48% {
+          transform: translateX(30%) scaleX(0.42);
+          opacity: 1;
+        }
+        100% {
+          transform: translateX(102%) scaleX(0.22);
+          opacity: 0.45;
+        }
+      }
+      @keyframes dc-boot-fade {
+        0%, 100% {
+          opacity: 0.42;
+        }
+        50% {
+          opacity: 0.88;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #dc-boot-loader.is-leaving {
+          transform: none;
+          transition: opacity 110ms cubic-bezier(0.23, 1, 0.32, 1);
+        }
+        #dc-boot-loader .dc-boot-sq.dc-boot-sq--a,
+        #dc-boot-loader .dc-boot-sq.dc-boot-sq--b {
+          transform: none;
+          animation: dc-boot-fade 2.4s ease-in-out infinite;
+        }
+        #dc-boot-loader .dc-boot-bar {
+          transform: translateX(25%) scaleX(0.5);
+          animation: dc-boot-fade 2.4s ease-in-out infinite;
+        }
+      }
+      html[data-reduced-motion="true"] #dc-boot-loader.is-leaving {
+        transform: none;
+        transition: opacity 110ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      html[data-reduced-motion="true"] #dc-boot-loader .dc-boot-sq.dc-boot-sq--a,
+      html[data-reduced-motion="true"] #dc-boot-loader .dc-boot-sq.dc-boot-sq--b {
+        transform: none;
+        animation: dc-boot-fade 2.4s ease-in-out infinite;
+      }
+      html[data-reduced-motion="true"] #dc-boot-loader .dc-boot-bar {
+        transform: translateX(25%) scaleX(0.5);
+        animation: dc-boot-fade 2.4s ease-in-out infinite;
+      }
+      @media (forced-colors: active) {
+        #dc-boot-loader {
+          background-color: Canvas;
+          color: CanvasText;
+        }
+        #dc-boot-loader .dc-boot-grid {
+          forced-color-adjust: none;
+          background: Canvas;
+          box-shadow: none;
+          border: 1px solid CanvasText;
+        }
+        #dc-boot-loader .dc-boot-sq--a {
+          background: Highlight;
+        }
+        #dc-boot-loader .dc-boot-sq--b {
+          background: CanvasText;
+        }
+        #dc-boot-loader .dc-boot-track {
+          forced-color-adjust: none;
+          background: Canvas;
+          border: 1px solid CanvasText;
+        }
+        #dc-boot-loader .dc-boot-bar {
+          background: Highlight;
+        }
+      }
+    </style>
     <title>DevandChess · Local Chess Studio (Alpha)</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -109,6 +329,7 @@
       onload="this.onload=null;this.media='all'"
     />
     <noscript>
+      <style>#dc-boot-loader{display:none!important}</style>
       <link
         rel="stylesheet"
         href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=Geist+Mono:wght@400;500;600&family=Inter+Tight:wght@400;500;600;700&display=swap"
@@ -117,6 +338,33 @@
   </head>
   <body>
     <div id="root"></div>
+    <div id="dc-boot-loader" role="status" aria-live="polite" aria-label="Loading DevandChess">
+      <div class="dc-boot-stage">
+        <div class="dc-boot-grid" aria-hidden="true">
+          <span class="dc-boot-sq dc-boot-sq--a dc-boot-d0"></span>
+          <span class="dc-boot-sq dc-boot-sq--b dc-boot-d1"></span>
+          <span class="dc-boot-sq dc-boot-sq--a dc-boot-d2"></span>
+          <span class="dc-boot-sq dc-boot-sq--b dc-boot-d1"></span>
+          <span class="dc-boot-sq dc-boot-sq--a dc-boot-d2"></span>
+          <span class="dc-boot-sq dc-boot-sq--b dc-boot-d3"></span>
+          <span class="dc-boot-sq dc-boot-sq--a dc-boot-d2"></span>
+          <span class="dc-boot-sq dc-boot-sq--b dc-boot-d3"></span>
+          <span class="dc-boot-sq dc-boot-sq--a dc-boot-d4"></span>
+        </div>
+        <div class="dc-boot-brand">
+          <svg class="dc-boot-crest" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M7.3 8.6L5.4 6.2L7.5 6.7L7.8 4.4L9.1 5.8L10.6 4.2L10.5 6.4Z" fill="var(--boot-accent, #eceef2)" />
+            <path d="M7.5 18.2L7.2 13.2L8.8 8.8L11.6 6.2L13.4 4.2L14.2 6.4L16.6 7.8L19.2 10.8L17.8 12.6L15.2 11.6L13.4 13.2L16.4 18.2Z" fill="var(--boot-fg, #e4e2e5)" />
+            <path d="M15.1 8.6L16.7 9.4L15.5 9.9Z" fill="var(--boot-bg, #000000)" />
+            <path d="M5.5 21.5L6.8 19.2H17.2L18.5 21.5Z" fill="var(--boot-fg, #e4e2e5)" />
+          </svg>
+          <span class="dc-boot-wordmark">DevandChess</span>
+        </div>
+        <div class="dc-boot-track" aria-hidden="true">
+          <span class="dc-boot-bar"></span>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/index.tsx"></script>
   </body>
 </html>

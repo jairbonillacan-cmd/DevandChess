@@ -81,7 +81,6 @@ import {
   updateBoardPrefs,
   updateProfile,
 } from '../../store/appStore';
-import { DuModal } from '../devand/DevandPrimitives';
 import { DuPrettyTabs, DuSkeletonReveal, DuTag, DuTooltip } from '../devand/DuShellPrimitives';
 
 const loadBoardStudio = () => import('../board/BoardStudio').then((m) => ({ default: m.BoardStudio }));
@@ -91,6 +90,7 @@ const LazyBoardStudio = lazy(loadBoardStudio);
 const LazyDuThemeStudio = lazy(loadThemeStudio);
 
 let quickCustomizePreloaded = false;
+let themeStudioPreloaded = false;
 function preloadQuickCustomize(): void {
   if (quickCustomizePreloaded) return;
   quickCustomizePreloaded = true;
@@ -98,7 +98,14 @@ function preloadQuickCustomize(): void {
   void loadBoardStudio().catch(() => {
     quickCustomizePreloaded = false;
   });
-  void loadThemeStudio().catch(() => {});
+}
+
+function preloadThemeStudio(): void {
+  if (themeStudioPreloaded) return;
+  themeStudioPreloaded = true;
+  void loadThemeStudio().catch(() => {
+    themeStudioPreloaded = false;
+  });
 }
 
 interface PrimaryNavItem {
@@ -363,6 +370,7 @@ export interface AppShellProps {
 export function AppShell(props: AppShellProps) {
   const [query, setQuery] = createSignal('');
   const [cmdActiveIdx, setCmdActiveIdx] = createSignal(0);
+  const [cmdkActivated, setCmdkActivated] = createSignal(false);
   const [studioOpen, setStudioOpen] = createSignal(false);
   const [studioTab, setStudioTab] = createSignal<'board' | 'appearance' | 'shortcuts'>('board');
   const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
@@ -380,8 +388,12 @@ export function AppShell(props: AppShellProps) {
   let cmdListEl: HTMLDivElement | undefined;
   let searchInputEl: HTMLInputElement | undefined;
   let studioDialogEl: HTMLDialogElement | undefined;
+  let shortcutsDialogEl: HTMLDialogElement | undefined;
+  let shortcutsCloseBtnEl: HTMLButtonElement | undefined;
   let lastCmdTriggerEl: HTMLElement | null = null;
   let lastStudioTriggerEl: HTMLElement | null = null;
+  let lastShortcutsTriggerEl: HTMLElement | null = null;
+  let shortcutsPressedBackdrop = false;
   let scrollResetRafId = 0;
 
   const resetScrollTopNow = () => {
@@ -438,12 +450,20 @@ export function AppShell(props: AppShellProps) {
     resetShellScroll();
   };
 
+  const closeShortcutsModal = () => {
+    setShortcutsOpen(false);
+    if (shortcutsDialogEl?.open) {
+      shortcutsDialogEl.close();
+    }
+  };
+
   const openQuickCustomize = (
     originEl?: HTMLElement | null,
     initialTab: 'board' | 'appearance' | 'shortcuts' = 'board'
   ) => {
     const dlg = studioDialogEl;
     if (!dlg) return;
+    if (initialTab === 'appearance') preloadThemeStudio();
     lastStudioTriggerEl =
       originEl ?? (typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null);
     setStudioTab(initialTab);
@@ -468,6 +488,7 @@ export function AppShell(props: AppShellProps) {
   };
 
   const indexedCommands = createMemo<readonly IndexedCommandEntry[]>(() => {
+    if (!cmdkActivated()) return [];
     const raw: CommandEntry[] = [
       // Core destinations
       {
@@ -1039,12 +1060,31 @@ export function AppShell(props: AppShellProps) {
     const dlg = commandDialogEl;
     if (!dlg) return;
     if (open && !dlg.open) {
+      if (!cmdkActivated()) setCmdkActivated(true);
       lastCmdTriggerEl =
         typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
       setCmdActiveIdx(0);
       dlg.dataset.trigger = 'keyboard';
       dlg.showModal();
       searchInputEl?.focus();
+    } else if (!open && dlg.open) {
+      dlg.close();
+    }
+  });
+
+  // Global ? Keyboard Shortcuts modal: native instant-kbd <dialog> (0ms open & 0ms close, zero DevandPrimitives import)
+  createEffect(() => {
+    const open = shortcutsOpen();
+    const dlg = shortcutsDialogEl;
+    if (!dlg) return;
+    if (open && !dlg.open) {
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      lastShortcutsTriggerEl = active instanceof HTMLElement && !dlg.contains(active) ? active : null;
+      dlg.removeAttribute('data-closing');
+      dlg.dataset.trigger = 'keyboard';
+      dlg.dataset.modalAnim = 'instant-kbd';
+      dlg.showModal();
+      shortcutsCloseBtnEl?.focus({ preventScroll: true });
     } else if (!open && dlg.open) {
       dlg.close();
     }
@@ -1099,6 +1139,19 @@ export function AppShell(props: AppShellProps) {
       wireAccessibleDialogLazy(studioDialogEl ?? null),
     ];
 
+    const shortcutsAc = new AbortController();
+    const blockShortcutsBackdropScroll = (e: Event) => {
+      if (e.target === shortcutsDialogEl) e.preventDefault();
+    };
+    shortcutsDialogEl?.addEventListener('wheel', blockShortcutsBackdropScroll, {
+      passive: false,
+      signal: shortcutsAc.signal,
+    });
+    shortcutsDialogEl?.addEventListener('touchmove', blockShortcutsBackdropScroll, {
+      passive: false,
+      signal: shortcutsAc.signal,
+    });
+
     const mobileMedia =
       typeof window !== 'undefined' && typeof window.matchMedia === 'function'
         ? window.matchMedia('(max-width: 680px)')
@@ -1152,6 +1205,8 @@ export function AppShell(props: AppShellProps) {
         window.cancelAnimationFrame(scrollResetRafId);
         scrollResetRafId = 0;
       }
+      shortcutsAc.abort();
+      if (shortcutsDialogEl?.open) shortcutsDialogEl.close();
       mobileMedia?.removeEventListener('change', onMediaChange);
       window.removeEventListener('keydown', onKeyDown);
       for (const fn of cleanups) {
@@ -1594,125 +1649,127 @@ export function AppShell(props: AppShellProps) {
             <span class="cmdk-kbd">ESC</span>
           </div>
 
-          <div
-            ref={cmdListEl}
-            id="devandchess-cmdk-list"
-            class="cmdk-list"
-            role="listbox"
-            aria-label={tr('Commands and destinations', 'Comandos y destinos')}
-          >
-            <Show
-              when={filteredCommands().length > 0}
-              fallback={<div class="body-small outline-text padding-16">{t('shell.cmdkEmpty')}</div>}
+          <Show when={commandOpen()}>
+            <div
+              ref={cmdListEl}
+              id="devandchess-cmdk-list"
+              class="cmdk-list"
+              role="listbox"
+              aria-label={tr('Commands and destinations', 'Comandos y destinos')}
             >
-              <For each={filteredCommands()}>
-                {(item, idx) => {
-                  const Icon = item.icon;
-                  const active = () => item.isActive?.() ?? false;
-                  return (
-                    <button
-                      id={`cmdk-opt-${item.id}`}
-                      type="button"
-                      role="option"
-                      aria-selected={idx() === cmdActiveIdx() ? 'true' : 'false'}
-                      onMouseEnter={() => {
-                        setCmdActiveIdx(idx());
-                        if (item.prefetch) prefetchDestination(item.prefetch);
-                      }}
-                      onClick={() => item.run()}
-                      class="cmdk-item"
-                    >
-                      <span class="simple-container align-center gap-12" style={{ 'min-inline-size': '0' }}>
-                        <Show
-                          when={item.boardSwatch}
-                          fallback={
-                            <Show
-                              when={item.swatch}
-                              fallback={<Icon class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />}
-                            >
-                              {(hex) => (
-                                <span
-                                  class="dc-swatch-dot shrink-0"
-                                  style={{ background: hex() }}
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </Show>
-                          }
-                        >
-                          {(pair) => (
-                            <span
-                              class="inline-block h-4 w-4 shrink-0 rounded-[4px]"
-                              style={{
-                                background: `repeating-conic-gradient(${pair()[1]} 0% 25%, ${pair()[0]} 0% 50%) 50% / 8px 8px`,
-                                'box-shadow': '0 0 0 1px var(--border-strong) inset',
-                              }}
-                              aria-hidden="true"
-                            />
-                          )}
-                        </Show>
-                        <span class="simple-container direction-column" style={{ 'min-inline-size': '0' }}>
-                          <span class="label-large on-surface-text truncate">
-                            {lang() === 'es' ? item.labelEs : item.labelEn}
-                          </span>
-                          <span class="body-small outline-text truncate">
-                            {lang() === 'es' ? item.descEs : item.descEn}
+              <Show
+                when={filteredCommands().length > 0}
+                fallback={<div class="body-small outline-text padding-16">{t('shell.cmdkEmpty')}</div>}
+              >
+                <For each={filteredCommands()}>
+                  {(item, idx) => {
+                    const Icon = item.icon;
+                    const active = () => item.isActive?.() ?? false;
+                    return (
+                      <button
+                        id={`cmdk-opt-${item.id}`}
+                        type="button"
+                        role="option"
+                        aria-selected={idx() === cmdActiveIdx() ? 'true' : 'false'}
+                        onMouseEnter={() => {
+                          setCmdActiveIdx(idx());
+                          if (item.prefetch) prefetchDestination(item.prefetch);
+                        }}
+                        onClick={() => item.run()}
+                        class="cmdk-item"
+                      >
+                        <span class="simple-container align-center gap-12" style={{ 'min-inline-size': '0' }}>
+                          <Show
+                            when={item.boardSwatch}
+                            fallback={
+                              <Show
+                                when={item.swatch}
+                                fallback={<Icon class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />}
+                              >
+                                {(hex) => (
+                                  <span
+                                    class="dc-swatch-dot shrink-0"
+                                    style={{ background: hex() }}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </Show>
+                            }
+                          >
+                            {(pair) => (
+                              <span
+                                class="inline-block h-4 w-4 shrink-0 rounded-[4px]"
+                                style={{
+                                  background: `repeating-conic-gradient(${pair()[1]} 0% 25%, ${pair()[0]} 0% 50%) 50% / 8px 8px`,
+                                  'box-shadow': '0 0 0 1px var(--border-strong) inset',
+                                }}
+                                aria-hidden="true"
+                              />
+                            )}
+                          </Show>
+                          <span class="simple-container direction-column" style={{ 'min-inline-size': '0' }}>
+                            <span class="label-large on-surface-text truncate">
+                              {lang() === 'es' ? item.labelEs : item.labelEn}
+                            </span>
+                            <span class="body-small outline-text truncate">
+                              {lang() === 'es' ? item.descEs : item.descEn}
+                            </span>
                           </span>
                         </span>
-                      </span>
-                      <span class="inline-flex items-center gap-1.5 shrink-0">
-                        <Show when={active()}>
-                          <Check class="h-3.5 w-3.5 primary-text" aria-hidden="true" />
-                        </Show>
-                        <Show when={item.shortcut}>
-                          {(keyHint) => <kbd class="cmdk-kbd">{keyHint()}</kbd>}
-                        </Show>
-                        <span class="cmdk-kbd">{lang() === 'es' ? item.groupEs : item.groupEn}</span>
-                      </span>
-                    </button>
-                  );
-                }}
-              </For>
-            </Show>
-          </div>
+                        <span class="inline-flex items-center gap-1.5 shrink-0">
+                          <Show when={active()}>
+                            <Check class="h-3.5 w-3.5 primary-text" aria-hidden="true" />
+                          </Show>
+                          <Show when={item.shortcut}>
+                            {(keyHint) => <kbd class="cmdk-kbd">{keyHint()}</kbd>}
+                          </Show>
+                          <span class="cmdk-kbd">{lang() === 'es' ? item.groupEs : item.groupEn}</span>
+                        </span>
+                      </button>
+                    );
+                  }}
+                </For>
+              </Show>
+            </div>
 
-          {/* Visible keyboard hints strip */}
-          <div
-            class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[11px] outline-text"
-            style={{
-              'border-block-start': '1px solid var(--border-subtle)',
-              background: 'var(--bg-surface)',
-            }}
-          >
-            <div class="flex flex-wrap items-center gap-3">
-              <span class="inline-flex items-center gap-1">
-                <kbd class="cmdk-kbd">↑↓</kbd>
-                <span>{tr('navigate', 'navegar')}</span>
-              </span>
-              <span class="inline-flex items-center gap-1">
-                <kbd class="cmdk-kbd">↵</kbd>
-                <span>{tr('run', 'ejecutar')}</span>
-              </span>
-              <span class="inline-flex items-center gap-1">
-                <kbd class="cmdk-kbd">Esc</kbd>
-                <span>{tr('close', 'cerrar')}</span>
+            {/* Visible keyboard hints strip */}
+            <div
+              class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[11px] outline-text"
+              style={{
+                'border-block-start': '1px solid var(--border-subtle)',
+                background: 'var(--bg-surface)',
+              }}
+            >
+              <div class="flex flex-wrap items-center gap-3">
+                <span class="inline-flex items-center gap-1">
+                  <kbd class="cmdk-kbd">↑↓</kbd>
+                  <span>{tr('navigate', 'navegar')}</span>
+                </span>
+                <span class="inline-flex items-center gap-1">
+                  <kbd class="cmdk-kbd">↵</kbd>
+                  <span>{tr('run', 'ejecutar')}</span>
+                </span>
+                <span class="inline-flex items-center gap-1">
+                  <kbd class="cmdk-kbd">Esc</kbd>
+                  <span>{tr('close', 'cerrar')}</span>
+                </span>
+              </div>
+              <span class="tabular-nums opacity-80">
+                <Show
+                  when={query().trim().length > 0}
+                  fallback={tr('Type theme, board, nav or view…', 'Escribe tema, tablero, nav o vista…')}
+                >
+                  {`${filteredCommands().length} ${
+                    filteredCommands().length === 1 ? tr('result', 'resultado') : tr('results', 'resultados')
+                  }`}
+                </Show>
               </span>
             </div>
-            <span class="tabular-nums opacity-80">
-              <Show
-                when={query().trim().length > 0}
-                fallback={tr('Type theme, board, nav or view…', 'Escribe tema, tablero, nav o vista…')}
-              >
-                {`${filteredCommands().length} ${
-                  filteredCommands().length === 1 ? tr('result', 'resultado') : tr('results', 'resultados')
-                }`}
-              </Show>
-            </span>
-          </div>
+          </Show>
         </div>
       </dialog>
 
-      {/* 2. Quick Customize Drawer (radial-origin on Desktop, sheet-slide on Mobile) */}
+      {/* 2. Quick Customize Drawer (radial-origin on Desktop, sheet-slide on Mobile; strictly lazy body) */}
       <dialog
         ref={studioDialogEl}
         class="du-dialog du-dialog--stage du-dialog--settings-stage"
@@ -1726,238 +1783,275 @@ export function AppShell(props: AppShellProps) {
           lastStudioTriggerEl = null;
         }}
       >
-        <div class="modal-window-container settings-modal-container">
-          <div class="modal-window settings-modal increased">
-            <div class="settings-panel">
-              <aside class="settings-sidebar">
-                <div class="settings-sidebar__head">
-                  <div class="flex items-center gap-2">
-                    <img
-                      src="/brand/devandchess-logo.png"
-                      alt="DevandChess"
-                      width="22"
-                      height="22"
-                      class="h-5 w-5 rounded-md"
+        <Show when={studioOpen()}>
+          <div class="modal-window-container settings-modal-container">
+            <div class="modal-window settings-modal increased">
+              <div class="settings-panel">
+                <aside class="settings-sidebar">
+                  <div class="settings-sidebar__head">
+                    <div class="flex items-center gap-2">
+                      <img
+                        src="/brand/devandchess-logo.png"
+                        alt="DevandChess"
+                        width="22"
+                        height="22"
+                        class="h-5 w-5 rounded-md"
+                      />
+                      <h2 id="devandchess-studio-title" class="settings-sidebar__title">
+                        {t('shell.customize')}
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      class="dc-tool-btn dc-tool-btn--icon"
+                      aria-label={tr('Close Customize', 'Cerrar Personalizar')}
+                      onClick={() => studioDialogEl && void closeModalLazy(studioDialogEl)}
+                    >
+                      <X class="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div onPointerEnter={preloadThemeStudio} onFocusIn={preloadThemeStudio}>
+                    <DuPrettyTabs
+                      orientation="vertical"
+                      class="settings-tabs"
+                      value={studioTab()}
+                      onChange={setStudioTab}
+                      ariaLabel={tr('Customize sections', 'Secciones de personalización')}
+                      options={[
+                        { id: 'board', label: t('customize.board') },
+                        { id: 'appearance', label: tr('Theme', 'Tema') },
+                        { id: 'shortcuts', label: t('shell.shortcuts') },
+                      ]}
                     />
-                    <h2 id="devandchess-studio-title" class="settings-sidebar__title">
-                      {t('shell.customize')}
+                  </div>
+
+                  <div
+                    class="mt-2 grid grid-cols-2 gap-1.5 pt-2.5 sm:mt-auto sm:flex sm:flex-col"
+                    style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                  >
+                    <button
+                      type="button"
+                      class="dc-tool-btn w-full justify-start"
+                      onPointerEnter={() => prefetchDestination('customize')}
+                      onFocus={() => prefetchDestination('customize')}
+                      onClick={() => {
+                        if (studioDialogEl) void closeModalLazy(studioDialogEl);
+                        openCustomizeTab('engines');
+                      }}
+                    >
+                      <Cpu class="h-3.5 w-3.5 opacity-75 shrink-0" aria-hidden="true" />
+                      <span class="truncate">{tr('Engines & Profile', 'Motores y perfil')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="dc-tool-btn dc-tool-btn--tonal w-full justify-start"
+                      onPointerEnter={() => prefetchDestination('customize')}
+                      onFocus={() => prefetchDestination('customize')}
+                      onClick={() => {
+                        if (studioDialogEl) void closeModalLazy(studioDialogEl);
+                        openCustomizeTab('board');
+                      }}
+                    >
+                      <SlidersHorizontal class="h-3.5 w-3.5 opacity-75 shrink-0" aria-hidden="true" />
+                      <span class="truncate">{t('shell.openFullCustomize')}</span>
+                    </button>
+                  </div>
+                </aside>
+
+                <div class="settings-content" style={{ 'overscroll-behavior': 'contain' }}>
+                  <Show when={studioTab() === 'board'}>
+                    <div class="settings-tab-pane dc-view-enter">
+                      <Suspense fallback={<DuSkeletonReveal variant="card" rows={5} />}>
+                        <LazyBoardStudio compact />
+                      </Suspense>
+                    </div>
+                  </Show>
+
+                  <Show when={studioTab() === 'appearance'}>
+                    <div class="settings-tab-pane dc-view-enter">
+                      <Suspense fallback={<DuSkeletonReveal variant="card" rows={5} />}>
+                        <LazyDuThemeStudio compact />
+                      </Suspense>
+                    </div>
+                  </Show>
+
+                  <Show when={studioTab() === 'shortcuts'}>
+                    <div class="settings-tab-pane dc-view-enter space-y-3">
+                      <div class="flex items-center justify-between gap-2 px-0.5">
+                        <span class="title-small on-surface-text">
+                          {tr('Keyboard Shortcuts', 'Atajos de teclado')}
+                        </span>
+                        <div class="inline-flex items-center gap-1.5">
+                          <kbd class="dc-kbd">?</kbd>
+                          <DuTag size="xs" mono>
+                            {TOTAL_SHORTCUT_COUNT}
+                          </DuTag>
+                        </div>
+                      </div>
+
+                      <div class="space-y-2.5">
+                        <For each={SHORTCUT_SECTIONS}>
+                          {(sec) => (
+                            <div class="content-box surface-container-low" style={{ padding: 0, gap: 0 }}>
+                              <div
+                                class="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] on-surface-variant-text"
+                                style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
+                              >
+                                {lang() === 'es' ? sec.titleEs : sec.titleEn}
+                              </div>
+                              <For each={sec.rows}>
+                                {(row) => (
+                                  <div class="dc-list-row py-2">
+                                    <span class="body-small on-surface-variant-text">
+                                      {lang() === 'es' ? row.es : row.en}
+                                    </span>
+                                    <kbd class="dc-kbd shrink-0">
+                                      {lang() === 'es' ? (row.keysEs ?? row.keysEn) : row.keysEn}
+                                    </kbd>
+                                  </div>
+                                )}
+                              </For>
+                            </div>
+                          )}
+                        </For>
+                      </div>
+
+                      <div class="content-box surface-container-low gap-1.5" style={{ padding: '12px 14px' }}>
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="title-small on-surface-text">DevandChess</span>
+                          <DuTag tone="primary" size="xs" mono>
+                            0.1.0-alpha
+                          </DuTag>
+                        </div>
+                        <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
+                          {tr(
+                            '20 offline SVG piece sets, 28 boards, 12 one-click presets, 19 palettes, and local engines running privately on your machine.',
+                            '20 sets de piezas SVG offline, 28 tableros, 12 estilos en un clic, 19 paletas y motores locales en tu equipo.'
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  </Show>
+                </div>
+              </div>
+            </div>
+          </div>
+        </Show>
+      </dialog>
+
+      {/* 3. Global ? Keyboard Shortcuts Overlay (native instant-kbd 0ms <dialog> — zero DevandPrimitives boot cost) */}
+      <dialog
+        ref={shortcutsDialogEl}
+        class="du-dialog du-dialog--stage d2-universal-dialog dc-kbd-modal"
+        data-trigger="keyboard"
+        data-modal-anim="instant-kbd"
+        aria-labelledby="devandchess-shortcuts-title"
+        {...({ closedby: 'any' } as Record<string, string>)}
+        onCancel={(e) => {
+          e.preventDefault();
+          closeShortcutsModal();
+        }}
+        onPointerDown={(e) => {
+          shortcutsPressedBackdrop = e.target === shortcutsDialogEl;
+        }}
+        onPointerUp={(e) => {
+          const shouldDismiss = shortcutsPressedBackdrop && e.target === shortcutsDialogEl;
+          shortcutsPressedBackdrop = false;
+          if (shouldDismiss && shortcutsDialogEl?.open) {
+            closeShortcutsModal();
+          }
+        }}
+        onClose={() => {
+          shortcutsPressedBackdrop = false;
+          setShortcutsOpen(false);
+          const target = lastShortcutsTriggerEl;
+          lastShortcutsTriggerEl = null;
+          if (target?.isConnected && !commandOpen() && !target.hasAttribute('disabled')) {
+            target.focus({ preventScroll: true });
+          }
+        }}
+      >
+        <Show when={shortcutsOpen()}>
+          <div class="modal-window-container">
+            <div
+              class="modal-window d2-modal-surface d2-modal--increased"
+              style={{ 'overscroll-behavior': 'contain' }}
+            >
+              <div class="flex flex-col gap-3.5">
+                <div
+                  class="flex items-center justify-between gap-3 pb-2.5"
+                  style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
+                >
+                  <div class="flex min-w-0 items-center gap-2">
+                    <Keyboard class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                    <h2
+                      id="devandchess-shortcuts-title"
+                      class="truncate text-[15px] font-semibold tracking-[-0.015em] on-surface-text"
+                      style={{ margin: 0 }}
+                    >
+                      {tr('Keyboard Shortcuts', 'Atajos de teclado')}
                     </h2>
+                    <kbd class="dc-kbd shrink-0">?</kbd>
                   </div>
                   <button
+                    ref={shortcutsCloseBtnEl}
                     type="button"
-                    class="dc-tool-btn dc-tool-btn--icon"
-                    aria-label={tr('Close Customize', 'Cerrar Personalizar')}
-                    onClick={() => studioDialogEl && void closeModalLazy(studioDialogEl)}
+                    autofocus
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
+                    aria-label={tr('Close keyboard shortcuts', 'Cerrar atajos de teclado')}
+                    onClick={closeShortcutsModal}
                   >
                     <X class="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
 
-                <DuPrettyTabs
-                  orientation="vertical"
-                  class="settings-tabs"
-                  value={studioTab()}
-                  onChange={setStudioTab}
-                  ariaLabel={tr('Customize sections', 'Secciones de personalización')}
-                  options={[
-                    { id: 'board', label: t('customize.board') },
-                    { id: 'appearance', label: tr('Theme', 'Tema') },
-                    { id: 'shortcuts', label: t('shell.shortcuts') },
-                  ]}
-                />
+                <div class="dc-kbd-grid">
+                  <For each={SHORTCUT_SECTIONS}>
+                    {(sec) => (
+                      <section class="dc-kbd-col" aria-label={lang() === 'es' ? sec.titleEs : sec.titleEn}>
+                        <h3 class="dc-kbd-col__title" style={{ margin: 0 }}>
+                          {lang() === 'es' ? sec.titleEs : sec.titleEn}
+                        </h3>
+                        <For each={sec.rows}>
+                          {(row) => (
+                            <div class="dc-kbd-row">
+                              <span class="min-w-0 truncate on-surface-variant-text">
+                                {lang() === 'es' ? row.es : row.en}
+                              </span>
+                              <kbd class="dc-kbd shrink-0">
+                                {lang() === 'es' ? (row.keysEs ?? row.keysEn) : row.keysEn}
+                              </kbd>
+                            </div>
+                          )}
+                        </For>
+                      </section>
+                    )}
+                  </For>
+                </div>
 
                 <div
-                  class="mt-2 grid grid-cols-2 gap-1.5 pt-2.5 sm:mt-auto sm:flex sm:flex-col"
+                  class="flex flex-wrap items-center justify-between gap-2 pt-2.5 text-[11.5px] outline-text"
                   style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
                 >
-                  <button
-                    type="button"
-                    class="dc-tool-btn w-full justify-start"
-                    onPointerEnter={() => prefetchDestination('customize')}
-                    onFocus={() => prefetchDestination('customize')}
-                    onClick={() => {
-                      if (studioDialogEl) void closeModalLazy(studioDialogEl);
-                      openCustomizeTab('engines');
-                    }}
-                  >
-                    <Cpu class="h-3.5 w-3.5 opacity-75 shrink-0" aria-hidden="true" />
-                    <span class="truncate">{tr('Engines & Profile', 'Motores y perfil')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="dc-tool-btn dc-tool-btn--tonal w-full justify-start"
-                    onPointerEnter={() => prefetchDestination('customize')}
-                    onFocus={() => prefetchDestination('customize')}
-                    onClick={() => {
-                      if (studioDialogEl) void closeModalLazy(studioDialogEl);
-                      openCustomizeTab('board');
-                    }}
-                  >
-                    <SlidersHorizontal class="h-3.5 w-3.5 opacity-75 shrink-0" aria-hidden="true" />
-                    <span class="truncate">{t('shell.openFullCustomize')}</span>
-                  </button>
+                  <span>
+                    {tr(
+                      'Hold Shift / Alt while right-dragging to change arrow color',
+                      'Mantén Shift / Alt al arrastrar con clic derecho para cambiar color'
+                    )}
+                  </span>
+                  <span class="inline-flex items-center gap-1.5 shrink-0">
+                    <kbd class="dc-kbd">?</kbd>
+                    <span>{tr('or', 'o')}</span>
+                    <kbd class="dc-kbd">Esc</kbd>
+                    <span>{tr('to close', 'para cerrar')}</span>
+                  </span>
                 </div>
-              </aside>
-
-              <div class="settings-content" style={{ 'overscroll-behavior': 'contain' }}>
-                <Show when={studioOpen() && studioTab() === 'board'}>
-                  <div class="settings-tab-pane dc-view-enter">
-                    <Suspense fallback={<DuSkeletonReveal variant="card" rows={5} />}>
-                      <LazyBoardStudio compact />
-                    </Suspense>
-                  </div>
-                </Show>
-
-                <Show when={studioOpen() && studioTab() === 'appearance'}>
-                  <div class="settings-tab-pane dc-view-enter">
-                    <Suspense fallback={<DuSkeletonReveal variant="card" rows={5} />}>
-                      <LazyDuThemeStudio compact />
-                    </Suspense>
-                  </div>
-                </Show>
-
-                <Show when={studioTab() === 'shortcuts'}>
-                  <div class="settings-tab-pane dc-view-enter space-y-3">
-                    <div class="flex items-center justify-between gap-2 px-0.5">
-                      <span class="title-small on-surface-text">
-                        {tr('Keyboard Shortcuts', 'Atajos de teclado')}
-                      </span>
-                      <div class="inline-flex items-center gap-1.5">
-                        <kbd class="dc-kbd">?</kbd>
-                        <DuTag size="xs" mono>
-                          {TOTAL_SHORTCUT_COUNT}
-                        </DuTag>
-                      </div>
-                    </div>
-
-                    <div class="space-y-2.5">
-                      <For each={SHORTCUT_SECTIONS}>
-                        {(sec) => (
-                          <div class="content-box surface-container-low" style={{ padding: 0, gap: 0 }}>
-                            <div
-                              class="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] on-surface-variant-text"
-                              style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
-                            >
-                              {lang() === 'es' ? sec.titleEs : sec.titleEn}
-                            </div>
-                            <For each={sec.rows}>
-                              {(row) => (
-                                <div class="dc-list-row py-2">
-                                  <span class="body-small on-surface-variant-text">
-                                    {lang() === 'es' ? row.es : row.en}
-                                  </span>
-                                  <kbd class="dc-kbd shrink-0">
-                                    {lang() === 'es' ? (row.keysEs ?? row.keysEn) : row.keysEn}
-                                  </kbd>
-                                </div>
-                              )}
-                            </For>
-                          </div>
-                        )}
-                      </For>
-                    </div>
-
-                    <div class="content-box surface-container-low gap-1.5" style={{ padding: '12px 14px' }}>
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="title-small on-surface-text">DevandChess</span>
-                        <DuTag tone="primary" size="xs" mono>
-                          0.1.0-alpha
-                        </DuTag>
-                      </div>
-                      <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
-                        {tr(
-                          '20 offline SVG piece sets, 28 boards, 12 one-click presets, 19 palettes, and local engines running privately on your machine.',
-                          '20 sets de piezas SVG offline, 28 tableros, 12 estilos en un clic, 19 paletas y motores locales en tu equipo.'
-                        )}
-                      </p>
-                    </div>
-                  </div>
-                </Show>
               </div>
             </div>
           </div>
-        </div>
+        </Show>
       </dialog>
-
-      {/* 3. Global ? Keyboard Shortcuts Overlay (DuModal instant-kbd — 0ms open & 0ms close) */}
-      <DuModal
-        open={shortcutsOpen()}
-        onClose={() => setShortcutsOpen(false)}
-        variant="instant-kbd"
-        size="increased"
-        ariaLabelledBy="devandchess-shortcuts-title"
-        class="dc-kbd-modal"
-      >
-        <div class="flex flex-col gap-3.5">
-          <div
-            class="flex items-center justify-between gap-3 pb-2.5"
-            style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
-          >
-            <div class="flex min-w-0 items-center gap-2">
-              <Keyboard class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
-              <h2
-                id="devandchess-shortcuts-title"
-                class="truncate text-[15px] font-semibold tracking-[-0.015em] on-surface-text"
-                style={{ margin: 0 }}
-              >
-                {tr('Keyboard Shortcuts', 'Atajos de teclado')}
-              </h2>
-              <kbd class="dc-kbd shrink-0">?</kbd>
-            </div>
-            <button
-              type="button"
-              autofocus
-              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
-              aria-label={tr('Close keyboard shortcuts', 'Cerrar atajos de teclado')}
-              onClick={() => setShortcutsOpen(false)}
-            >
-              <X class="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-
-          <div class="dc-kbd-grid">
-            <For each={SHORTCUT_SECTIONS}>
-              {(sec) => (
-                <section class="dc-kbd-col" aria-label={lang() === 'es' ? sec.titleEs : sec.titleEn}>
-                  <h3 class="dc-kbd-col__title" style={{ margin: 0 }}>
-                    {lang() === 'es' ? sec.titleEs : sec.titleEn}
-                  </h3>
-                  <For each={sec.rows}>
-                    {(row) => (
-                      <div class="dc-kbd-row">
-                        <span class="min-w-0 truncate on-surface-variant-text">
-                          {lang() === 'es' ? row.es : row.en}
-                        </span>
-                        <kbd class="dc-kbd shrink-0">
-                          {lang() === 'es' ? (row.keysEs ?? row.keysEn) : row.keysEn}
-                        </kbd>
-                      </div>
-                    )}
-                  </For>
-                </section>
-              )}
-            </For>
-          </div>
-
-          <div
-            class="flex flex-wrap items-center justify-between gap-2 pt-2.5 text-[11.5px] outline-text"
-            style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
-          >
-            <span>
-              {tr(
-                'Hold Shift / Alt while right-dragging to change arrow color',
-                'Mantén Shift / Alt al arrastrar con clic derecho para cambiar color'
-              )}
-            </span>
-            <span class="inline-flex items-center gap-1.5 shrink-0">
-              <kbd class="dc-kbd">?</kbd>
-              <span>{tr('or', 'o')}</span>
-              <kbd class="dc-kbd">Esc</kbd>
-              <span>{tr('to close', 'para cerrar')}</span>
-            </span>
-          </div>
-        </div>
-      </DuModal>
     </div>
   );
 }

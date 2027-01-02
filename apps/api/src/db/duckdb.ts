@@ -1,8 +1,20 @@
 import fs from 'node:fs';
-import { type DuckDBConnection, DuckDBInstance } from '@duckdb/node-api';
+import type { DuckDBConnection, DuckDBInstance } from '@duckdb/node-api';
 import { type EcoOpening, type PuzzleRecord, translateTheme } from '@escaque/shared';
 import { ECO_PARQUET_PATH, PUZZLES_PARQUET_PATH } from '../paths.js';
 import { BoundedLruCache, InFlightCoalescer } from '../utils/cache.js';
+
+let duckdbModulePromise: Promise<typeof import('@duckdb/node-api')> | null = null;
+
+function loadDuckDbModule(): Promise<typeof import('@duckdb/node-api')> {
+  if (!duckdbModulePromise) {
+    duckdbModulePromise = import('@duckdb/node-api').catch((err) => {
+      duckdbModulePromise = null;
+      throw err;
+    });
+  }
+  return duckdbModulePromise;
+}
 
 function escapeSqlLiteralPath(filePath: string): string {
   return filePath.replace(/\\/g, '/').replace(/'/g, "''");
@@ -29,17 +41,6 @@ function mapPuzzleRow(row: Record<string, unknown>): PuzzleRecord {
       .split(/\s+/)
       .filter(Boolean),
     gameUrl: row.game_url ? String(row.game_url) : undefined,
-  };
-}
-
-function mapEcoRow(row: Record<string, unknown>): EcoOpening {
-  return {
-    eco: String(row.eco),
-    name: String(row.name),
-    nameEs: String(row.name_es),
-    pgn: String(row.pgn),
-    uci: String(row.uci),
-    epd: String(row.epd),
   };
 }
 
@@ -113,13 +114,66 @@ class DuckDbAnalytics {
 
   private async initialize(): Promise<void> {
     const t0 = performance.now();
+    // Lazy-load the native @duckdb/node-api binding on first initialization so importing
+    // the API server module never stalls cold HTTP port binding.
+    const { DuckDBInstance: DuckDbCtor } = await loadDuckDbModule();
+
     // Single-threaded in-memory DuckDB minimizes thread-sync latency on 50k-row tables
     // and leaves CPU cores free for Stockfish 19 / Maia-3 inference.
-    this.instance = await DuckDBInstance.create(':memory:', {
+    this.instance = await DuckDbCtor.create(':memory:', {
       memory_limit: '512MB',
       threads: '1',
     });
     this.conn = await this.instance.connect();
+
+    // Materialize the small 3,865-row ECO catalog FIRST (~70ms) so opening lookups
+    // become instant in RAM even while the 50,000-row puzzles table finishes loading.
+    if (fs.existsSync(ECO_PARQUET_PATH)) {
+      const ePath = escapeSqlLiteralPath(ECO_PARQUET_PATH);
+      await this.conn.run(`
+        CREATE OR REPLACE TABLE eco_v AS
+        SELECT eco, name, name_es, pgn, uci, epd
+        FROM read_parquet('${ePath}')
+        ORDER BY eco ASC, LENGTH(uci) ASC
+      `);
+
+      // Columnar read avoids allocating 3,865 intermediate JS row objects across N-API
+      const ecoReader = await this.conn.runAndReadAll('SELECT eco, name, name_es, pgn, uci, epd FROM eco_v');
+      const cols = ecoReader.getColumns();
+      const ecoCol = cols[0] ?? [];
+      const nameCol = cols[1] ?? [];
+      const nameEsCol = cols[2] ?? [];
+      const pgnCol = cols[3] ?? [];
+      const uciCol = cols[4] ?? [];
+      const epdCol = cols[5] ?? [];
+      const rowCount = ecoCol.length;
+
+      const byEpd = new Map<string, EcoOpening>();
+      const catalog: EcoCatalogEntry[] = new Array(rowCount);
+      for (let i = 0; i < rowCount; i++) {
+        const eco = String(ecoCol[i] ?? '');
+        const name = String(nameCol[i] ?? '');
+        const nameEs = String(nameEsCol[i] ?? '');
+        const pgn = String(pgnCol[i] ?? '');
+        const uci = String(uciCol[i] ?? '');
+        const epd = String(epdCol[i] ?? '');
+        const opening: EcoOpening = { eco, name, nameEs, pgn, uci, epd };
+        if (!byEpd.has(epd)) {
+          byEpd.set(epd, opening);
+        }
+        catalog[i] = {
+          opening,
+          nameLc: name.toLowerCase(),
+          nameEsLc: nameEs.toLowerCase(),
+          ecoLc: eco.toLowerCase(),
+          ecoUc: eco.toUpperCase(),
+        };
+      }
+      this.ecoByEpd = byEpd;
+      this.ecoCatalog = catalog;
+      this.puzzleStatsCache.set('eco:count', catalog.length);
+      this.ecoReady = true;
+    }
 
     if (fs.existsSync(PUZZLES_PARQUET_PATH)) {
       const pPath = escapeSqlLiteralPath(PUZZLES_PARQUET_PATH);
@@ -153,54 +207,6 @@ class DuckDbAnalytics {
       `);
       await this.conn.run('CREATE INDEX idx_puzzles_id ON puzzles_v(id)');
       this.puzzlesReady = true;
-    }
-
-    if (fs.existsSync(ECO_PARQUET_PATH)) {
-      const ePath = escapeSqlLiteralPath(ECO_PARQUET_PATH);
-      await this.conn.run(`
-        CREATE OR REPLACE TABLE eco_v AS
-        SELECT
-          eco,
-          name,
-          name_es,
-          pgn,
-          uci,
-          epd,
-          LOWER(name) AS name_lc,
-          LOWER(name_es) AS name_es_lc,
-          LOWER(eco) AS eco_lc,
-          UPPER(eco) AS eco_uc,
-          LENGTH(uci) AS uci_len
-        FROM read_parquet('${ePath}')
-        ORDER BY eco ASC, LENGTH(uci) ASC
-      `);
-      await this.conn.run('CREATE INDEX idx_eco_epd ON eco_v(epd)');
-
-      // Build O(1) EPD hash map & sorted in-memory catalog directly from the materialized RAM table
-      const ecoReader = await this.conn.runAndReadAll(
-        'SELECT eco, name, name_es, pgn, uci, epd, name_lc, name_es_lc, eco_lc, eco_uc FROM eco_v'
-      );
-      const rows = ecoReader.getRowObjects() as Array<Record<string, unknown>>;
-      const byEpd = new Map<string, EcoOpening>();
-      const catalog: EcoCatalogEntry[] = new Array(rows.length);
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        const opening = mapEcoRow(row);
-        if (!byEpd.has(opening.epd)) {
-          byEpd.set(opening.epd, opening);
-        }
-        catalog[i] = {
-          opening,
-          nameLc: String(row.name_lc ?? ''),
-          nameEsLc: String(row.name_es_lc ?? ''),
-          ecoLc: String(row.eco_lc ?? ''),
-          ecoUc: String(row.eco_uc ?? ''),
-        };
-      }
-      this.ecoByEpd = byEpd;
-      this.ecoCatalog = catalog;
-      this.puzzleStatsCache.set('eco:count', catalog.length);
-      this.ecoReady = true;
     }
 
     this.initMs = Number((performance.now() - t0).toFixed(2));

@@ -6,27 +6,32 @@
  * 2. `stripDeadDevandCss(css)`: runs `stripShowcaseLayerBlocks` AND safely strips confirmed dead
  *    showcase/demo-only `devand-ui` widget rules (calendar, analog clock, coffee support modal,
  *    feedback hub, kanban board, sticky notes, agent lens, note toolbar, animated blob background,
- *    demo account/agent settings tabs, avatar stack, FAB morph) ONLY inside `@layer components`,
- *    `@layer tokens`, and `@layer presets`.
+ *    demo account/agent settings tabs, avatar stack, FAB morph, standalone sheet/banner/ring/toggletip
+ *    demos, unloaded Material Symbols font rules, and unused gradient/glass demo helpers) ONLY inside
+ *    `@layer components`, `@layer tokens`, `@layer presets`, and `@layer atomic`.
  *
  * Strict safety invariants:
- * - `@layer theme`, `base`, `reset`, `themes` (all 19 themes), `atomic`, `motion` (all animations),
+ * - `@layer theme`, `base`, `reset`, `themes` (all 19 themes), `motion` (all animations),
  *   `nav` (all 7 nav styles), and `utilities` are NEVER modified.
  * - Live selectors inside comma-separated lists are always preserved verbatim.
- * - Every modal, switch, slider, tooltip, tab, choice, select, details, skeleton, badge, stepper,
- *   table, context menu, tilt card, command palette, toast, rolling number, slot text, button,
- *   input, sheet, banner, and matrix loader selector is preserved 100% intact.
+ * - Every modal (`#liquidModalGoo`, `.du-dialog`, `.modal-window`, `.d2-modal*`, `.d2-confirm-*`,
+ *   `.d2-create-task*`, `.settings-modal*`), switch, slider, tooltip, tab, choice, select, details,
+ *   skeleton, badge, stepper, linear progress, table, context menu, tilt card, command palette,
+ *   toast, rolling number, slot text, button (`style-1..8`, `.btn-split*`, `.btn-async*`,
+ *   `.btn-hold-confirm*`, `.btn-icon-swap*`), input (`input.style-*`, `.du-autogrow`,
+ *   `.du-field-group`, `.du-custom-select`), and matrix loader selector is preserved 100% intact.
  */
 
-const STRIPPABLE_LAYERS = new Set(['components', 'tokens', 'presets']);
+const STRIPPABLE_LAYERS = new Set(['components', 'tokens', 'presets', 'atomic']);
 
-const DEAD_CONTAINER_RE = /^@container\s+(?:kanban|task|sticky)(?=[\s(])/i;
+const DEAD_CONTAINER_RE = /^@container\s+(?:kanban|task|sticky|form)(?=[\s(])/i;
 
 /**
  * Confirmed 100% unused `devand-ui` demo/showcase-only widget selectors.
  * Uses CSS identifier boundary guards (`(?![a-zA-Z0-9_-])`) so prefixes never bleed into live
- * classes (e.g. `.d2-create-task`, `.d2-task-form`, `.d2-confirm-*`, `.d2-modal-*`, `.pretty-select*`,
- * `.settings-modal*`, `.settings-panel`, `.settings-sidebar*`, `.settings-tabs*`, `.settings-content`).
+ * classes (e.g. `.d2-create-task`, `.d2-confirm-*`, `.d2-modal-*`, `.pretty-select*`, `.du-tooltip*`,
+ * `.du-field-group`, `.settings-modal*`, `.settings-panel`, `.settings-sidebar*`, `.settings-tabs*`,
+ * `.settings-content`, `.modal-window.style-translucent`).
  */
 const DEAD_SHOWCASE_SELECTOR_RE = new RegExp(
   [
@@ -40,11 +45,14 @@ const DEAD_SHOWCASE_SELECTOR_RE = new RegExp(
     '\\.d2-note-(?:feedback-pill|fb-icon|fb-input)(?![a-zA-Z0-9_-])',
     '\\.d2-options-menu(?:-[a-z0-9-]+)?(?![a-zA-Z0-9_-])',
     '\\.d2-task-(?:list|item|row|check|body|title|chips|actions)(?![a-zA-Z0-9_-])',
+    '\\.d2-task-form(?:-(?:group|row|footer))?(?![a-zA-Z0-9_-])',
+    '\\.d2-danger-btn(?![a-zA-Z0-9_-])',
     '\\.d2-(?:fold-btn|subtasks-wrap|subtasks-inner|subtask-row)(?![a-zA-Z0-9_-])',
-    '\\.pretty-(?:calendar-grid|cal-head|cal-day|time-grid|time-slot)(?![a-zA-Z0-9_-])',
+    '\\.pretty-(?:calendar-grid|cal-head|cal-day|time-grid|time-slot|picker-popover)(?![a-zA-Z0-9_-])',
     '\\.pretty-bg(?:__[a-z0-9-]+)?(?![a-zA-Z0-9_-])',
     '\\.board-(?:strip|column|column-header|column-cards)(?![a-zA-Z0-9_-])',
     '\\.task-card(?:-[a-z0-9-]+)?(?![a-zA-Z0-9_-])',
+    '\\.status-chip(?![a-zA-Z0-9_-])',
     '\\.sticky-(?:canvas|note|note-[a-z0-9-]+)(?![a-zA-Z0-9_-])',
     '\\[data-sticky-color(?:=[^\\]]+)?\\]',
     '\\.agent-lens-(?:zone|box)(?![a-zA-Z0-9_-])',
@@ -55,10 +63,33 @@ const DEAD_SHOWCASE_SELECTOR_RE = new RegExp(
     '\\.source-quote(?![a-zA-Z0-9_-])',
     '\\.settings-(?:account-hero|account-field|account-value-lg|account-input|verify-bar|agent-card|agent-card--outlined|meter)(?![a-zA-Z0-9_-])',
     '\\.nav-menu-(?:head|title|list|item)(?![a-zA-Z0-9_-])',
+    '\\.style-translucent-inverted(?![a-zA-Z0-9_-])',
     '\\.btn-settings-gear(?![a-zA-Z0-9_-])',
     '\\[data-open-settings\\]',
     '\\.du-avatar(?:-stack)?(?![a-zA-Z0-9_-])',
     '\\.fab-morph(?:__[a-z0-9-]+)?(?![a-zA-Z0-9_-])',
+    // Confirmed 0-hit devand-ui showcase/demo widgets in @layer components
+    '\\.du-toggletip(?:__inner)?(?![a-zA-Z0-9_-])',
+    '\\.du-ring-(?:svg|bg|val)(?![a-zA-Z0-9_-])',
+    '\\.du-sort-(?:btn|arrow)(?![a-zA-Z0-9_-])',
+    '\\.du-context-zone(?![a-zA-Z0-9_-])',
+    '\\.du-sheet(?:__(?:card|handle))?(?![a-zA-Z0-9_-])',
+    '\\.du-banner(?:-stack)?(?![a-zA-Z0-9_-])',
+    '\\.du-stream-word(?![a-zA-Z0-9_-])',
+    '\\.du-skel-avatar(?![a-zA-Z0-9_-])',
+    // Confirmed 0-hit demo form helpers in @layer presets (never touches style-1..8 buttons or input.style-*)
+    '\\.du-form-(?:grid|row)(?![a-zA-Z0-9_-])',
+    '\\.du-field-(?:label|hint|error)(?![a-zA-Z0-9_-])',
+    '\\.has-error-fallback(?![a-zA-Z0-9_-])',
+    '\\.growable-textarea(?![a-zA-Z0-9_-])',
+    '\\[data-input-label\\]',
+    // Confirmed 0-hit unloaded icon-font & demo utilities in @layer atomic
+    '\\.md-icon(?![a-zA-Z0-9_-])',
+    '\\.material-symbols-rounded(?![a-zA-Z0-9_-])',
+    '\\.auto-contrast-surface(?![a-zA-Z0-9_-])',
+    '\\.text-gradient(?:-primary|-pretty-animated)?(?![a-zA-Z0-9_-])',
+    '\\.text-link(?![a-zA-Z0-9_-])',
+    '\\.style-glass(?![a-zA-Z0-9_-])',
   ].join('|')
 );
 
@@ -285,7 +316,12 @@ function stripDeadRulesInBlock(css: string): string {
         continue;
       }
 
-      if (atName === 'media' || atName === 'supports' || atName === 'container') {
+      if (
+        atName === 'media' ||
+        atName === 'supports' ||
+        atName === 'container' ||
+        atName === 'starting-style'
+      ) {
         const inner = css.slice(delimIdx + 1, blockEnd - 1);
         const nextInner = stripDeadRulesInBlock(inner);
         if (!hasMeaningfulCss(nextInner)) {
@@ -301,7 +337,7 @@ function stripDeadRulesInBlock(css: string): string {
         continue;
       }
 
-      // `@keyframes`, `@property`, `@font-face`, `@starting-style`, etc. -> keep verbatim
+      // `@keyframes`, `@property`, `@font-face`, etc. -> keep verbatim
       out += css.slice(ruleStart, blockEnd);
       i = blockEnd;
       continue;
@@ -393,7 +429,7 @@ export function stripShowcaseLayerBlocks(css: string): string {
 
 /**
  * Removes `@layer showcase { ... }` blocks AND strips confirmed dead showcase/demo widget rules
- * inside `@layer components`, `@layer tokens`, and `@layer presets`.
+ * inside `@layer components`, `@layer tokens`, `@layer presets`, and `@layer atomic`.
  * Never modifies `@layer themes`, `@layer nav`, `@layer motion`, `@layer base`, or `@layer utilities`.
  */
 export function stripDeadDevandCss(css: string): string {

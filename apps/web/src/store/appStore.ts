@@ -2,6 +2,7 @@ import {
   type AppLanguage,
   type BoardPreferences,
   DEFAULT_BOARD_PREFERENCES,
+  type NotationStyle,
   normalizeBoardPreferences,
   normalizeLanguage,
   type UiTheme,
@@ -9,7 +10,7 @@ import {
 } from '@escaque/shared';
 import type { ColorScheme, NavStyleId, ResolvedScheme, ThemeId, ToastVariant } from 'devand-ui';
 import { batch, createSignal } from 'solid-js';
-import { api } from '../lib/api';
+import { api, prefetchBootEndpoints } from '../lib/api';
 import {
   type CuratedPreset,
   preloadPieceSet,
@@ -319,6 +320,120 @@ const THEME_STORAGE_KEY = 'escaque-devand-theme';
 const NAV_STORAGE_KEY = 'escaque-devand-nav';
 const MOTION_STORAGE_KEY = 'escaque-devand-motion-scale';
 const NOTATION_EXPLICIT_STORAGE_KEY = 'devandchess-notation-explicit';
+export const PROFILE_CACHE_STORAGE_KEY = 'devandchess-profile-cache-v1';
+
+/** Tiny sanitized subset of `UserProfile` persisted for 0ms returning-boot hydration (no secrets/blobs). */
+interface CachedProfileSnapshot {
+  v: 1;
+  displayName: string;
+  estimatedElo: number;
+  tacticalRating: number;
+  stage: 1 | 2 | 3 | 4;
+  dailyGoalMinutes: 30 | 45 | 60;
+  notation: NotationStyle;
+  language: AppLanguage;
+  uiTheme: UiTheme;
+  diagnosticCompleted: boolean;
+  streakDays: number;
+  lichessUsername: string;
+  chesscomUsername: string;
+}
+
+let lastSerializedProfileCache = '';
+
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function sanitizeShortString(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().slice(0, maxLen);
+}
+
+function serializeProfileSnapshot(p: UserProfile): string {
+  const stage: 1 | 2 | 3 | 4 = p.stage === 1 || p.stage === 2 || p.stage === 3 || p.stage === 4 ? p.stage : 1;
+  const dailyGoalMinutes: 30 | 45 | 60 =
+    p.dailyGoalMinutes === 30 || p.dailyGoalMinutes === 45 || p.dailyGoalMinutes === 60
+      ? p.dailyGoalMinutes
+      : 45;
+  const snapshot: CachedProfileSnapshot = {
+    v: 1,
+    displayName: sanitizeShortString(p.displayName, 64),
+    estimatedElo: clampInt(p.estimatedElo, 1000, 100, 3500),
+    tacticalRating: clampInt(p.tacticalRating, 1000, 100, 3500),
+    stage,
+    dailyGoalMinutes,
+    notation: p.notation === 'es' ? 'es' : 'en',
+    language: normalizeLanguage(p.language),
+    uiTheme: p.uiTheme === 'light' ? 'light' : 'dark',
+    diagnosticCompleted: Boolean(p.diagnosticCompleted),
+    streakDays: clampInt(p.streakDays, 0, 0, 10000),
+    lichessUsername: sanitizeShortString(p.lichessUsername, 48),
+    chesscomUsername: sanitizeShortString(p.chesscomUsername, 48),
+  };
+  return JSON.stringify(snapshot);
+}
+
+function readStoredProfileSnapshot(prefs: BoardPreferences): UserProfile | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(PROFILE_CACHE_STORAGE_KEY);
+    if (!raw || raw.length > 2048) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedProfileSnapshot> | null;
+    if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) return null;
+
+    lastSerializedProfileCache = raw;
+    const stage: 1 | 2 | 3 | 4 =
+      parsed.stage === 1 || parsed.stage === 2 || parsed.stage === 3 || parsed.stage === 4 ? parsed.stage : 1;
+    const dailyGoalMinutes: 30 | 45 | 60 =
+      parsed.dailyGoalMinutes === 30 || parsed.dailyGoalMinutes === 45 || parsed.dailyGoalMinutes === 60
+        ? parsed.dailyGoalMinutes
+        : 45;
+    const language = normalizeLanguage(parsed.language, prefs.language);
+    const notation: NotationStyle = parsed.notation === 'es' ? 'es' : 'en';
+    const uiTheme: UiTheme = parsed.uiTheme === 'light' ? 'light' : 'dark';
+
+    return {
+      ...prefs,
+      id: 1,
+      displayName: sanitizeShortString(parsed.displayName, 64) || (language === 'es' ? 'Jugador' : 'Player'),
+      age: 25,
+      country: 'MX',
+      estimatedElo: clampInt(parsed.estimatedElo, 1000, 100, 3500),
+      tacticalRating: clampInt(parsed.tacticalRating, 1000, 100, 3500),
+      stage,
+      dailyGoalMinutes,
+      notation,
+      language,
+      uiTheme,
+      lichessUsername: sanitizeShortString(parsed.lichessUsername, 48),
+      chesscomUsername: sanitizeShortString(parsed.chesscomUsername, 48),
+      llmProvider: 'none',
+      llmBaseUrl: '',
+      llmModel: '',
+      diagnosticCompleted: Boolean(parsed.diagnosticCompleted),
+      streakDays: clampInt(parsed.streakDays, 0, 0, 10000),
+      lastActiveDate: null,
+      createdAt: '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredProfileSnapshot(p: UserProfile): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const serialized = serializeProfileSnapshot(p);
+    if (serialized === lastSerializedProfileCache) return;
+    lastSerializedProfileCache = serialized;
+    localStorage.setItem(PROFILE_CACHE_STORAGE_KEY, serialized);
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function hasExplicitNotationPreference(): boolean {
   try {
@@ -356,13 +471,37 @@ function readInitialMotionScale(): number {
   return 1;
 }
 
+const initialBoardPrefs = readStoredBoardPrefs();
+
 const [activeDestination, setActiveDestinationSignal] = createSignal<NavDestination>('home');
 const [trainTab, setTrainTab] = createSignal<TrainSubTab>('puzzles');
 const [libraryTab, setLibraryTab] = createSignal<LibrarySubTab>('games');
 const [customizeTab, setCustomizeTab] = createSignal<CustomizeSubTab>('board');
 
-const [profile, setProfile] = createSignal<UserProfile | null>(null);
-const [boardPrefs, setBoardPrefsSignal] = createSignal<BoardPreferences>(readStoredBoardPrefs());
+const [profile, setProfileSignal] = createSignal<UserProfile | null>(
+  readStoredProfileSnapshot(initialBoardPrefs)
+);
+const [boardPrefs, setBoardPrefsSignal] = createSignal<BoardPreferences>(initialBoardPrefs);
+
+function setProfile(
+  next: UserProfile | null | ((prev: UserProfile | null) => UserProfile | null)
+): UserProfile | null {
+  const resolved = setProfileSignal(next);
+  if (resolved) {
+    writeStoredProfileSnapshot(resolved);
+  }
+  return resolved;
+}
+
+// Fire core boot read endpoints immediately on browser module evaluation so they overlap
+// with lazy DashboardModule chunk download & route mount via shared in-flight coalescing.
+if (
+  typeof window !== 'undefined' &&
+  typeof document !== 'undefined' &&
+  (window.location?.protocol === 'http:' || window.location?.protocol === 'https:')
+) {
+  prefetchBootEndpoints();
+}
 const [bloodStatus, setBloodStatus] = createSignal<BloodStatusSummary | null>(null);
 const [commandOpen, setCommandOpen] = createSignal(false);
 const [focusMode, setFocusMode] = createSignal(false);

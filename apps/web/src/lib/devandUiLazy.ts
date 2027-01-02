@@ -26,11 +26,28 @@ export interface DevandModalHelpers {
   readonly wireAccessibleDialog: typeof wireAccessibleDialog;
 }
 
+export interface DevandShellProgressiveHelpers {
+  readonly installInvokerCommandsFallback: typeof installInvokerCommandsFallback;
+  readonly initDetailsNameFallback: typeof initDetailsNameFallback;
+  readonly initFocusgroupMenuFallback: typeof initFocusgroupMenuFallback;
+  readonly initScrollProgressFallback: typeof initScrollProgressFallback;
+  readonly initTooltipsAndToggletips: typeof initTooltipsAndToggletips;
+}
+
 /** Frozen modal helper bundle for O(1) cached access from `devandRuntime.ts`. */
 export const MODAL_HELPERS: DevandModalHelpers = Object.freeze({
   openModal,
   closeModal,
   wireAccessibleDialog,
+});
+
+/** Frozen progressive shell fallback bundle for lazy post-paint hydration. */
+export const SHELL_PROGRESSIVE_HELPERS: DevandShellProgressiveHelpers = Object.freeze({
+  installInvokerCommandsFallback,
+  initDetailsNameFallback,
+  initFocusgroupMenuFallback,
+  initScrollProgressFallback,
+  initTooltipsAndToggletips,
 });
 
 export {

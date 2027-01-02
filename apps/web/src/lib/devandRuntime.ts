@@ -196,13 +196,16 @@ function writeStoredThemeState(storageKey: string, theme: ThemeId, scheme: Color
 function syncThemeDocumentMeta(meta: DevandThemeMeta, scheme: ColorScheme): void {
   if (typeof document === 'undefined' || !document.head) return;
 
+  const nextColorScheme = scheme === 'system' ? 'light dark' : scheme;
   let csMeta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
   if (!csMeta) {
     csMeta = document.createElement('meta');
     csMeta.name = 'color-scheme';
     document.head.appendChild(csMeta);
   }
-  csMeta.content = scheme === 'system' ? 'light dark' : scheme;
+  if (csMeta.content !== nextColorScheme) {
+    csMeta.content = nextColorScheme;
+  }
 
   let lightMeta = document.querySelector<HTMLMetaElement>(
     'meta[name="theme-color"][media="(prefers-color-scheme: light)"]'
@@ -224,16 +227,10 @@ function syncThemeDocumentMeta(meta: DevandThemeMeta, scheme: ColorScheme): void
     document.head.appendChild(darkMeta);
   }
 
-  if (scheme === 'light') {
-    lightMeta.content = meta.lightBg;
-    darkMeta.content = meta.lightBg;
-  } else if (scheme === 'dark') {
-    lightMeta.content = meta.darkBg;
-    darkMeta.content = meta.darkBg;
-  } else {
-    lightMeta.content = meta.lightBg;
-    darkMeta.content = meta.darkBg;
-  }
+  const nextLight = scheme === 'dark' ? meta.darkBg : meta.lightBg;
+  const nextDark = scheme === 'light' ? meta.lightBg : meta.darkBg;
+  if (lightMeta.content !== nextLight) lightMeta.content = nextLight;
+  if (darkMeta.content !== nextDark) darkMeta.content = nextDark;
 }
 
 /**
@@ -262,8 +259,8 @@ export function createLightThemeController(options: LightThemeControllerOptions 
 
   const applyDOM = () => {
     if (!root) return;
-    root.dataset.theme = state.theme;
-    root.dataset.scheme = state.scheme;
+    if (root.dataset.theme !== state.theme) root.dataset.theme = state.theme;
+    if (root.dataset.scheme !== state.scheme) root.dataset.scheme = state.scheme;
     if (syncMeta) {
       syncThemeDocumentMeta(getThemeMeta(state.theme), state.scheme);
     }
@@ -593,26 +590,52 @@ export function wireAccessibleDialogLazy(dialogEl: HTMLDialogElement | null): ()
 }
 
 /**
- * Progressive shell enhancement bootstrapper that avoids importing `motion-engine.js` or
- * `components-new.js` during cold Home boot, hydrating tooltips/focusgroup/fallbacks lazily
- * on the first pointer hover or keyboard focus inside the shell.
+ * Progressive shell enhancement bootstrapper that keeps boot main-thread idle through first paint
+ * (`double-rAF`), avoiding eager imports of `motion-engine.js` or `components-new.js` during cold
+ * Home hydration/LCP, and hydrating tooltips/focusgroup/fallbacks lazily on the first pointer hover
+ * or keyboard focus after paint (inside an idle slice when available).
  */
 export function initShellProgressivesLazy(rootEl: ParentNode | null): () => void {
   if (!rootEl || typeof document === 'undefined') return () => {};
   let disposed = false;
   let hydrated = false;
+  let raf1 = 0;
+  let raf2 = 0;
+  let idleId = 0;
+  let idleTimer = 0;
   const cleanups: Array<() => void> = [];
   const ac = new AbortController();
 
   const applyProgressives = (mod: DevandUiLazyModule) => {
     if (disposed) return;
+    const helpers = mod.SHELL_PROGRESSIVE_HELPERS;
     cleanups.push(
-      mod.installInvokerCommandsFallback(rootEl),
-      mod.initDetailsNameFallback(rootEl),
-      mod.initFocusgroupMenuFallback(rootEl),
-      mod.initScrollProgressFallback(rootEl),
-      mod.initTooltipsAndToggletips(rootEl)
+      helpers.installInvokerCommandsFallback(rootEl),
+      helpers.initDetailsNameFallback(rootEl),
+      helpers.initFocusgroupMenuFallback(rootEl),
+      helpers.initScrollProgressFallback(rootEl),
+      helpers.initTooltipsAndToggletips(rootEl)
     );
+  };
+
+  const scheduleApply = (mod: DevandUiLazyModule) => {
+    if (disposed) return;
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(
+        () => {
+          idleId = 0;
+          applyProgressives(mod);
+        },
+        { timeout: 350 }
+      );
+    } else if (typeof window !== 'undefined') {
+      idleTimer = window.setTimeout(() => {
+        idleTimer = 0;
+        applyProgressives(mod);
+      }, 0);
+    } else {
+      applyProgressives(mod);
+    }
   };
 
   const hydrate = () => {
@@ -624,19 +647,45 @@ export function initShellProgressivesLazy(rootEl: ParentNode | null): () => void
       return;
     }
     void loadDevandUiLazy()
-      .then(applyProgressives)
+      .then(scheduleApply)
       .catch(() => {
         // ignore dynamic import errors
       });
   };
 
-  const target = rootEl as EventTarget;
-  target.addEventListener('pointerover', hydrate, { passive: true, once: true, signal: ac.signal });
-  target.addEventListener('focusin', hydrate, { passive: true, once: true, signal: ac.signal });
+  const attachListeners = () => {
+    if (disposed || hydrated) return;
+    const target = rootEl as EventTarget;
+    target.addEventListener('pointerover', hydrate, { passive: true, once: true, signal: ac.signal });
+    target.addEventListener('focusin', hydrate, { passive: true, once: true, signal: ac.signal });
+  };
+
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    raf1 = window.requestAnimationFrame(() => {
+      raf1 = 0;
+      if (disposed) return;
+      raf2 = window.requestAnimationFrame(() => {
+        raf2 = 0;
+        attachListeners();
+      });
+    });
+  } else {
+    attachListeners();
+  }
 
   return () => {
     disposed = true;
     ac.abort();
+    if (typeof window !== 'undefined') {
+      if (raf1 && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(raf1);
+      if (raf2 && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(raf2);
+      if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId);
+      if (idleTimer) window.clearTimeout(idleTimer);
+    }
+    raf1 = 0;
+    raf2 = 0;
+    idleId = 0;
+    idleTimer = 0;
     for (const fn of cleanups) {
       try {
         fn();

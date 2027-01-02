@@ -50,7 +50,13 @@ import {
   invalidatePuzzleStatsCache,
   setCachedProfile,
 } from '../utils/cache.js';
-import { sendApiError } from '../utils/http.js';
+import {
+  applySafeCacheHeaders,
+  CACHE_CONTROL,
+  computeWeakEtag,
+  isIfNoneMatchHit,
+  sendApiError,
+} from '../utils/http.js';
 
 function parseBoardPrefsJson(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'string' || !raw.trim()) return {};
@@ -119,6 +125,10 @@ function mapProfile(row: Record<string, unknown>): UserProfile {
   };
 }
 
+let cachedProfileRef: UserProfile | null = null;
+let cachedProfileSerialized = '';
+let cachedProfileEtag = '';
+
 function readProfileCached(): UserProfile {
   const db = getDb();
   const cached = getCachedProfile(db.dbPath);
@@ -129,9 +139,40 @@ function readProfileCached(): UserProfile {
   return mapped;
 }
 
+function readProfilePayloadCached(): { profile: UserProfile; serialized: string; etag: string } {
+  const profile = readProfileCached();
+  if (cachedProfileRef === profile) {
+    return {
+      profile,
+      serialized: cachedProfileSerialized,
+      etag: cachedProfileEtag,
+    };
+  }
+  const serialized = JSON.stringify(profile);
+  const etag = computeWeakEtag(serialized);
+  cachedProfileRef = profile;
+  cachedProfileSerialized = serialized;
+  cachedProfileEtag = etag;
+  return { profile, serialized, etag };
+}
+
+/** Pre-warms the in-memory profile JSON + weak ETag cache after server boot. */
+export function warmProfileCache(): void {
+  try {
+    readProfilePayloadCached();
+  } catch {
+    // Safe if invoked during teardown
+  }
+}
+
 export async function registerProfileRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/api/profile', async () => {
-    return readProfileCached();
+  app.get('/api/profile', async (req, reply) => {
+    const { serialized, etag } = readProfilePayloadCached();
+    applySafeCacheHeaders(reply, CACHE_CONTROL.privateRevalidate, { etag });
+    if (isIfNoneMatchHit(req.headers['if-none-match'], etag)) {
+      return reply.code(304).send();
+    }
+    return reply.type('application/json; charset=utf-8').send(serialized);
   });
 
   app.patch('/api/profile', async (req, reply) => {
@@ -505,7 +546,13 @@ export async function registerProfileRoutes(app: FastifyInstance): Promise<void>
     const row = db.prepare('SELECT * FROM user_profile WHERE id = 1').get()!;
     const updated = mapProfile(row);
     setCachedProfile(db.dbPath, updated);
-    return updated;
+    const serialized = JSON.stringify(updated);
+    const etag = computeWeakEtag(serialized);
+    cachedProfileRef = updated;
+    cachedProfileSerialized = serialized;
+    cachedProfileEtag = etag;
+    applySafeCacheHeaders(reply, CACHE_CONTROL.privateRevalidate, { etag });
+    return reply.type('application/json; charset=utf-8').send(serialized);
   });
 
   app.get('/api/dashboard', async () => {

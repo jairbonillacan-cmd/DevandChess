@@ -30,6 +30,8 @@ export interface ApiGetOptions {
   dedupeKey?: string;
   /** When true (default when `dedupeKey` is set), aborts any older in-flight request in the same lane. */
   abortPrevious?: boolean;
+  /** Optional Fetch API priority hint (`'high'`, `'low'`, `'auto'`). */
+  priority?: 'high' | 'low' | 'auto';
 }
 
 export interface ApiSwrOptions<T = unknown> extends Omit<ApiGetOptions, 'cache' | 'onRevalidate'> {
@@ -664,6 +666,7 @@ async function cachedGet<T>(url: string, options?: ApiGetOptions): Promise<T> {
     cacheKey,
     ttlMs,
     swrMs,
+    priority: options?.priority,
   });
 
   return attachCallerToInFlight<T>(url, entry, signal, () => {
@@ -869,11 +872,85 @@ export function getApiCacheStats(): {
   };
 }
 
+/** Core read endpoints warmed in parallel during browser boot before lazy routes finish mounting. */
+export const BOOT_PREFETCH_URLS = ['/api/profile', '/api/dashboard', '/api/games?limit=5'] as const;
+
+/**
+ * Synchronous 0.00ms peek into the generic GET/SWR LRU cache.
+ * Returns fresh or still-valid stale data if available, otherwise `undefined`.
+ */
+export function getCachedApiGet<T>(url: string): T | undefined {
+  const cacheKey = hasForceRefreshParam(url) ? stripForceRefreshParams(url) : url;
+  const hit = genericGetCache.get(cacheKey);
+  if (hit === undefined) return undefined;
+  const now = Date.now();
+  if (hit.staleUntil > 0 && now >= hit.staleUntil) {
+    return undefined;
+  }
+  return hit.value as T;
+}
+
+/**
+ * Pre-seeds a GET request into the shared in-flight coalescing map & SWR cache without
+ * blocking the caller. Subsequent `api.get(url)` calls join the already in-flight promise
+ * (or receive an instant 0.00ms cache hit if it has already resolved).
+ */
+export function prefetchApiGet(
+  url: string,
+  options?: Pick<ApiGetOptions, 'priority' | 'ttlMs' | 'staleWhileRevalidateMs'>
+): void {
+  if (typeof fetch !== 'function') return;
+  const autoRule = resolveAutoCacheRule(url);
+  const cacheKey = hasForceRefreshParam(url) ? stripForceRefreshParams(url) : url;
+  const ttlMs = options?.ttlMs ?? (autoRule.ttlMs || SHORT_SWR_TTL_MS);
+  const swrMs = options?.staleWhileRevalidateMs ?? (autoRule.swrMs || DEFAULT_SWR_MS);
+
+  const hit = genericGetCache.get(cacheKey);
+  if (hit !== undefined) {
+    const now = Date.now();
+    if (hit.freshUntil === 0 || now < hit.freshUntil) {
+      return;
+    }
+  }
+
+  const existing = inFlightGets.get(url);
+  if (existing && !existing.invalidated) {
+    return;
+  }
+
+  startOrJoinInFlightGet(url, {
+    allowCache: true,
+    cacheKey,
+    ttlMs,
+    swrMs,
+    priority: options?.priority,
+  });
+}
+
+/**
+ * Fires critical boot read endpoints in parallel via the shared in-flight coalescing map
+ * so `App` and `DashboardModule` join already-in-flight promises instead of cascading.
+ */
+export function prefetchBootEndpoints(
+  urls: readonly string[] = BOOT_PREFETCH_URLS,
+  priority: 'high' | 'low' | 'auto' = 'auto'
+): void {
+  if (typeof fetch !== 'function') return;
+  for (const url of urls) {
+    prefetchApiGet(url, { priority });
+  }
+}
+
 export const api = {
   get: <T>(url: string, options?: ApiGetOptions) => cachedGet<T>(url, options),
   getCached: <T>(url: string, ttlMs = GENERIC_GET_TTL_MS, options?: Omit<ApiGetOptions, 'cache' | 'ttlMs'>) =>
     cachedGet<T>(url, { ...options, cache: true, ttlMs }),
   getSwr: <T>(url: string, options?: ApiSwrOptions<T>) => fetchSwr<T>(url, options),
+  peekCached: <T>(url: string) => getCachedApiGet<T>(url),
+  prefetch: (url: string, options?: Pick<ApiGetOptions, 'priority' | 'ttlMs' | 'staleWhileRevalidateMs'>) =>
+    prefetchApiGet(url, options),
+  prefetchBoot: (urls?: readonly string[], priority?: 'high' | 'low' | 'auto') =>
+    prefetchBootEndpoints(urls, priority),
   invalidate: (prefixOrPrefixes?: string | readonly string[]) => invalidateApiCache(prefixOrPrefixes),
   post: <T>(url: string, body?: unknown, options?: { signal?: AbortSignal }) =>
     apiRequest<T>(url, {

@@ -2642,3 +2642,50 @@ export function DuContextMenu(props: DuContextMenuProps) {
     </>
   );
 }
+
+/* ---------- 18. Kinetic Chess-Tile Wave Loader (DuChessLoader — GPU transform+opacity, 19 themes) ---------- */
+export interface DuChessLoaderProps {
+  label?: string;
+  size?: 'sm' | 'md' | 'lg';
+  inline?: boolean;
+  class?: string;
+}
+
+const CHESS_LOADER_CELLS = [
+  { parity: 'a', diag: 0 },
+  { parity: 'b', diag: 1 },
+  { parity: 'a', diag: 2 },
+  { parity: 'b', diag: 1 },
+  { parity: 'a', diag: 2 },
+  { parity: 'b', diag: 3 },
+  { parity: 'a', diag: 2 },
+  { parity: 'b', diag: 3 },
+  { parity: 'a', diag: 4 },
+] as const;
+
+export function DuChessLoader(props: DuChessLoaderProps) {
+  const size = () => props.size ?? 'md';
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      aria-label={props.label ? undefined : tr('Loading…', 'Cargando…')}
+      class={`du-chess-loader du-chess-loader--${size()} ${
+        props.inline ? 'du-chess-loader--inline' : ''
+      } ${props.class ?? ''}`}
+    >
+      <div class="du-chess-loader__grid" aria-hidden="true">
+        <For each={CHESS_LOADER_CELLS}>
+          {(cell) => (
+            <span
+              class={`du-chess-loader__sq du-chess-loader__sq--${cell.parity} du-chess-loader__d${cell.diag}`}
+            />
+          )}
+        </For>
+      </div>
+      <Show when={props.label}>{(text) => <span class="du-chess-loader__label">{text()}</span>}</Show>
+    </div>
+  );
+}

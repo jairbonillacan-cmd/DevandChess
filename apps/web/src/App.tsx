@@ -10,7 +10,6 @@ import {
   Suspense,
   Switch,
 } from 'solid-js';
-import { DuSkeletonReveal } from './components/devand/DuShellPrimitives';
 import { AppShell } from './components/layout/AppShell';
 import { preloadPieceSet } from './lib/boardPrefs';
 import { tr } from './lib/i18n';
@@ -31,6 +30,51 @@ const TrainHubModule = lazy(() => loadDestination('train'));
 const LibraryHubModule = lazy(() => loadDestination('library'));
 const SettingsModule = lazy(() => loadDestination('customize'));
 
+let bootLoaderDismissed = false;
+
+/**
+ * Dismisses the 0ms inline `#dc-boot-loader` overlay cleanly with zero artificial delay.
+ * Applies `.is-leaving`, awaits `transitionend`/`transitioncancel` (with a 280ms safety
+ * fallback timer), and removes the DOM node completely so zero overlay nodes remain.
+ */
+export function dismissBootLoader(): void {
+  if (bootLoaderDismissed || typeof document === 'undefined') return;
+  bootLoaderDismissed = true;
+
+  const el = document.getElementById('dc-boot-loader');
+  if (!el) return;
+
+  let removed = false;
+  let fallbackTimer: number | undefined;
+
+  const finish = () => {
+    if (removed) return;
+    removed = true;
+    if (fallbackTimer !== undefined) {
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = undefined;
+    }
+    el.removeEventListener('transitionend', onTransitionEnd);
+    el.removeEventListener('transitioncancel', onTransitionEnd);
+    el.remove();
+  };
+
+  const onTransitionEnd = (event: TransitionEvent) => {
+    if (event.target !== el) return;
+    if (event.propertyName === 'opacity' || event.propertyName === 'transform') {
+      finish();
+    }
+  };
+
+  el.addEventListener('transitionend', onTransitionEnd);
+  el.addEventListener('transitioncancel', onTransitionEnd);
+  el.setAttribute('aria-hidden', 'true');
+  el.classList.add('is-leaving');
+
+  const hasTransition = typeof el.getAnimations === 'function' ? el.getAnimations().length > 0 : true;
+  fallbackTimer = window.setTimeout(finish, hasTransition ? 280 : 120);
+}
+
 function formatErrorDetail(err: unknown): string {
   if (err instanceof Error && err.message.trim()) {
     return err.message.trim().slice(0, 220);
@@ -42,44 +86,27 @@ function formatErrorDetail(err: unknown): string {
 }
 
 function RouteLoadingFallback() {
-  const isBoardRoute = () => {
-    const dest = activeDestination();
-    return dest === 'analyze' || dest === 'play' || dest === 'train';
-  };
-
   return (
-    <div
-      class="w-full space-y-3 py-1"
-      role="status"
-      aria-busy="true"
-      aria-live="polite"
-      aria-label={tr('Loading view…', 'Cargando vista…')}
-    >
-      <div class="h-[2px] w-full overflow-hidden rounded-full bg-[var(--border-hairline)]">
+    <div class="flex min-h-[360px] w-full flex-col py-1">
+      <div class="h-[2px] w-full overflow-hidden rounded-full bg-[var(--border-hairline)]" aria-hidden="true">
         <div class="dc-route-bar" />
       </div>
-
-      <Show
-        when={isBoardRoute()}
-        fallback={
-          <div class="space-y-3">
-            <DuSkeletonReveal variant="card" rows={3} />
-            <DuSkeletonReveal variant="list" rows={4} />
+      <div class="flex flex-1 items-center justify-center py-12">
+        <div role="status" aria-live="polite" aria-busy="true" class="du-chess-loader du-chess-loader--lg">
+          <div class="du-chess-loader__grid" aria-hidden="true">
+            <span class="du-chess-loader__sq du-chess-loader__sq--a du-chess-loader__d0" />
+            <span class="du-chess-loader__sq du-chess-loader__sq--b du-chess-loader__d1" />
+            <span class="du-chess-loader__sq du-chess-loader__sq--a du-chess-loader__d2" />
+            <span class="du-chess-loader__sq du-chess-loader__sq--b du-chess-loader__d1" />
+            <span class="du-chess-loader__sq du-chess-loader__sq--a du-chess-loader__d2" />
+            <span class="du-chess-loader__sq du-chess-loader__sq--b du-chess-loader__d3" />
+            <span class="du-chess-loader__sq du-chess-loader__sq--a du-chess-loader__d2" />
+            <span class="du-chess-loader__sq du-chess-loader__sq--b du-chess-loader__d3" />
+            <span class="du-chess-loader__sq du-chess-loader__sq--a du-chess-loader__d4" />
           </div>
-        }
-      >
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div class="lg:col-span-7">
-            <div class="mx-auto w-full max-w-[560px]">
-              <DuSkeletonReveal variant="board" />
-            </div>
-          </div>
-          <div class="space-y-3 lg:col-span-5">
-            <DuSkeletonReveal variant="card" rows={5} />
-            <DuSkeletonReveal variant="card" rows={3} />
-          </div>
+          <span class="du-chess-loader__label">{tr('Loading studio…', 'Cargando estudio…')}</span>
         </div>
-      </Show>
+      </div>
     </div>
   );
 }
@@ -178,6 +205,10 @@ interface ShellErrorFallbackProps {
 }
 
 function ShellErrorFallback(props: ShellErrorFallbackProps) {
+  onMount(() => {
+    dismissBootLoader();
+  });
+
   return (
     <div
       class="flex min-h-dvh w-full items-center justify-center p-6"
@@ -246,7 +277,13 @@ function ActiveRouteOutlet() {
 export function App() {
   onMount(() => {
     const stopDevand = initDevandRuntime();
-    onCleanup(stopDevand);
+    const bootRafId = window.requestAnimationFrame(() => {
+      dismissBootLoader();
+    });
+    onCleanup(() => {
+      window.cancelAnimationFrame(bootRafId);
+      stopDevand();
+    });
     void preloadPieceSet(boardPrefs().pieceSet);
     void loadProfile();
   });

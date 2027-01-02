@@ -710,22 +710,156 @@
     transform: translateX(12px);
   }
 
-  /* Route loading indeterminate glide (replaces animate-pulse) */
+  /* Route loading indeterminate glide (GPU transform+opacity only) */
   @keyframes dc-indeterminate {
-    0% { transform: translateX(-100%); }
-    100% { transform: translateX(300%); }
+    0% {
+      transform: translateX(-28%) scaleX(0.28);
+      opacity: 0.52;
+    }
+    48% {
+      transform: translateX(30%) scaleX(0.42);
+      opacity: 1;
+    }
+    100% {
+      transform: translateX(102%) scaleX(0.22);
+      opacity: 0.45;
+    }
   }
   .dc-route-bar {
-    inline-size: 34%;
+    inline-size: 100%;
     block-size: 100%;
     border-radius: 999px;
     background: var(--accent);
-    opacity: 0.72;
+    transform-origin: left center;
+    opacity: 0.78;
+    will-change: transform, opacity;
   }
   @media (prefers-reduced-motion: no-preference) {
     .dc-route-bar {
-      animation: dc-indeterminate calc(1.15s * var(--motion-scale, 1)) var(--ease-crisp) infinite;
+      animation: dc-indeterminate calc(1.24s * var(--motion-scale, 1)) cubic-bezier(0.77, 0, 0.175, 1) infinite;
     }
+  }
+
+  /* Kinetic Chess-Tile Wave Loader (DuChessLoader — GPU transform+opacity only, 19 themes Light/Dark) */
+  @keyframes du-chess-wave-a {
+    0%, 100% {
+      opacity: 0.3;
+      transform: scale(0.92);
+    }
+    36% {
+      opacity: 0.98;
+      transform: scale(1);
+    }
+    72% {
+      opacity: 0.42;
+      transform: scale(0.94);
+    }
+  }
+  @keyframes du-chess-wave-b {
+    0%, 100% {
+      opacity: 0.24;
+      transform: scale(0.92);
+    }
+    36% {
+      opacity: 0.74;
+      transform: scale(1);
+    }
+    72% {
+      opacity: 0.32;
+      transform: scale(0.94);
+    }
+  }
+  @keyframes du-chess-fade {
+    0%, 100% {
+      opacity: 0.4;
+    }
+    50% {
+      opacity: 0.86;
+    }
+  }
+  .du-chess-loader {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    color: var(--md-sys-color-on-surface-variant);
+    user-select: none;
+  }
+  .du-chess-loader--inline {
+    display: inline-flex;
+    flex-direction: row;
+    gap: 8px;
+  }
+  .du-chess-loader__grid {
+    display: grid;
+    grid-template-columns: repeat(3, var(--du-cl-cell, 8px));
+    grid-template-rows: repeat(3, var(--du-cl-cell, 8px));
+    gap: var(--du-cl-gap, 2.5px);
+    padding: var(--du-cl-pad, 4px);
+    border-radius: var(--du-cl-frame-r, 9px);
+    background: color-mix(in oklab, var(--bg-elevated) 78%, var(--md-sys-color-background));
+    box-shadow: 0 0 0 1px var(--border-subtle) inset;
+    flex-shrink: 0;
+  }
+  .du-chess-loader--sm {
+    --du-cl-cell: 5px;
+    --du-cl-gap: 1.5px;
+    --du-cl-pad: 2.5px;
+    --du-cl-frame-r: 6px;
+    --du-cl-sq-r: 1.5px;
+    gap: 6px;
+  }
+  .du-chess-loader--md {
+    --du-cl-cell: 8px;
+    --du-cl-gap: 2.5px;
+    --du-cl-pad: 4px;
+    --du-cl-frame-r: 9px;
+    --du-cl-sq-r: 2px;
+  }
+  .du-chess-loader--lg {
+    --du-cl-cell: 12px;
+    --du-cl-gap: 3px;
+    --du-cl-pad: 6px;
+    --du-cl-frame-r: 13px;
+    --du-cl-sq-r: 3px;
+    gap: 12px;
+  }
+  .du-chess-loader__sq {
+    display: block;
+    inline-size: var(--du-cl-cell, 8px);
+    block-size: var(--du-cl-cell, 8px);
+    border-radius: var(--du-cl-sq-r, 2px);
+    will-change: transform, opacity;
+  }
+  .du-chess-loader__sq--a {
+    background: light-dark(
+      color-mix(in oklab, var(--md-sys-color-primary) 82%, var(--md-sys-color-on-surface)),
+      color-mix(in oklab, var(--md-sys-color-primary) 88%, var(--md-sys-color-surface-tint))
+    );
+    animation: du-chess-wave-a calc(1.36s * var(--motion-scale, 1)) cubic-bezier(0.77, 0, 0.175, 1) infinite;
+  }
+  .du-chess-loader__sq--b {
+    background: color-mix(in oklab, var(--md-sys-color-on-surface) 22%, var(--bg-elevated));
+    animation: du-chess-wave-b calc(1.36s * var(--motion-scale, 1)) cubic-bezier(0.77, 0, 0.175, 1) infinite;
+  }
+  .du-chess-loader__d0 { animation-delay: calc(-0.52s * var(--motion-scale, 1)); }
+  .du-chess-loader__d1 { animation-delay: calc(-0.445s * var(--motion-scale, 1)); }
+  .du-chess-loader__d2 { animation-delay: calc(-0.37s * var(--motion-scale, 1)); }
+  .du-chess-loader__d3 { animation-delay: calc(-0.295s * var(--motion-scale, 1)); }
+  .du-chess-loader__d4 { animation-delay: calc(-0.22s * var(--motion-scale, 1)); }
+  .du-chess-loader__label {
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+  .du-chess-loader--sm .du-chess-loader__label {
+    font-size: 11.5px;
+  }
+  .du-chess-loader--lg .du-chess-loader__label {
+    font-size: 13px;
   }
 
   /* Harmonize modal & command palette outer radius (18px) + Light/Dark calibrated elevation */
@@ -2865,6 +2999,11 @@
     .btn-async__spinner {
       animation-duration: 2.2s;
     }
+    .du-chess-loader__sq.du-chess-loader__sq--a,
+    .du-chess-loader__sq.du-chess-loader__sq--b {
+      transform: none;
+      animation: du-chess-fade 2.4s ease-in-out infinite;
+    }
     .dc-eval-bar__fill,
     .dc-wdl-bar__w,
     .dc-wdl-bar__d,
@@ -2897,6 +3036,11 @@
   :root[data-reduced-motion="true"] :is(.dc-view-enter, .dc-badge__dot.is-pulsing, .dc-route-bar, .du-skeleton, .du-skeleton-host[aria-busy="true"] .du-skel-target) {
     animation: none !important;
   }
+  :root[data-reduced-motion="true"] .du-chess-loader__sq.du-chess-loader__sq--a,
+  :root[data-reduced-motion="true"] .du-chess-loader__sq.du-chess-loader__sq--b {
+    transform: none;
+    animation: du-chess-fade 2.4s ease-in-out infinite;
+  }
   :root[data-reduced-motion="true"] :is(.dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-filter-pill, .dc-turning-point, .dc-tb-row, .dc-nag-pill, .dc-toggle-chip, .pretty-tabs__tab, .pretty-choice, .pretty-select__trigger, .dc-stepper__btn, .du-step, .nav-picker, .btn-hold-confirm, .btn-async, .btn-icon-swap, .app-nav button.nav-button):active {
     transform: none;
   }
@@ -2915,6 +3059,18 @@
     .du-slider__track-wrap:focus-visible {
       outline: 2px solid Highlight;
       outline-offset: 2px;
+    }
+    .du-chess-loader__grid {
+      forced-color-adjust: none;
+      background: Canvas;
+      box-shadow: none;
+      border: 1px solid CanvasText;
+    }
+    .du-chess-loader__sq--a {
+      background: Highlight;
+    }
+    .du-chess-loader__sq--b {
+      background: CanvasText;
     }
   }
 }

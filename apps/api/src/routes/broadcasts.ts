@@ -6,13 +6,18 @@ import type {
   BroadcastSummary,
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import type { FastifyInstance } from 'fastify';
-import { sendApiError, sendJsonWithEtag } from '../utils/http.js';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { computeWeakEtag, isIfNoneMatchHit, sendApiError, sendJsonWithEtag } from '../utils/http.js';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const BROADCAST_LIST_TTL_MS = 60_000;
+const BROADCAST_LIST_STALE_MS = 5 * 60_000;
 const BROADCAST_ROUND_TTL_MS = 30_000;
+const BROADCAST_ROUND_STALE_MS = 3 * 60_000;
+const BROADCAST_ROUND_CACHE_MAX = 64;
 const USER_AGENT = 'DevandChess/1.0';
+const BROADCAST_LIST_CACHE_CONTROL = 'public, max-age=30, stale-while-revalidate=60';
+const BROADCAST_ROUND_CACHE_CONTROL = 'public, max-age=15, stale-while-revalidate=30';
 
 interface RawLichessRound {
   id?: string;
@@ -212,15 +217,57 @@ const OFFLINE_ROUND_PGNS: Record<string, string> = {
 
 interface CacheEntry<T> {
   value: T;
+  serialized: string;
+  etag: string;
   expiresAt: number;
+  staleUntil: number;
 }
 
+let cacheGeneration = 0;
 let listCache: CacheEntry<BroadcastListResponse> | null = null;
+let listInFlight: Promise<CacheEntry<BroadcastListResponse>> | null = null;
 const roundCache = new Map<string, CacheEntry<BroadcastRoundResponse>>();
+const roundInFlight = new Map<string, Promise<CacheEntry<BroadcastRoundResponse>>>();
+const offlineRoundGamesCache = new Map<string, BroadcastGame[]>();
 
 export function clearBroadcastCache(): void {
+  cacheGeneration++;
   listCache = null;
+  listInFlight = null;
   roundCache.clear();
+  roundInFlight.clear();
+}
+
+function sendCachedSerialized(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  entry: Pick<CacheEntry<unknown>, 'serialized' | 'etag'>,
+  cacheControl: string
+) {
+  reply.header('ETag', entry.etag);
+  reply.header('Cache-Control', cacheControl);
+  if (isIfNoneMatchHit(req.headers['if-none-match'], entry.etag)) {
+    return reply.code(304).send();
+  }
+  return reply.type('application/json; charset=utf-8').send(entry.serialized);
+}
+
+function setRoundCacheEntry(roundId: string, entry: CacheEntry<BroadcastRoundResponse>): void {
+  if (roundCache.has(roundId)) {
+    roundCache.delete(roundId);
+  } else if (roundCache.size >= BROADCAST_ROUND_CACHE_MAX) {
+    const oldest = roundCache.keys().next().value;
+    if (oldest !== undefined) roundCache.delete(oldest);
+  }
+  roundCache.set(roundId, entry);
+}
+
+function getRoundCacheEntry(roundId: string): CacheEntry<BroadcastRoundResponse> | undefined {
+  const hit = roundCache.get(roundId);
+  if (!hit) return undefined;
+  roundCache.delete(roundId);
+  roundCache.set(roundId, hit);
+  return hit;
 }
 
 function splitMultiGamePgn(rawPgn: string): string[] {
@@ -379,8 +426,133 @@ function mapLichessBroadcast(raw: RawLichessBroadcast): BroadcastSummary | null 
 }
 
 function getOfflineFallbackGames(roundId: string): BroadcastGame[] {
+  const cacheKey = OFFLINE_ROUND_PGNS[roundId] ? roundId : '__default__';
+  const cached = offlineRoundGamesCache.get(cacheKey);
+  if (cached) return cached;
   const rawPgn = OFFLINE_ROUND_PGNS[roundId] ?? OFFLINE_ROUND_PGNS['offline-fide-cand-r1'];
-  return parseBroadcastPgn(rawPgn, roundId);
+  const parsed = parseBroadcastPgn(rawPgn, cacheKey === '__default__' ? 'offline-fide-cand-r1' : roundId);
+  offlineRoundGamesCache.set(cacheKey, parsed);
+  return parsed;
+}
+
+function fetchLiveBroadcastList(): Promise<CacheEntry<BroadcastListResponse>> {
+  if (listInFlight) return listInFlight;
+  const gen = cacheGeneration;
+  const promise = (async (): Promise<CacheEntry<BroadcastListResponse>> => {
+    const res = await fetch('https://lichess.org/api/broadcast?nb=16', {
+      headers: {
+        Accept: 'application/x-ndjson',
+        'User-Agent': USER_AGENT,
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Lichess broadcast HTTP ${res.status}`);
+    }
+
+    const text = await res.text();
+    const broadcasts: BroadcastSummary[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed) as RawLichessBroadcast;
+        const mapped = mapLichessBroadcast(parsed);
+        if (mapped) broadcasts.push(mapped);
+      } catch {
+        // ignore malformed NDJSON line
+      }
+    }
+
+    if (broadcasts.length === 0) {
+      throw new Error('Empty broadcast NDJSON response');
+    }
+
+    const now = Date.now();
+    const payload: BroadcastListResponse = {
+      live: true,
+      source: 'lichess',
+      cachedAt: new Date(now).toISOString(),
+      broadcasts,
+    };
+    const serialized = JSON.stringify(payload);
+    const entry: CacheEntry<BroadcastListResponse> = {
+      value: payload,
+      serialized,
+      etag: computeWeakEtag(serialized),
+      expiresAt: now + BROADCAST_LIST_TTL_MS,
+      staleUntil: now + BROADCAST_LIST_TTL_MS + BROADCAST_LIST_STALE_MS,
+    };
+    if (gen === cacheGeneration) {
+      listCache = entry;
+    }
+    return entry;
+  })().finally(() => {
+    if (listInFlight === promise) {
+      listInFlight = null;
+    }
+  });
+
+  listInFlight = promise;
+  return promise;
+}
+
+function fetchLiveBroadcastRound(cleanRoundId: string): Promise<CacheEntry<BroadcastRoundResponse>> {
+  const existing = roundInFlight.get(cleanRoundId);
+  if (existing) return existing;
+
+  const gen = cacheGeneration;
+  const promise = (async (): Promise<CacheEntry<BroadcastRoundResponse>> => {
+    const res = await fetch(
+      `https://lichess.org/api/broadcast/round/${encodeURIComponent(cleanRoundId)}.pgn`,
+      {
+        headers: {
+          Accept: 'application/x-chess-pgn, text/plain',
+          'User-Agent': USER_AGENT,
+        },
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+
+    if (!res.ok) {
+      throw new Error(`Lichess round PGN HTTP ${res.status}`);
+    }
+
+    const rawPgn = await res.text();
+    const games = parseBroadcastPgn(rawPgn, cleanRoundId);
+    if (games.length === 0) {
+      throw new Error('Broadcast round contains no active games yet');
+    }
+
+    const now = Date.now();
+    const payload: BroadcastRoundResponse = {
+      roundId: cleanRoundId,
+      live: true,
+      source: 'lichess',
+      cachedAt: new Date(now).toISOString(),
+      games,
+    };
+    const serialized = JSON.stringify(payload);
+    const entry: CacheEntry<BroadcastRoundResponse> = {
+      value: payload,
+      serialized,
+      etag: computeWeakEtag(serialized),
+      expiresAt: now + BROADCAST_ROUND_TTL_MS,
+      staleUntil: now + BROADCAST_ROUND_TTL_MS + BROADCAST_ROUND_STALE_MS,
+    };
+    if (gen === cacheGeneration) {
+      setRoundCacheEntry(cleanRoundId, entry);
+    }
+    return entry;
+  })().finally(() => {
+    if (roundInFlight.get(cleanRoundId) === promise) {
+      roundInFlight.delete(cleanRoundId);
+    }
+  });
+
+  roundInFlight.set(cleanRoundId, promise);
+  return promise;
 }
 
 export async function registerBroadcastRoutes(app: FastifyInstance): Promise<void> {
@@ -388,58 +560,25 @@ export async function registerBroadcastRoutes(app: FastifyInstance): Promise<voi
     const q = (req.query ?? {}) as { refresh?: string };
     const now = Date.now();
 
-    if (q.refresh !== '1' && listCache && listCache.expiresAt > now) {
-      return sendJsonWithEtag(req, reply, listCache.value, {
-        cacheControl: 'public, max-age=30, stale-while-revalidate=60',
-      });
+    if (q.refresh !== '1' && listCache) {
+      if (listCache.expiresAt > now) {
+        return sendCachedSerialized(req, reply, listCache, BROADCAST_LIST_CACHE_CONTROL);
+      }
+      if (listCache.staleUntil > now) {
+        // Stale-while-revalidate: serve immediately (<1ms) and trigger ONE deduplicated refresh
+        void fetchLiveBroadcastList().catch(() => {});
+        return sendCachedSerialized(req, reply, listCache, BROADCAST_LIST_CACHE_CONTROL);
+      }
     }
 
     try {
-      const res = await fetch('https://lichess.org/api/broadcast?nb=16', {
-        headers: {
-          Accept: 'application/x-ndjson',
-          'User-Agent': USER_AGENT,
-        },
-        signal: AbortSignal.timeout(7000),
-      });
-
-      if (!res.ok) {
-        throw new Error(`Lichess broadcast HTTP ${res.status}`);
-      }
-
-      const text = await res.text();
-      const broadcasts: BroadcastSummary[] = [];
-      for (const line of text.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const parsed = JSON.parse(trimmed) as RawLichessBroadcast;
-          const mapped = mapLichessBroadcast(parsed);
-          if (mapped) broadcasts.push(mapped);
-        } catch {
-          // ignore malformed NDJSON line
-        }
-      }
-
-      if (broadcasts.length === 0) {
-        throw new Error('Empty broadcast NDJSON response');
-      }
-
-      const payload: BroadcastListResponse = {
-        live: true,
-        source: 'lichess',
-        cachedAt: new Date(now).toISOString(),
-        broadcasts,
-      };
-      listCache = { value: payload, expiresAt: now + BROADCAST_LIST_TTL_MS };
-      return sendJsonWithEtag(req, reply, payload, {
-        cacheControl: 'public, max-age=30, stale-while-revalidate=60',
-      });
+      const entry = await fetchLiveBroadcastList();
+      return sendCachedSerialized(req, reply, entry, BROADCAST_LIST_CACHE_CONTROL);
     } catch {
       const fallback: BroadcastListResponse = {
         live: false,
         source: 'offline-cache',
-        cachedAt: new Date(now).toISOString(),
+        cachedAt: new Date(Date.now()).toISOString(),
         broadcasts: OFFLINE_BROADCASTS,
       };
       return sendJsonWithEtag(req, reply, fallback, {
@@ -472,52 +611,27 @@ export async function registerBroadcastRoutes(app: FastifyInstance): Promise<voi
       });
     }
 
-    const cached = roundCache.get(cleanRoundId);
-    if (cached && cached.expiresAt > now) {
-      return sendJsonWithEtag(req, reply, cached.value, {
-        cacheControl: 'public, max-age=15, stale-while-revalidate=30',
-      });
+    const cached = getRoundCacheEntry(cleanRoundId);
+    if (cached) {
+      if (cached.expiresAt > now) {
+        return sendCachedSerialized(req, reply, cached, BROADCAST_ROUND_CACHE_CONTROL);
+      }
+      if (cached.staleUntil > now) {
+        // Stale-while-revalidate: serve immediately (<1ms) and coalesce background refresh
+        void fetchLiveBroadcastRound(cleanRoundId).catch(() => {});
+        return sendCachedSerialized(req, reply, cached, BROADCAST_ROUND_CACHE_CONTROL);
+      }
     }
 
     try {
-      const res = await fetch(
-        `https://lichess.org/api/broadcast/round/${encodeURIComponent(cleanRoundId)}.pgn`,
-        {
-          headers: {
-            Accept: 'application/x-chess-pgn, text/plain',
-            'User-Agent': USER_AGENT,
-          },
-          signal: AbortSignal.timeout(8000),
-        }
-      );
-
-      if (!res.ok) {
-        throw new Error(`Lichess round PGN HTTP ${res.status}`);
-      }
-
-      const rawPgn = await res.text();
-      const games = parseBroadcastPgn(rawPgn, cleanRoundId);
-      if (games.length === 0) {
-        throw new Error('Broadcast round contains no active games yet');
-      }
-
-      const payload: BroadcastRoundResponse = {
-        roundId: cleanRoundId,
-        live: true,
-        source: 'lichess',
-        cachedAt: new Date(now).toISOString(),
-        games,
-      };
-      roundCache.set(cleanRoundId, { value: payload, expiresAt: now + BROADCAST_ROUND_TTL_MS });
-      return sendJsonWithEtag(req, reply, payload, {
-        cacheControl: 'public, max-age=15, stale-while-revalidate=30',
-      });
+      const entry = await fetchLiveBroadcastRound(cleanRoundId);
+      return sendCachedSerialized(req, reply, entry, BROADCAST_ROUND_CACHE_CONTROL);
     } catch {
       const fallback: BroadcastRoundResponse = {
         roundId: cleanRoundId,
         live: false,
         source: 'offline-cache',
-        cachedAt: new Date(now).toISOString(),
+        cachedAt: new Date(Date.now()).toISOString(),
         games: getOfflineFallbackGames(cleanRoundId),
       };
       return sendJsonWithEtag(req, reply, fallback, {

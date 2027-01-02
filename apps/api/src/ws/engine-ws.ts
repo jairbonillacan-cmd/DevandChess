@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { EngineEvaluation, EngineWsClientMsg, EngineWsServerMsg } from '@escaque/shared';
 import type { FastifyInstance } from 'fastify';
 import { getDb } from '../db/sqlite.js';
@@ -27,18 +28,42 @@ export interface EvalLaneCoalescer {
 export const ENGINE_WS_COALESCE_MS = 75;
 
 /**
- * Leading + trailing coalescer for high-frequency UCI `info` bursts.
- * Guarantees at most ~1 frame per `intervalMs` while ALWAYS flushing the latest
- * depth/MultiPV frame on the trailing edge and emitting `done: true` immediately.
+ * Compact deterministic fingerprint over the meaningful parts of an `EngineEvaluation`
+ * (requestId, FEN, depth, bestmove, and every MultiPV line's depth/score/WDL/PV).
+ * Excludes volatile node/nps counters so Stockfish 19 and Lc0 DirectML never flood
+ * `/ws/engine` with duplicate JSON frames when depth/score/PV haven't changed.
+ */
+export function computeEvalSignature(requestId: string, data: EngineEvaluation): string {
+  let sig = `${requestId}|${data.fen}|${data.depth}|${data.bestMoveUci ?? ''}`;
+  for (let i = 0; i < data.lines.length; i++) {
+    const line = data.lines[i];
+    sig += `#${line.multipv}:${line.depth}:${line.scoreCp ?? ''}:${line.scoreMate ?? ''}:`;
+    if (line.wdl) {
+      sig += `${line.wdl[0]},${line.wdl[1]},${line.wdl[2]}:`;
+    }
+    for (let j = 0; j < line.pvUci.length; j++) {
+      if (j > 0) sig += ',';
+      sig += line.pvUci[j];
+    }
+  }
+  return sig;
+}
+
+/**
+ * Leading + trailing coalescer with MultiPV frame deduplication for high-frequency UCI `info`
+ * bursts. Guarantees at most ~1 frame per `intervalMs`, drops identical interim frames whose
+ * depth/score/WDL/PV haven't changed, ALWAYS flushes the latest changed frame on the trailing
+ * edge, and emits `done: true` immediately on `flushFinal`.
  */
 export function createEvalCoalescer(
   engine: 'stockfish' | 'lc0',
   intervalMs: number,
   emit: (msg: EngineWsServerMsg) => void
 ): EvalLaneCoalescer {
-  let latest: { requestId: string; data: EngineEvaluation } | null = null;
+  let latest: { requestId: string; data: EngineEvaluation; sig: string } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastSentAt = 0;
+  let lastEmittedSig = '';
 
   const clearTimer = () => {
     if (timer !== null) {
@@ -49,7 +74,18 @@ export function createEvalCoalescer(
 
   return {
     enqueue(requestId: string, data: EngineEvaluation) {
-      latest = { requestId, data };
+      const sig = computeEvalSignature(requestId, data);
+
+      // Deduplicate identical MultiPV frames without bumping `lastSentAt` so the next real change emits immediately
+      if (sig === lastEmittedSig) {
+        if (latest !== null) {
+          latest = null;
+          clearTimer();
+        }
+        return;
+      }
+
+      latest = { requestId, data, sig };
       const now = Date.now();
       const elapsed = now - lastSentAt;
 
@@ -57,6 +93,7 @@ export function createEvalCoalescer(
         const next = latest;
         latest = null;
         lastSentAt = now;
+        lastEmittedSig = next.sig;
         emit({ type: 'eval', engine, requestId: next.requestId, done: false, data: next.data });
         return;
       }
@@ -68,7 +105,9 @@ export function createEvalCoalescer(
             if (!latest) return;
             const next = latest;
             latest = null;
+            if (next.sig === lastEmittedSig) return;
             lastSentAt = Date.now();
+            lastEmittedSig = next.sig;
             emit({ type: 'eval', engine, requestId: next.requestId, done: false, data: next.data });
           },
           Math.max(1, intervalMs - elapsed)
@@ -79,6 +118,7 @@ export function createEvalCoalescer(
     flushFinal(requestId: string, data: EngineEvaluation) {
       clearTimer();
       latest = null;
+      lastEmittedSig = '';
       lastSentAt = Date.now();
       emit({ type: 'eval', engine, requestId, done: true, data });
     },
@@ -86,20 +126,42 @@ export function createEvalCoalescer(
     cancel() {
       clearTimer();
       latest = null;
+      lastEmittedSig = '';
     },
   };
 }
 
+let engineRowCacheDbPath = '';
+const engineRowCache = new Map<string, EngineRow | null>();
+
+export function invalidateEngineRowCache(): void {
+  engineRowCache.clear();
+}
+
 function loadEngineRow(id: string | undefined, fallbackKind: 'stockfish' | 'lc0'): EngineRow | null {
   const db = getDb();
+  if (engineRowCacheDbPath !== db.dbPath) {
+    engineRowCacheDbPath = db.dbPath;
+    engineRowCache.clear();
+  }
+  const cacheKey = `${id ?? ''}|${fallbackKind}`;
+  if (engineRowCache.has(cacheKey)) {
+    return engineRowCache.get(cacheKey) ?? null;
+  }
+
+  let resolved: EngineRow | null = null;
   if (id) {
     const row = db.prepare('SELECT * FROM engines WHERE id = ?').get(id) as EngineRow | undefined;
-    if (row) return row;
+    if (row) resolved = row;
   }
-  const byKind = db
-    .prepare('SELECT * FROM engines WHERE kind = ? ORDER BY is_default DESC LIMIT 1')
-    .get(fallbackKind) as EngineRow | undefined;
-  return byKind ?? null;
+  if (!resolved) {
+    const byKind = db
+      .prepare('SELECT * FROM engines WHERE kind = ? ORDER BY is_default DESC LIMIT 1')
+      .get(fallbackKind) as EngineRow | undefined;
+    resolved = byKind ?? null;
+  }
+  engineRowCache.set(cacheKey, resolved);
+  return resolved;
 }
 
 export function resolveDefaultStockfishConfig(): WarmStockfishConfig {
@@ -145,7 +207,10 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
       const row = loadEngineRow(engineId, 'stockfish');
       const binPath = row?.binary_path || findStockfishBinary() || '';
       const kind = row?.kind === 'uci' ? 'uci' : 'stockfish';
-      const key = `${row?.id ?? 'stockfish-19'}:${binPath}`;
+      const threads = row?.threads ?? 4;
+      const hashMb = row?.hash_mb ?? 512;
+      const backend = row?.backend ?? 'cpu-avx2';
+      const key = `${row?.id ?? 'stockfish-19'}:${binPath}:${threads}:${hashMb}:${backend}`;
 
       if (sfSession && sfEngineKey !== key) {
         if (sfWarmConfig) {
@@ -161,11 +226,11 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
         sfEngineKey = key;
         const warmCfg: WarmStockfishConfig = {
           binaryPath: binPath,
-          threads: row?.threads ?? 4,
-          hashMb: row?.hash_mb ?? 512,
+          threads,
+          hashMb,
           multiPv: multiPv ?? row?.multi_pv ?? 3,
           name: row?.name ?? 'Stockfish 19 NNUE',
-          backend: row?.backend ?? 'cpu-avx2',
+          backend,
         };
 
         if (kind === 'stockfish') {
@@ -196,7 +261,8 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
       const binPath = row?.binary_path || findLc0Binary() || '';
       const weightsPath = row?.weights_path || findLc0Weights() || '';
       const backend = row?.backend || 'onnx-dml';
-      const key = `${row?.id ?? 'lc0-directml'}:${binPath}:${weightsPath}:${backend}`;
+      const threads = row?.threads ?? 2;
+      const key = `${row?.id ?? 'lc0-directml'}:${binPath}:${weightsPath}:${backend}:${threads}`;
 
       if (lc0Session && lc0EngineKey !== key) {
         await lc0Session.quit();
@@ -210,7 +276,7 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
           binaryPath: binPath,
           weightsPath,
           backend,
-          threads: row?.threads ?? 2,
+          threads,
           multiPv: multiPv ?? row?.multi_pv ?? 2,
           nodesLimit: row?.nodes_limit ?? 800,
           name: row?.name ?? 'Leela Chess Zero (DirectML GPU)',
@@ -314,8 +380,9 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
           const lc0Cfg = engines.lc0;
           void (async () => {
             try {
-              const bin = findLc0Binary();
-              if (!bin) {
+              const session = await ensureLc0Session(lc0Cfg.engineId, lc0Cfg.multiPv);
+              if (closed || mySeq !== lc0Seq) return;
+              if (!session.isRunning() && (!session.binaryPath || !fs.existsSync(session.binaryPath))) {
                 sendMsg({
                   type: 'status',
                   engine: 'lc0',
@@ -324,9 +391,11 @@ export async function registerEngineWebSocket(app: FastifyInstance): Promise<voi
                 });
                 return;
               }
-              const session = await ensureLc0Session(lc0Cfg.engineId, lc0Cfg.multiPv);
-              if (closed || mySeq !== lc0Seq) return;
-              sendMsg({ type: 'status', engine: 'lc0', state: 'starting' });
+              sendMsg({
+                type: 'status',
+                engine: 'lc0',
+                state: session.isRunning() ? 'running' : 'starting',
+              });
 
               const finalEval = await session.evaluate(fen, {
                 nodes: lc0Cfg.nodes ?? 800,

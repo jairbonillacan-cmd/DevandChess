@@ -15,6 +15,7 @@ import {
   ScanSearch,
   Trash2,
   Upload,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-solid';
@@ -38,7 +39,13 @@ import {
 } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { tr } from '../../lib/i18n';
-import { type CropRect, extractTilesFromSource, loadImageFileToElement } from '../../lib/pdfCrop';
+import {
+  type CropRect,
+  extractTilesFromSource,
+  getCappedDevicePixelRatio,
+  loadImageFileToElement,
+  normalizeCropRect,
+} from '../../lib/pdfCrop';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, showToast } from '../../store/appStore';
 
@@ -71,8 +78,28 @@ interface VisionDiagramResult {
   inferenceMs?: number;
 }
 
+interface CropBoxStyle {
+  left: string;
+  top: string;
+  width: string;
+  height: string;
+}
+
+interface DragCanvasMetrics {
+  rectLeft: number;
+  rectTop: number;
+  scaleX: number;
+  scaleY: number;
+  canvasWidth: number;
+  canvasHeight: number;
+}
+
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const GRID_LINES = [1, 2, 3, 4, 5, 6, 7] as const;
+const MIN_SCALE = 0.65;
+const MAX_SCALE = 2.4;
+const DEFAULT_SCALE = 1.2;
+const MIN_CROP_PX = 24;
 
 function flipFenSideToMove(fen: string): string {
   const parts = fen.trim().split(/\s+/);
@@ -81,12 +108,78 @@ function flipFenSideToMove(fen: string): string {
   return parts.join(' ');
 }
 
+function CropGridOverlay(props: { style: CropBoxStyle; dragging: boolean }) {
+  return (
+    <div
+      class="pointer-events-none absolute border-2"
+      style={{
+        left: props.style.left,
+        top: props.style.top,
+        width: props.style.width,
+        height: props.style.height,
+        'border-color': 'var(--accent)',
+        background: 'color-mix(in oklab, var(--accent) 11%, transparent)',
+        'box-shadow': '0 0 0 1px rgba(0, 0, 0, 0.32)',
+        'will-change': props.dragging ? 'left, top, width, height' : 'auto',
+      }}
+    >
+      <For each={GRID_LINES}>
+        {(idx) => (
+          <>
+            <div
+              class="absolute inset-y-0"
+              style={{
+                left: `${(idx / 8) * 100}%`,
+                'border-left': '1px solid var(--accent)',
+                opacity: 0.72,
+              }}
+            />
+            <div
+              class="absolute inset-x-0"
+              style={{
+                top: `${(idx / 8) * 100}%`,
+                'border-top': '1px solid var(--accent)',
+                opacity: 0.72,
+              }}
+            />
+          </>
+        )}
+      </For>
+      {/* Subtle 4-corner alignment brackets for fast board framing */}
+      <span
+        class="absolute -left-0.5 -top-0.5 h-2.5 w-2.5 border-l-2 border-t-2"
+        style={{ 'border-color': 'var(--accent)' }}
+        aria-hidden="true"
+      />
+      <span
+        class="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 border-r-2 border-t-2"
+        style={{ 'border-color': 'var(--accent)' }}
+        aria-hidden="true"
+      />
+      <span
+        class="absolute -bottom-0.5 -left-0.5 h-2.5 w-2.5 border-b-2 border-l-2"
+        style={{ 'border-color': 'var(--accent)' }}
+        aria-hidden="true"
+      />
+      <span
+        class="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 border-b-2 border-r-2"
+        style={{ 'border-color': 'var(--accent)' }}
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
+
 export function BooksModule() {
   const soundOn = () => boardPrefs().soundEnabled;
 
   let disposed = false;
   let pdfDoc: PdfJsTypes.PDFDocumentProxy | null = null;
   let activeRenderTask: PdfJsTypes.RenderTask | null = null;
+  let activeRenderPromise: Promise<void> = Promise.resolve();
+  let renderGeneration = 0;
+  let pagePersistTimer: number | undefined;
+
   let pdfCanvasEl: HTMLCanvasElement | undefined;
   let pasteCanvasEl: HTMLCanvasElement | undefined;
   let pdfFileInputEl: HTMLInputElement | undefined;
@@ -94,6 +187,13 @@ export function BooksModule() {
   let visionAbort: AbortController | null = null;
   let visionCardEl: HTMLElement | undefined;
   let snippetInputEl: HTMLInputElement | undefined;
+
+  // rAF-coalesced crop drag state (zero per-event getBoundingClientRect or signal churn)
+  let activePointerId: number | null = null;
+  let dragStartPt: { x: number; y: number } | null = null;
+  let dragMetrics: DragCanvasMetrics | null = null;
+  let pendingDragPointer: { clientX: number; clientY: number; shiftKey: boolean } | null = null;
+  let cropDragRafId = 0;
 
   const [loadingBooks, setLoadingBooks] = createSignal(true);
   const [books, setBooks] = createSignal<BookWithUrl[]>([]);
@@ -106,9 +206,10 @@ export function BooksModule() {
   const [uploading, setUploading] = createSignal(false);
 
   const [stageMode, setStageMode] = createSignal<'pdf' | 'clipboard'>('pdf');
+  const [pdfDocVersion, setPdfDocVersion] = createSignal(0);
   const [pageNum, setPageNum] = createSignal(1);
   const [numPages, setNumPages] = createSignal(0);
-  const [scale, setScale] = createSignal(1.2);
+  const [scale, setScale] = createSignal(DEFAULT_SCALE);
   const [pdfError, setPdfError] = createSignal('');
   const [pdfLoading, setPdfLoading] = createSignal(false);
   const [clipboardReady, setClipboardReady] = createSignal(false);
@@ -116,7 +217,6 @@ export function BooksModule() {
   const [cropMode, setCropMode] = createSignal(false);
   const [cropRect, setCropRect] = createSignal<CropRect | null>(null);
   const [dragging, setDragging] = createSignal(false);
-  const [dragOrigin, setDragOrigin] = createSignal<{ x: number; y: number } | null>(null);
   const [scanning, setScanning] = createSignal(false);
   const [scanPerspective, setScanPerspective] = createSignal<'white' | 'black'>('white');
   const [scanSideToMove, setScanSideToMove] = createSignal<'w' | 'b'>('w');
@@ -131,6 +231,32 @@ export function BooksModule() {
 
   const activeCanvas = () => (stageMode() === 'clipboard' ? pasteCanvasEl : pdfCanvasEl);
 
+  const cancelCropDrag = () => {
+    if (cropDragRafId) {
+      cancelAnimationFrame(cropDragRafId);
+      cropDragRafId = 0;
+    }
+    activePointerId = null;
+    dragStartPt = null;
+    dragMetrics = null;
+    pendingDragPointer = null;
+    setDragging(false);
+  };
+
+  const cancelActivePdfRender = (): Promise<void> => {
+    const task = activeRenderTask;
+    const settled = activeRenderPromise;
+    if (task) {
+      activeRenderTask = null;
+      try {
+        task.cancel();
+      } catch {
+        // ignore cancellation error
+      }
+    }
+    return settled;
+  };
+
   const loadBooks = async () => {
     booksAbort?.abort();
     const ac = new AbortController();
@@ -139,13 +265,23 @@ export function BooksModule() {
       const res = await apiRequest<{ books: BookWithUrl[] }>('/api/books', { signal: ac.signal });
       if (disposed || ac.signal.aborted) return;
       setBooks(res.books);
-      if (!selectedBook() && res.books[0]) {
+      const current = selectedBook();
+      if (!current && res.books[0]) {
         setSelectedBook(res.books[0]);
         setPageNum(res.books[0].currentPage || 1);
+      } else if (current && !res.books.some((b) => b.id === current.id)) {
+        const next = res.books[0] ?? null;
+        setSelectedBook(next);
+        setPageNum(next?.currentPage || 1);
       }
     } catch (err) {
       if (!isAbortError(err)) {
-        // ignore initial error
+        showToast(
+          err instanceof Error
+            ? err.message
+            : tr('Could not load PDF library.', 'No se pudo cargar la biblioteca de libros.'),
+          'err'
+        );
       }
     } finally {
       if (!disposed && !ac.signal.aborted) setLoadingBooks(false);
@@ -169,19 +305,50 @@ export function BooksModule() {
         }
       }
     };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('dialog[open]')) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+
+      if (e.key === 'Escape' && cropMode()) {
+        if (cropRect()) {
+          e.preventDefault();
+          cancelCropDrag();
+          setCropRect(null);
+        } else {
+          e.preventDefault();
+          cancelCropDrag();
+          setCropMode(false);
+        }
+        return;
+      }
+
+      if (stageMode() !== 'pdf' || !selectedBook() || numPages() <= 0) return;
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        setPageNum((p) => Math.max(1, p - 1));
+      } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault();
+        setPageNum((p) => Math.min(numPages(), p + 1));
+      }
+    };
+
     window.addEventListener('paste', onPaste);
+    window.addEventListener('keydown', onKeyDown);
 
     onCleanup(() => {
       disposed = true;
       window.removeEventListener('paste', onPaste);
+      window.removeEventListener('keydown', onKeyDown);
+      window.clearTimeout(pagePersistTimer);
+      cancelCropDrag();
       booksAbort?.abort();
       visionAbort?.abort();
-      try {
-        activeRenderTask?.cancel();
-      } catch {
-        // ignore cancellation error
-      }
-      activeRenderTask = null;
+      renderGeneration++;
+      void cancelActivePdfRender();
       if (pdfDoc) {
         void pdfDoc.loadingTask.destroy();
         pdfDoc = null;
@@ -189,10 +356,14 @@ export function BooksModule() {
       if (pdfCanvasEl) {
         pdfCanvasEl.width = 0;
         pdfCanvasEl.height = 0;
+        pdfCanvasEl.style.width = '';
+        pdfCanvasEl.style.height = '';
       }
       if (pasteCanvasEl) {
         pasteCanvasEl.width = 0;
         pasteCanvasEl.height = 0;
+        pasteCanvasEl.style.width = '';
+        pasteCanvasEl.style.height = '';
       }
       setLastTilesB64(null);
     });
@@ -202,6 +373,7 @@ export function BooksModule() {
     try {
       const img = await loadImageFileToElement(blob);
       if (disposed) return;
+      cancelCropDrag();
       setStageMode('clipboard');
       setClipboardReady(true);
       setCropMode(true);
@@ -210,12 +382,24 @@ export function BooksModule() {
       await new Promise((r) => requestAnimationFrame(r));
       const canvas = pasteCanvasEl;
       if (disposed || !canvas) return;
-      const maxDim = 680;
-      const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
-      canvas.width = Math.max(64, Math.round(img.width * ratio));
-      canvas.height = Math.max(64, Math.round(img.height * ratio));
+      const dpr = getCappedDevicePixelRatio(2);
+      const naturalW = img.naturalWidth || img.width;
+      const naturalH = img.naturalHeight || img.height;
+      const maxCssDim = 680;
+      const cssRatio = Math.min(1, maxCssDim / Math.max(1, naturalW, naturalH));
+      const displayW = Math.max(64, Math.round(naturalW * cssRatio));
+      const backingRatio = Math.min(1, (maxCssDim * dpr) / Math.max(1, naturalW, naturalH));
+
+      canvas.width = Math.max(64, Math.round(naturalW * backingRatio));
+      canvas.height = Math.max(64, Math.round(naturalH * backingRatio));
+      canvas.style.width = `${displayW}px`;
+      canvas.style.height = 'auto';
+
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
       const side = Math.min(canvas.width, canvas.height);
@@ -246,6 +430,7 @@ export function BooksModule() {
     const book = selectedBook();
     if (!book) {
       setNumPages(0);
+      setBookmarks([]);
       return;
     }
 
@@ -253,6 +438,9 @@ export function BooksModule() {
     let loadingTask: PdfJsTypes.PDFDocumentLoadingTask | null = null;
     setPdfError('');
     setPdfLoading(true);
+    setNumPages(0);
+    setCropRect(null);
+    cancelCropDrag();
 
     void apiRequest<{ bookmarks: BookBookmark[] }>(`/api/books/${book.id}/bookmarks`, {
       signal: ac.signal,
@@ -265,10 +453,10 @@ export function BooksModule() {
     const docUrl = book.url || `/api/books/${book.id}/file`;
     void loadPdfJs()
       .then((pdfjsLib) => {
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted || disposed) return;
         loadingTask = pdfjsLib.getDocument({ url: docUrl });
         return loadingTask.promise.then((doc) => {
-          if (ac.signal.aborted) {
+          if (ac.signal.aborted || disposed) {
             void doc.loadingTask.destroy();
             return;
           }
@@ -277,30 +465,28 @@ export function BooksModule() {
           setNumPages(doc.numPages);
           const target = Math.min(doc.numPages, Math.max(1, book.currentPage || 1));
           setPageNum(target);
+          setPdfDocVersion((v) => v + 1);
           if (book.totalPages !== doc.numPages) {
-            void api.patch(`/api/books/${book.id}`, { totalPages: doc.numPages });
+            void api.patch(`/api/books/${book.id}`, { totalPages: doc.numPages }).catch(() => {});
           }
         });
       })
       .catch((err) => {
-        if (!ac.signal.aborted) {
+        if (!ac.signal.aborted && !disposed) {
           setPdfError(
             err instanceof Error ? err.message : tr('Could not open PDF file.', 'No se pudo abrir el PDF.')
           );
         }
       })
       .finally(() => {
-        if (!ac.signal.aborted) setPdfLoading(false);
+        if (!ac.signal.aborted && !disposed) setPdfLoading(false);
       });
 
     onCleanup(() => {
       ac.abort();
-      try {
-        activeRenderTask?.cancel();
-      } catch {
-        // ignore
-      }
-      activeRenderTask = null;
+      window.clearTimeout(pagePersistTimer);
+      renderGeneration++;
+      void cancelActivePdfRender();
       if (loadingTask) {
         void loadingTask.destroy();
         loadingTask = null;
@@ -313,50 +499,88 @@ export function BooksModule() {
   });
 
   createEffect(() => {
+    const _docVer = pdfDocVersion();
     const p = pageNum();
     const total = numPages();
     const sc = scale();
     const book = selectedBook();
     const mode = stageMode();
 
-    if (mode !== 'pdf' || !pdfDoc || !pdfCanvasEl || p < 1 || p > total) return;
+    if (_docVer === 0 || mode !== 'pdf' || !pdfDoc || !pdfCanvasEl || p < 1 || p > total) return;
 
+    const currentDoc = pdfDoc;
+    const canvas = pdfCanvasEl;
+    const gen = ++renderGeneration;
     let cancelled = false;
+
+    cancelCropDrag();
     setCropRect(null);
 
-    try {
-      activeRenderTask?.cancel();
-    } catch {
-      // ignore
-    }
-    activeRenderTask = null;
+    const renderPage = async () => {
+      // Wait for any superseded pdf.js render task to finish cancelling before reusing the canvas
+      await cancelActivePdfRender();
+      if (cancelled || disposed || gen !== renderGeneration || pdfDoc !== currentDoc || !canvas.isConnected) {
+        return;
+      }
 
-    void pdfDoc.getPage(p).then((page) => {
-      if (cancelled || !pdfCanvasEl) return;
+      const page = await currentDoc.getPage(p);
+      if (cancelled || disposed || gen !== renderGeneration || pdfDoc !== currentDoc || !canvas.isConnected) {
+        return;
+      }
+
+      const dpr = getCappedDevicePixelRatio(2);
       const viewport = page.getViewport({ scale: sc });
-      pdfCanvasEl.width = viewport.width;
-      pdfCanvasEl.height = viewport.height;
-      const ctx = pdfCanvasEl.getContext('2d');
+      const backingW = Math.max(1, Math.floor(viewport.width * dpr));
+      const backingH = Math.max(1, Math.floor(viewport.height * dpr));
+
+      canvas.width = backingW;
+      canvas.height = backingH;
+      canvas.style.width = `${Math.floor(viewport.width)}px`;
+      canvas.style.height = 'auto';
+
+      const ctx = canvas.getContext('2d');
       if (!ctx) return;
-      const task = page.render({ canvasContext: ctx, viewport, canvas: pdfCanvasEl });
-      activeRenderTask = task;
-      void task.promise.catch(() => {
-        // ignore RenderingCancelledException on fast page turns
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+      const task = page.render({
+        canvasContext: ctx,
+        viewport,
+        canvas,
+        transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
       });
+      activeRenderTask = task;
+
+      const settled = task.promise
+        .catch(() => {
+          // ignore RenderingCancelledException on fast page turns / zooming
+        })
+        .finally(() => {
+          if (activeRenderTask === task) {
+            activeRenderTask = null;
+          }
+        });
+      activeRenderPromise = settled;
+      await settled;
+    };
+
+    void renderPage().catch(() => {
+      // ignore transient page-load cancellation
     });
 
     if (book) {
-      void api.patch(`/api/books/${book.id}`, { currentPage: p });
+      window.clearTimeout(pagePersistTimer);
+      const bookId = book.id;
+      pagePersistTimer = window.setTimeout(() => {
+        if (!disposed && selectedBook()?.id === bookId) {
+          void api.patch(`/api/books/${bookId}`, { currentPage: p }).catch(() => {});
+        }
+      }, 240);
     }
 
     onCleanup(() => {
       cancelled = true;
-      try {
-        activeRenderTask?.cancel();
-      } catch {
-        // ignore
-      }
-      activeRenderTask = null;
+      window.clearTimeout(pagePersistTimer);
+      void cancelActivePdfRender();
     });
   });
 
@@ -381,47 +605,105 @@ export function BooksModule() {
     }
   };
 
-  const getCanvasPoint = (e: PointerEvent, canvas: HTMLCanvasElement) => {
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / Math.max(1, rect.width);
-    const scaleY = canvas.height / Math.max(1, rect.height);
-    return {
-      x: Math.max(0, Math.min(canvas.width, (e.clientX - rect.left) * scaleX)),
-      y: Math.max(0, Math.min(canvas.height, (e.clientY - rect.top) * scaleY)),
-    };
+  const computeDragPoint = (clientX: number, clientY: number, metrics: DragCanvasMetrics) => ({
+    x: Math.max(0, Math.min(metrics.canvasWidth, (clientX - metrics.rectLeft) * metrics.scaleX)),
+    y: Math.max(0, Math.min(metrics.canvasHeight, (clientY - metrics.rectTop) * metrics.scaleY)),
+  });
+
+  const commitDragFromPointer = (clientX: number, clientY: number, shiftKey: boolean) => {
+    if (!dragStartPt || !dragMetrics) return;
+    const pt = computeDragPoint(clientX, clientY, dragMetrics);
+    setCropRect(
+      normalizeCropRect(
+        dragStartPt.x,
+        dragStartPt.y,
+        pt.x,
+        pt.y,
+        dragMetrics.canvasWidth,
+        dragMetrics.canvasHeight,
+        shiftKey
+      )
+    );
+  };
+
+  const flushCropDrag = () => {
+    cropDragRafId = 0;
+    const pending = pendingDragPointer;
+    pendingDragPointer = null;
+    if (!pending || disposed) return;
+    commitDragFromPointer(pending.clientX, pending.clientY, pending.shiftKey);
   };
 
   const onCropPointerDown = (e: PointerEvent) => {
-    if (!cropMode()) return;
+    if (!cropMode() || activePointerId !== null) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const canvas = activeCanvas();
-    if (!canvas) return;
+    if (!canvas || canvas.width === 0 || canvas.height === 0) return;
+
     e.preventDefault();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    const pt = getCanvasPoint(e, canvas);
-    setDragOrigin(pt);
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+
+    const metrics: DragCanvasMetrics = {
+      rectLeft: rect.left,
+      rectTop: rect.top,
+      scaleX: canvas.width / rect.width,
+      scaleY: canvas.height / rect.height,
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+    };
+
+    const pt = computeDragPoint(e.clientX, e.clientY, metrics);
+    activePointerId = e.pointerId;
+    dragMetrics = metrics;
+    dragStartPt = pt;
+    pendingDragPointer = null;
     setDragging(true);
     setCropRect({ x: pt.x, y: pt.y, width: 1, height: 1 });
   };
 
   const onCropPointerMove = (e: PointerEvent) => {
-    if (!dragging() || !dragOrigin()) return;
-    const canvas = activeCanvas();
-    if (!canvas) return;
-    const origin = dragOrigin()!;
-    const pt = getCanvasPoint(e, canvas);
-    setCropRect({
-      x: Math.min(origin.x, pt.x),
-      y: Math.min(origin.y, pt.y),
-      width: Math.abs(pt.x - origin.x),
-      height: Math.abs(pt.y - origin.y),
-    });
+    if (activePointerId !== e.pointerId || !dragStartPt || !dragMetrics) return;
+    pendingDragPointer = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey };
+    if (!cropDragRafId) {
+      cropDragRafId = requestAnimationFrame(flushCropDrag);
+    }
   };
 
-  const onCropPointerUp = () => {
-    if (!dragging()) return;
+  const onCropPointerEnd = (e: PointerEvent) => {
+    if (activePointerId !== e.pointerId) return;
+    try {
+      const target = e.currentTarget as HTMLElement;
+      if (target.hasPointerCapture?.(e.pointerId)) {
+        target.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore synthetic events
+    }
+
+    if (cropDragRafId) {
+      cancelAnimationFrame(cropDragRafId);
+      cropDragRafId = 0;
+    }
+    if (pendingDragPointer) {
+      const finalPtr = pendingDragPointer;
+      pendingDragPointer = null;
+      commitDragFromPointer(finalPtr.clientX, finalPtr.clientY, finalPtr.shiftKey);
+    }
+
+    activePointerId = null;
+    dragStartPt = null;
+    dragMetrics = null;
     setDragging(false);
+
     const r = cropRect();
-    if (r && (r.width < 24 || r.height < 24)) {
+    if (r && (r.width < MIN_CROP_PX || r.height < MIN_CROP_PX)) {
       setCropRect(null);
     }
   };
@@ -482,7 +764,7 @@ export function BooksModule() {
   const runDiagramScan = async (): Promise<boolean> => {
     const canvas = activeCanvas();
     const rect = cropRect();
-    if (!canvas || !rect || rect.width < 24 || rect.height < 24) {
+    if (!canvas || !rect || rect.width < MIN_CROP_PX || rect.height < MIN_CROP_PX) {
       showToast(
         tr('Drag a box over the chess diagram first.', 'Arrastra un rectángulo sobre el diagrama primero.'),
         'info'
@@ -520,6 +802,9 @@ export function BooksModule() {
 
   const pasteFromClipboardButton = async () => {
     try {
+      if (!navigator.clipboard?.read) {
+        throw new Error('Clipboard read unavailable');
+      }
       const items = await navigator.clipboard.read();
       for (const item of items) {
         const imgType = item.types.find((t) => t.startsWith('image/'));
@@ -593,18 +878,75 @@ export function BooksModule() {
   const saveBookmark = async (): Promise<boolean> => {
     const book = selectedBook();
     if (!book) return false;
-    await api.post(`/api/books/${book.id}/bookmarks`, {
-      page: pageNum(),
-      label: bmLabel().trim() || `${tr('Page', 'Página')} ${pageNum()}`,
-      fen: fen(),
-      note: bmNote().trim(),
-    });
-    setBmLabel('');
-    setBmNote('');
-    const res = await api.get<{ bookmarks: BookBookmark[] }>(`/api/books/${book.id}/bookmarks`);
-    if (!disposed) setBookmarks(res.bookmarks);
-    showToast(tr('Bookmark saved.', 'Marcador guardado.'), 'ok');
-    return true;
+    try {
+      await api.post(`/api/books/${book.id}/bookmarks`, {
+        page: pageNum(),
+        label: bmLabel().trim() || `${tr('Page', 'Página')} ${pageNum()}`,
+        fen: fen(),
+        note: bmNote().trim(),
+      });
+      setBmLabel('');
+      setBmNote('');
+      const res = await api.get<{ bookmarks: BookBookmark[] }>(`/api/books/${book.id}/bookmarks`);
+      if (!disposed) setBookmarks(res.bookmarks);
+      showToast(tr('Bookmark saved.', 'Marcador guardado.'), 'ok');
+      return true;
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : tr('Could not save bookmark.', 'No se pudo guardar el marcador.'),
+        'err'
+      );
+      return false;
+    }
+  };
+
+  const deleteBookmark = async (bookmarkId: string) => {
+    try {
+      await api.delete(`/api/books/bookmarks/${bookmarkId}`);
+      if (!disposed) setBookmarks((list) => list.filter((x) => x.id !== bookmarkId));
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : tr('Could not delete bookmark.', 'No se pudo eliminar el marcador.'),
+        'err'
+      );
+    }
+  };
+
+  const confirmDeleteBook = async (bookId: string) => {
+    window.clearTimeout(pagePersistTimer);
+    setPendingDeleteBook(null);
+    try {
+      await api.delete(`/api/books/${bookId}`);
+      if (disposed) return;
+      setSelectedBook(null);
+      setBookmarks([]);
+      setCropRect(null);
+      setVisionResult(null);
+      setLastTilesB64(null);
+      await loadBooks();
+      showToast(tr('Book deleted.', 'Libro eliminado.'), 'info');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : tr('Could not delete book.', 'No se pudo eliminar el libro.'),
+        'err'
+      );
+    }
+  };
+
+  const copyBoardFen = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(fen());
+      showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
+    } catch {
+      showToast(tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'), 'info');
+    }
   };
 
   const bookSelectOptions = createMemo(() =>
@@ -632,7 +974,7 @@ export function BooksModule() {
     }))
   );
 
-  const cropBoxStyle = createMemo(() => {
+  const cropBoxStyle = createMemo<CropBoxStyle | null>(() => {
     const r = cropRect();
     const canvas = activeCanvas();
     if (!r || !canvas || canvas.width === 0 || canvas.height === 0) return null;
@@ -645,10 +987,11 @@ export function BooksModule() {
   });
 
   const hasLoadedStage = () => Boolean(selectedBook()) || clipboardReady() || books().length > 0;
+  const zoomPct = () => Math.round(scale() * 100);
 
   return (
     <div class="space-y-3">
-      {/* Always-mounted file picker so empty-state Upload PDF works even when top toolbar is hidden */}
+      {/* Always-mounted file picker triggered strictly by <button type="button"> (never .style-7 on <label>) */}
       <input
         ref={pdfFileInputEl}
         type="file"
@@ -705,7 +1048,11 @@ export function BooksModule() {
               <button
                 type="button"
                 aria-pressed={cropMode() ? 'true' : 'false'}
-                onClick={() => setCropMode((v) => !v)}
+                onClick={() => {
+                  const next = !cropMode();
+                  if (!next) cancelCropDrag();
+                  setCropMode(next);
+                }}
                 class="dc-filter-pill gap-1.5"
                 style={{ 'block-size': '30px' }}
               >
@@ -734,8 +1081,9 @@ export function BooksModule() {
               <div class="flex items-center gap-1 tabular-nums">
                 <button
                   type="button"
+                  disabled={pageNum() <= 1}
                   onClick={() => setPageNum((p) => Math.max(1, p - 1))}
-                  class="dc-tool-btn dc-tool-btn--icon"
+                  class="dc-tool-btn dc-tool-btn--icon disabled:opacity-40 disabled:cursor-default"
                   aria-label={tr('Previous page', 'Página anterior')}
                 >
                   <ChevronLeft class="h-4 w-4" aria-hidden="true" />
@@ -745,24 +1093,36 @@ export function BooksModule() {
                 </DuBadge>
                 <button
                   type="button"
+                  disabled={pageNum() >= numPages()}
                   onClick={() => setPageNum((p) => Math.min(numPages(), p + 1))}
-                  class="dc-tool-btn dc-tool-btn--icon"
+                  class="dc-tool-btn dc-tool-btn--icon disabled:opacity-40 disabled:cursor-default"
                   aria-label={tr('Next page', 'Página siguiente')}
                 >
                   <ChevronRight class="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => setScale((s) => Math.max(0.65, Number((s - 0.15).toFixed(2))))}
-                  class="ml-1 dc-tool-btn dc-tool-btn--icon"
+                  disabled={scale() <= MIN_SCALE}
+                  onClick={() => setScale((s) => Math.max(MIN_SCALE, Number((s - 0.15).toFixed(2))))}
+                  class="ml-1 dc-tool-btn dc-tool-btn--icon disabled:opacity-40 disabled:cursor-default"
                   aria-label={tr('Zoom out', 'Reducir zoom')}
                 >
                   <ZoomOut class="h-4 w-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => setScale((s) => Math.min(2.4, Number((s + 0.15).toFixed(2))))}
-                  class="dc-tool-btn dc-tool-btn--icon"
+                  onClick={() => setScale(DEFAULT_SCALE)}
+                  title={tr('Reset zoom to 120%', 'Restablecer zoom a 120%')}
+                  class="dc-tool-btn dc-tool-btn--compact text-[11px] font-mono tabular-nums"
+                  style={{ 'min-inline-size': '44px' }}
+                >
+                  {zoomPct()}%
+                </button>
+                <button
+                  type="button"
+                  disabled={scale() >= MAX_SCALE}
+                  onClick={() => setScale((s) => Math.min(MAX_SCALE, Number((s + 0.15).toFixed(2))))}
+                  class="dc-tool-btn dc-tool-btn--icon disabled:opacity-40 disabled:cursor-default"
                   aria-label={tr('Zoom in', 'Ampliar zoom')}
                 >
                   <ZoomIn class="h-4 w-4" aria-hidden="true" />
@@ -774,6 +1134,7 @@ export function BooksModule() {
               <button
                 type="button"
                 onClick={() => {
+                  cancelCropDrag();
                   setStageMode('pdf');
                   setCropRect(null);
                 }}
@@ -794,11 +1155,26 @@ export function BooksModule() {
           data-active="true"
           style={{ padding: '10px 14px' }}
         >
-          <div class="text-[12.5px] text-[var(--text-primary)]">
-            {tr(
-              'Drag over the chess diagram to align the 8×8 grid, then scan to FEN.',
-              'Arrastra sobre el diagrama para alinear la rejilla 8×8 y escanea a FEN.'
-            )}
+          <div class="flex flex-wrap items-center gap-2 text-[12.5px] text-[var(--text-primary)]">
+            <span>
+              {tr(
+                'Drag over the chess diagram to align the 8×8 grid (hold Shift for square), then scan to FEN.',
+                'Arrastra sobre el diagrama para alinear la rejilla 8×8 (Shift para cuadrado) y escanea a FEN.'
+              )}
+            </span>
+            <Show when={cropRect()}>
+              <button
+                type="button"
+                onClick={() => {
+                  cancelCropDrag();
+                  setCropRect(null);
+                }}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+              >
+                <X class="h-3 w-3" aria-hidden="true" />
+                <span>{tr('Clear', 'Limpiar')}</span>
+              </button>
+            </Show>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <DuPrettyChoice
@@ -834,7 +1210,7 @@ export function BooksModule() {
       <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
         {/* PDF / Clipboard Stage — flush with the chessboard on clean empty state */}
         <section
-          class="content-box surface-container-low items-center justify-center min-h-[520px] max-h-[700px] overflow-auto xl:col-span-7"
+          class="content-box surface-container-low items-center justify-center min-h-[460px] max-h-[700px] overflow-auto xl:col-span-7"
           style={{ padding: '16px' }}
         >
           <DuSkeletonReveal
@@ -899,53 +1275,25 @@ export function BooksModule() {
                     }
                   >
                     <Show when={pdfLoading()}>
-                      <div class="my-auto space-y-3 py-8">
+                      <div class="my-auto w-full max-w-md space-y-3 py-8">
                         <DuMatrixThinking label={tr('Opening PDF…', 'Abriendo PDF…')} />
                         <DuSkeletonReveal variant="lines" rows={4} />
                       </div>
                     </Show>
                     <div
-                      class={`relative inline-block select-none ${cropMode() ? 'cursor-crosshair' : ''}`}
+                      class={`relative inline-block select-none ${pdfLoading() ? 'hidden' : ''} ${
+                        cropMode() ? 'cursor-crosshair' : ''
+                      }`}
+                      style={{ 'touch-action': cropMode() ? 'none' : 'auto' }}
                       onPointerDown={onCropPointerDown}
                       onPointerMove={onCropPointerMove}
-                      onPointerUp={onCropPointerUp}
+                      onPointerUp={onCropPointerEnd}
+                      onPointerCancel={onCropPointerEnd}
                     >
                       <canvas ref={pdfCanvasEl} class="block max-w-full rounded-[10px] shadow-sm" />
 
                       <Show when={cropMode() && cropBoxStyle()}>
-                        {(st) => (
-                          <div
-                            class="pointer-events-none absolute border-2"
-                            style={{
-                              ...st(),
-                              'border-color': 'var(--accent)',
-                              background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
-                            }}
-                          >
-                            <For each={GRID_LINES}>
-                              {(idx) => (
-                                <>
-                                  <div
-                                    class="absolute inset-y-0"
-                                    style={{
-                                      left: `${(idx / 8) * 100}%`,
-                                      'border-left': '1px solid var(--accent)',
-                                      opacity: 0.7,
-                                    }}
-                                  />
-                                  <div
-                                    class="absolute inset-x-0"
-                                    style={{
-                                      top: `${(idx / 8) * 100}%`,
-                                      'border-top': '1px solid var(--accent)',
-                                      opacity: 0.7,
-                                    }}
-                                  />
-                                </>
-                              )}
-                            </For>
-                          </div>
-                        )}
+                        {(st) => <CropGridOverlay style={st()} dragging={dragging()} />}
                       </Show>
                     </div>
                   </Show>
@@ -954,45 +1302,15 @@ export function BooksModule() {
             >
               <div
                 class={`relative inline-block select-none ${cropMode() ? 'cursor-crosshair' : ''}`}
+                style={{ 'touch-action': cropMode() ? 'none' : 'auto' }}
                 onPointerDown={onCropPointerDown}
                 onPointerMove={onCropPointerMove}
-                onPointerUp={onCropPointerUp}
+                onPointerUp={onCropPointerEnd}
+                onPointerCancel={onCropPointerEnd}
               >
                 <canvas ref={pasteCanvasEl} class="block max-w-full rounded-[10px] shadow-sm" />
                 <Show when={cropBoxStyle()}>
-                  {(st) => (
-                    <div
-                      class="pointer-events-none absolute border-2"
-                      style={{
-                        ...st(),
-                        'border-color': 'var(--accent)',
-                        background: 'color-mix(in oklab, var(--accent) 12%, transparent)',
-                      }}
-                    >
-                      <For each={GRID_LINES}>
-                        {(idx) => (
-                          <>
-                            <div
-                              class="absolute inset-y-0"
-                              style={{
-                                left: `${(idx / 8) * 100}%`,
-                                'border-left': '1px solid var(--accent)',
-                                opacity: 0.75,
-                              }}
-                            />
-                            <div
-                              class="absolute inset-x-0"
-                              style={{
-                                top: `${(idx / 8) * 100}%`,
-                                'border-top': '1px solid var(--accent)',
-                                opacity: 0.75,
-                              }}
-                            />
-                          </>
-                        )}
-                      </For>
-                    </div>
-                  )}
+                  {(st) => <CropGridOverlay style={st()} dragging={dragging()} />}
                 </Show>
               </div>
             </Show>
@@ -1073,10 +1391,14 @@ export function BooksModule() {
                     summary={tr('Low-confidence squares (<85%)', 'Casillas <85% (amarillo)')}
                     badge={vr().lowConfidenceSquares?.length}
                   >
-                    <div class="pt-1 text-[12px] tabular-nums text-[var(--text-secondary)]">
-                      {(vr().lowConfidenceSquares ?? [])
-                        .map((s) => `${s.square} (${Math.round(s.confidence * 100)}%)`)
-                        .join(' · ')}
+                    <div class="flex flex-wrap gap-1.5 pt-1.5">
+                      <For each={vr().lowConfidenceSquares ?? []}>
+                        {(sq) => (
+                          <DuBadge tone="warning" size="xs" variant="tag" mono>
+                            {sq.square} · {Math.round(sq.confidence * 100)}%
+                          </DuBadge>
+                        )}
+                      </For>
                     </div>
                   </DuPrettyDetails>
                 </Show>
@@ -1107,21 +1429,15 @@ export function BooksModule() {
               onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
               class="dc-tool-btn dc-tool-btn--tonal"
             >
-              {tr('Flip', 'Voltear')}
+              <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr('Flip', 'Voltear')}</span>
             </button>
             <DuIconSwapButton
               label="FEN"
               swappedLabel={tr('Copied', 'Copiado')}
               icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
               class="dc-tool-btn dc-tool-btn--tonal"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard?.writeText(fen());
-                  showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
-                } catch {
-                  showToast(tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'), 'info');
-                }
-              }}
+              onClick={copyBoardFen}
             />
             <button
               type="button"
@@ -1191,6 +1507,7 @@ export function BooksModule() {
                   aria-label={tr('Bookmark label', 'Etiqueta del marcador')}
                   value={bmLabel()}
                   onInput={(e) => setBmLabel(e.currentTarget.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && void saveBookmark()}
                   placeholder={`${tr('Label (e.g. Ch. 3 · p.', 'Etiqueta (ej. Cap. 3 · Pág.')} ${pageNum()})…`}
                   class="style-2 min-w-0 flex-1"
                   style={{ 'min-block-size': '30px', padding: '4px 10px' }}
@@ -1210,56 +1527,66 @@ export function BooksModule() {
                 aria-label={tr('Bookmark note', 'Nota del marcador')}
                 value={bmNote()}
                 onInput={(e) => setBmNote(e.currentTarget.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void saveBookmark()}
                 placeholder={tr('Optional note…', 'Nota personal opcional…')}
                 class="style-2 full-width"
                 style={{ 'min-block-size': '30px', padding: '4px 10px' }}
               />
-              <div class="max-h-40 overflow-y-auto space-y-1">
-                <For each={bookmarks()}>
-                  {(bm, idx) => (
-                    <div
-                      class="dc-row-card flex items-center justify-between gap-2"
-                      style={{
-                        padding: '6px 10px',
-                        ...(idx() > 3
-                          ? {
-                              'content-visibility': 'auto',
-                              'contain-intrinsic-size': 'auto 44px',
-                            }
-                          : {}),
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStageMode('pdf');
-                          setPageNum(bm.page);
-                          if (bm.fen) setFen(bm.fen);
+              <Show
+                when={bookmarks().length > 0}
+                fallback={
+                  <p class="text-[11.5px] text-[var(--text-muted)] m-0">
+                    {tr(
+                      'Save key pages and scanned FENs for instant return.',
+                      'Guarda páginas clave y FENs escaneadas para volver al instante.'
+                    )}
+                  </p>
+                }
+              >
+                <div class="max-h-40 overflow-y-auto space-y-1">
+                  <For each={bookmarks()}>
+                    {(bm, idx) => (
+                      <div
+                        class="dc-row-card flex items-center justify-between gap-2"
+                        style={{
+                          padding: '6px 10px',
+                          ...(idx() > 3
+                            ? {
+                                'content-visibility': 'auto',
+                                'contain-intrinsic-size': 'auto 44px',
+                              }
+                            : {}),
                         }}
-                        class="min-w-0 flex-1 text-left bg-transparent border-0 p-0.5 cursor-pointer"
                       >
-                        <div class="text-[12.5px] font-medium text-[var(--text-primary)] truncate tabular-nums">
-                          {tr('p.', 'Pág.')} {bm.page} · {bm.label}
-                        </div>
-                        <Show when={bm.note}>
-                          <div class="text-[11.5px] text-[var(--text-muted)] truncate">{bm.note}</div>
-                        </Show>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await api.delete(`/api/books/bookmarks/${bm.id}`);
-                          setBookmarks((list) => list.filter((x) => x.id !== bm.id));
-                        }}
-                        class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
-                        aria-label={tr('Delete bookmark', 'Eliminar marcador')}
-                      >
-                        <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  )}
-                </For>
-              </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStageMode('pdf');
+                            setPageNum(bm.page);
+                            if (bm.fen) setFen(bm.fen);
+                          }}
+                          class="min-w-0 flex-1 text-left bg-transparent border-0 p-0.5 cursor-pointer"
+                        >
+                          <div class="text-[12.5px] font-medium text-[var(--text-primary)] truncate tabular-nums">
+                            {tr('p.', 'Pág.')} {bm.page} · {bm.label}
+                          </div>
+                          <Show when={bm.note}>
+                            <div class="text-[11.5px] text-[var(--text-muted)] truncate">{bm.note}</div>
+                          </Show>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteBookmark(bm.id)}
+                          class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
+                          aria-label={tr('Delete bookmark', 'Eliminar marcador')}
+                        >
+                          <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
             </section>
           </Show>
         </div>
@@ -1300,15 +1627,7 @@ export function BooksModule() {
                   label={tr('Hold to delete', 'Mantén para eliminar')}
                   confirmedLabel={tr('Deleted', 'Eliminado')}
                   icon={() => <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />}
-                  onConfirm={() => {
-                    const id = target().book.id;
-                    setPendingDeleteBook(null);
-                    void api.delete(`/api/books/${id}`).then(async () => {
-                      setSelectedBook(null);
-                      await loadBooks();
-                      showToast(tr('Book deleted.', 'Libro eliminado.'), 'info');
-                    });
-                  }}
+                  onConfirm={() => void confirmDeleteBook(target().book.id)}
                 />
               </div>
             </div>

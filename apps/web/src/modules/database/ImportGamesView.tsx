@@ -1,10 +1,12 @@
-import { Download, Plus } from 'lucide-solid';
-import { createSignal, onCleanup, onMount } from 'solid-js';
+import { ArrowRight, Download, FileUp, Plus, X } from 'lucide-solid';
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import {
   DuAsyncButton,
   DuBadge,
   DuMagneticSlider,
-  DuSwitch,
+  DuPrettyChoice,
+  DuRollingNumber,
+  type PrettyChoiceOption,
   triggerErrorShake,
   triggerSpringPop,
 } from '../../components/devand/DevandPrimitives';
@@ -16,17 +18,34 @@ export interface ImportGamesViewProps {
   onImported: (switchToGames?: boolean) => void;
 }
 
+type SyncPlatform = 'lichess' | 'chesscom';
+type ImportScope = 'self' | 'opponent';
+
+interface SyncSummary {
+  platform: SyncPlatform;
+  username: string;
+  imported: number;
+  skipped: number;
+  total: number;
+}
+
 export function ImportGamesView(props: ImportGamesViewProps) {
   let disposed = false;
-  let lichessInputEl: HTMLInputElement | undefined;
-  let chesscomInputEl: HTMLInputElement | undefined;
+  let userInputEl: HTMLInputElement | undefined;
+  let syncActionWrapEl: HTMLDivElement | undefined;
   let pgnTextEl: HTMLTextAreaElement | undefined;
+  let pgnFileInputEl: HTMLInputElement | undefined;
   let syncSectionEl: HTMLElement | undefined;
 
+  let lichessTouched = false;
+  let chesscomTouched = false;
+
+  const [platform, setPlatform] = createSignal<SyncPlatform>('lichess');
+  const [importScope, setImportScope] = createSignal<ImportScope>('self');
   const [lichessUser, setLichessUser] = createSignal(profile()?.lichessUsername ?? '');
   const [chesscomUser, setChesscomUser] = createSignal(profile()?.chesscomUsername ?? '');
   const [maxGames, setMaxGames] = createSignal(30);
-  const [asOpponent, setAsOpponent] = createSignal(false);
+  const [lastSync, setLastSync] = createSignal<SyncSummary | null>(null);
   const [pgnText, setPgnText] = createSignal('');
 
   onMount(() => {
@@ -35,73 +54,122 @@ export function ImportGamesView(props: ImportGamesViewProps) {
     });
   });
 
-  const syncLichess = async (): Promise<boolean> => {
-    if (!lichessUser().trim()) {
-      triggerErrorShake(lichessInputEl);
-      lichessInputEl?.focus();
+  // Sync saved handles cleanly if profile finishes loading after mount
+  createEffect(() => {
+    const p = profile();
+    if (!p) return;
+    if (!lichessTouched && p.lichessUsername && !lichessUser()) {
+      setLichessUser(p.lichessUsername);
+    }
+    if (!chesscomTouched && p.chesscomUsername && !chesscomUser()) {
+      setChesscomUser(p.chesscomUsername);
+    }
+  });
+
+  const platformOptions = createMemo<readonly PrettyChoiceOption<SyncPlatform>[]>(() => [
+    { id: 'lichess', label: 'Lichess' },
+    { id: 'chesscom', label: 'Chess.com' },
+  ]);
+
+  const scopeOptions = createMemo<readonly PrettyChoiceOption<ImportScope>[]>(() => [
+    { id: 'self', label: tr('My games', 'Mis partidas') },
+    { id: 'opponent', label: tr('Opponent prep', 'Preparación rival') },
+  ]);
+
+  const activeUsername = () => (platform() === 'lichess' ? lichessUser() : chesscomUser());
+  const setActiveUsername = (val: string) => {
+    if (platform() === 'lichess') {
+      lichessTouched = true;
+      setLichessUser(val);
+    } else {
+      chesscomTouched = true;
+      setChesscomUser(val);
+    }
+  };
+
+  const pgnLineCount = createMemo(() => {
+    const text = pgnText().trim();
+    if (!text) return 0;
+    return text.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+  });
+
+  const syncSelectedPlatform = async (): Promise<boolean> => {
+    const targetPlatform = platform();
+    const username = activeUsername().trim();
+    if (!username) {
+      triggerErrorShake(userInputEl);
+      userInputEl?.focus();
       return false;
     }
+
+    const endpoint = targetPlatform === 'lichess' ? '/api/games/sync/lichess' : '/api/games/sync/chesscom';
+    const platformName = targetPlatform === 'lichess' ? 'Lichess' : 'Chess.com';
+
     try {
-      const res = await api.post<{ imported: number; total?: number; totalFetched?: number }>(
-        '/api/games/sync/lichess',
-        {
-          username: lichessUser().trim(),
-          max: maxGames(),
-          tagAsOpponent: asOpponent(),
-        }
-      );
+      const res = await api.post<{
+        imported: number;
+        skipped?: number;
+        total?: number;
+        totalFetched?: number;
+      }>(endpoint, {
+        username,
+        max: maxGames(),
+        tagAsOpponent: importScope() === 'opponent',
+      });
       if (disposed) return false;
+
+      const total = res.total ?? res.totalFetched ?? res.imported;
+      const skipped = res.skipped ?? Math.max(0, total - res.imported);
+      setLastSync({
+        platform: targetPlatform,
+        username,
+        imported: res.imported,
+        skipped,
+        total,
+      });
       triggerSpringPop(syncSectionEl);
       showToast(
         tr(
-          `Lichess: imported ${res.imported} new games.`,
-          `Lichess: ${res.imported} partidas nuevas importadas.`
+          `${platformName}: imported ${res.imported} new games.`,
+          `${platformName}: ${res.imported} partidas nuevas importadas.`
         ),
         'ok'
       );
       props.onImported(false);
       return true;
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : tr('Lichess sync failed.', 'Error sincronizando Lichess.'),
-        'err'
-      );
+      if (!disposed) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : tr(`${platformName} sync failed.`, `Error sincronizando ${platformName}.`),
+          'err'
+        );
+      }
       return false;
     }
   };
 
-  const syncChesscom = async (): Promise<boolean> => {
-    if (!chesscomUser().trim()) {
-      triggerErrorShake(chesscomInputEl);
-      chesscomInputEl?.focus();
-      return false;
-    }
+  const triggerSyncButton = () => {
+    syncActionWrapEl?.querySelector<HTMLButtonElement>('button')?.click();
+  };
+
+  const handlePgnFile = async (e: Event) => {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
     try {
-      const res = await api.post<{ imported: number; total?: number; totalFetched?: number }>(
-        '/api/games/sync/chesscom',
-        {
-          username: chesscomUser().trim(),
-          max: maxGames(),
-          tagAsOpponent: asOpponent(),
-        }
-      );
-      if (disposed) return false;
-      triggerSpringPop(syncSectionEl);
-      showToast(
-        tr(
-          `Chess.com: imported ${res.imported} new games.`,
-          `Chess.com: ${res.imported} partidas nuevas importadas.`
-        ),
-        'ok'
-      );
-      props.onImported(false);
-      return true;
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : tr('Chess.com sync failed.', 'Error sincronizando Chess.com.'),
-        'err'
-      );
-      return false;
+      const content = await file.text();
+      if (!disposed) {
+        setPgnText(content.trim());
+        pgnTextEl?.focus();
+      }
+    } catch {
+      if (!disposed) {
+        showToast(tr('Could not read PGN file.', 'No se pudo leer el archivo PGN.'), 'err');
+      }
+    } finally {
+      input.value = '';
     }
   };
 
@@ -113,15 +181,18 @@ export function ImportGamesView(props: ImportGamesViewProps) {
     }
     try {
       await api.post('/api/games', { source: 'pgn', pgn: pgnText().trim() });
+      if (disposed) return false;
       setPgnText('');
       showToast(tr('PGN saved to local library.', 'Partida PGN guardada.'), 'ok');
       props.onImported(true);
       return true;
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : tr('Could not import PGN.', 'Error importando PGN.'),
-        'err'
-      );
+      if (!disposed) {
+        showToast(
+          err instanceof Error ? err.message : tr('Could not import PGN.', 'Error importando PGN.'),
+          'err'
+        );
+      }
       return false;
     }
   };
@@ -133,7 +204,7 @@ export function ImportGamesView(props: ImportGamesViewProps) {
         class="content-box surface-container-low"
         style={{ padding: '16px', gap: '14px' }}
       >
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
             {tr('Public Profile Sync', 'Sincronización directa')}
           </h3>
@@ -142,90 +213,145 @@ export function ImportGamesView(props: ImportGamesViewProps) {
           </DuBadge>
         </div>
 
-        <DuSwitch
-          checked={asOpponent()}
-          onChange={setAsOpponent}
-          label={tr('Tag imported games as opponent prep', 'Etiquetar como partidas de un rival')}
-        />
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="space-y-1">
+            <div class="text-[11px] font-medium text-[var(--text-muted)]">{tr('Platform', 'Plataforma')}</div>
+            <DuPrettyChoice
+              compact
+              ariaLabel={tr('Sync platform', 'Plataforma de sincronización')}
+              value={platform()}
+              onChange={setPlatform}
+              options={platformOptions()}
+            />
+          </div>
+
+          <div class="space-y-1">
+            <div class="text-[11px] font-medium text-[var(--text-muted)]">
+              {tr('Save as', 'Guardar como')}
+            </div>
+            <DuPrettyChoice
+              compact
+              ariaLabel={tr('Import category', 'Categoría de importación')}
+              value={importScope()}
+              onChange={setImportScope}
+              options={scopeOptions()}
+            />
+          </div>
+        </div>
 
         <DuMagneticSlider
           label={tr('Recent games to fetch', 'Partidas recientes a importar')}
           value={maxGames()}
-          min={10}
-          max={100}
-          step={10}
-          snapPoints={[10, 30, 50, 100]}
+          min={5}
+          max={50}
+          step={5}
+          snapPoints={[10, 20, 30, 50]}
           unit={tr('games', 'partidas')}
           onChange={setMaxGames}
         />
 
         <div class="space-y-1.5">
-          <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="sync-lichess">
-            Lichess.org
+          <label
+            class="block text-[11.5px] font-medium text-[var(--text-secondary)]"
+            for="sync-platform-user"
+          >
+            {platform() === 'lichess' ? 'Lichess.org' : 'Chess.com'}
           </label>
           <div class="flex flex-wrap items-center gap-2">
             <input
-              ref={lichessInputEl}
-              id="sync-lichess"
+              ref={userInputEl}
+              id="sync-platform-user"
               type="text"
               autocomplete="off"
               spellcheck={false}
-              value={lichessUser()}
-              onInput={(e) => setLichessUser(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void syncLichess()}
-              placeholder={tr('Lichess username…', 'Usuario en Lichess…')}
+              value={activeUsername()}
+              onInput={(e) => setActiveUsername(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  triggerSyncButton();
+                }
+              }}
+              placeholder={
+                platform() === 'lichess'
+                  ? tr('Lichess username…', 'Usuario en Lichess…')
+                  : tr('Chess.com username…', 'Usuario en Chess.com…')
+              }
               class="style-2 min-w-[160px] flex-1"
             />
-            <DuAsyncButton
-              compact
-              label={tr(`Import ${maxGames()}`, `Importar ${maxGames()}`)}
-              loadingLabel={tr('Syncing…', 'Sincronizando…')}
-              successLabel={tr('Synced', 'Listo')}
-              icon={() => <Download class="h-3.5 w-3.5" aria-hidden="true" />}
-              onAction={syncLichess}
-              class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
-            />
+            <div ref={syncActionWrapEl} class="inline-flex">
+              <DuAsyncButton
+                compact
+                label={tr(`Import ${maxGames()}`, `Importar ${maxGames()}`)}
+                loadingLabel={tr('Syncing…', 'Sincronizando…')}
+                successLabel={tr('Synced', 'Listo')}
+                icon={() => <Download class="h-3.5 w-3.5" aria-hidden="true" />}
+                onAction={syncSelectedPlatform}
+                class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
+              />
+            </div>
           </div>
         </div>
 
-        <div class="space-y-1.5">
-          <label class="block text-[11.5px] font-medium text-[var(--text-secondary)]" for="sync-chesscom">
-            Chess.com
-          </label>
-          <div class="flex flex-wrap items-center gap-2">
-            <input
-              ref={chesscomInputEl}
-              id="sync-chesscom"
-              type="text"
-              autocomplete="off"
-              spellcheck={false}
-              value={chesscomUser()}
-              onInput={(e) => setChesscomUser(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void syncChesscom()}
-              placeholder={tr('Chess.com username…', 'Usuario en Chess.com…')}
-              class="style-2 min-w-[160px] flex-1"
-            />
-            <DuAsyncButton
-              compact
-              label={tr(`Import ${maxGames()}`, `Importar ${maxGames()}`)}
-              loadingLabel={tr('Syncing…', 'Sincronizando…')}
-              successLabel={tr('Synced', 'Listo')}
-              icon={() => <Download class="h-3.5 w-3.5" aria-hidden="true" />}
-              onAction={syncChesscom}
-              class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
-            />
-          </div>
-        </div>
+        <Show when={lastSync()}>
+          {(summary) => (
+            <div class="dc-row-card flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <div class="flex flex-wrap items-center gap-2 tabular-nums">
+                <DuBadge tone="success" size="xs" mono>
+                  +<DuRollingNumber value={summary().imported} /> {tr('new', 'nuevas')}
+                </DuBadge>
+                <span class="text-[var(--text-secondary)]">
+                  {summary().username} · <DuRollingNumber value={summary().skipped} />{' '}
+                  {tr('already saved', 'ya guardadas')}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => props.onImported(true)}
+                class="dc-tool-btn dc-tool-btn--compact"
+              >
+                <span>{tr('View games', 'Ver partidas')}</span>
+                <ArrowRight class="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </Show>
       </section>
 
       <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <label class="block text-[14px] font-semibold text-[var(--text-primary)]" for="db-manual-pgn">
             {tr('Paste PGN', 'Pegar PGN')}
           </label>
-          <DuBadge tone="neutral" size="xs" mono>
-            PGN
-          </DuBadge>
+          <div class="flex items-center gap-1.5">
+            <Show
+              when={pgnLineCount() > 0}
+              fallback={
+                <DuBadge tone="neutral" size="xs" mono>
+                  PGN
+                </DuBadge>
+              }
+            >
+              <DuBadge tone="primary" size="xs" mono>
+                <DuRollingNumber value={pgnLineCount()} /> {tr('lines', 'líneas')}
+              </DuBadge>
+            </Show>
+            <input
+              ref={pgnFileInputEl}
+              type="file"
+              accept=".pgn,.txt"
+              class="hidden"
+              onChange={(e) => void handlePgnFile(e)}
+            />
+            <button
+              type="button"
+              onClick={() => pgnFileInputEl?.click()}
+              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+            >
+              <FileUp class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr('Load .pgn', 'Cargar .pgn')}</span>
+            </button>
+          </div>
         </div>
         <textarea
           ref={pgnTextEl}
@@ -238,7 +364,7 @@ export function ImportGamesView(props: ImportGamesViewProps) {
           class="style-2 full-width resize-y"
           style={{ 'font-family': 'var(--app-mono-font)' }}
         />
-        <div class="flex">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <DuAsyncButton
             compact
             label={tr('Save PGN to Library', 'Guardar PGN en biblioteca')}
@@ -248,6 +374,17 @@ export function ImportGamesView(props: ImportGamesViewProps) {
             onAction={importPgn}
             class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
           />
+          <Show when={pgnText().trim().length > 0}>
+            <button
+              type="button"
+              onClick={() => setPgnText('')}
+              class="dc-tool-btn dc-tool-btn--compact"
+              aria-label={tr('Clear PGN text', 'Limpiar texto PGN')}
+            >
+              <X class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tr('Clear', 'Limpiar')}</span>
+            </button>
+          </Show>
         </div>
       </section>
     </div>

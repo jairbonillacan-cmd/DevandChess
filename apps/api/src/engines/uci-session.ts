@@ -37,9 +37,37 @@ export interface UciSearchOptions {
 
 type RawMultiPVLine = Omit<MultiPVLine, 'pvSan'>;
 
+const UCI_MOVE_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+const LC0_FORBIDDEN_OPTIONS = new Set(['hash', 'uci_limitstrength', 'uci_elo', 'skill level']);
+
+function hasMultiPvLineChanged(prev: RawMultiPVLine | undefined, next: RawMultiPVLine): boolean {
+  if (!prev) return true;
+  if (prev.depth !== next.depth || prev.scoreCp !== next.scoreCp || prev.scoreMate !== next.scoreMate) {
+    return true;
+  }
+  if (prev.wdl || next.wdl) {
+    if (
+      !prev.wdl ||
+      !next.wdl ||
+      prev.wdl[0] !== next.wdl[0] ||
+      prev.wdl[1] !== next.wdl[1] ||
+      prev.wdl[2] !== next.wdl[2]
+    ) {
+      return true;
+    }
+  }
+  if (prev.pvUci.length !== next.pvUci.length) return true;
+  for (let i = 0; i < prev.pvUci.length; i++) {
+    if (prev.pvUci[i] !== next.pvUci[i]) return true;
+  }
+  return false;
+}
+
 function parseUciInfoLine(line: string, isBlackToMove: boolean): RawMultiPVLine | null {
   if (!line.startsWith('info ')) return null;
   if (line.includes(' string ')) return null;
+  // Fast-reject currmove / hashfull / nps-only info lines without allocating token arrays
+  if (!line.includes(' score ') && !line.includes(' pv ')) return null;
 
   const tokens = line.trim().split(/\s+/);
   let multipv = 1;
@@ -50,7 +78,7 @@ function parseUciInfoLine(line: string, isBlackToMove: boolean): RawMultiPVLine 
   let scoreCp: number | undefined;
   let scoreMate: number | undefined;
   let wdl: [number, number, number] | undefined;
-  let pvUci: string[] = [];
+  const pvUci: string[] = [];
 
   for (let i = 1; i < tokens.length; i++) {
     const t = tokens[i];
@@ -77,7 +105,12 @@ function parseUciInfoLine(line: string, isBlackToMove: boolean): RawMultiPVLine 
         wdl = [w, d, l];
       }
     } else if (t === 'pv') {
-      pvUci = tokens.slice(i + 1).filter((m) => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(m));
+      for (let j = i + 1; j < tokens.length && pvUci.length < 14; j++) {
+        const mv = tokens[j];
+        if (UCI_MOVE_RE.test(mv)) {
+          pvUci.push(mv);
+        }
+      }
       break;
     }
   }
@@ -102,7 +135,7 @@ function parseUciInfoLine(line: string, isBlackToMove: boolean): RawMultiPVLine 
     scoreCp,
     scoreMate,
     wdl,
-    pvUci: pvUci.slice(0, 14),
+    pvUci,
   };
 }
 
@@ -128,6 +161,7 @@ export class UciSession {
   private currentSkillLevel = 20;
   private supportedOptions = new Set<string>();
   private lineListeners = new Set<(line: string) => void>();
+  private waiterCancels = new Set<(err: Error) => void>();
   private activeSearchCancel: (() => void) | null = null;
   private searchQueue: Promise<unknown> = Promise.resolve();
 
@@ -168,45 +202,95 @@ export class UciSession {
   }
 
   isRunning(): boolean {
-    return Boolean(this.proc && !this.proc.killed && this.started);
+    return Boolean(this.proc && !this.proc.killed && this.proc.exitCode === null && this.started);
+  }
+
+  isDirty(): boolean {
+    return this.dirty;
+  }
+
+  private cancelWaiters(reason: Error): void {
+    if (this.waiterCancels.size === 0) return;
+    const cancels = [...this.waiterCancels];
+    this.waiterCancels.clear();
+    for (const cancel of cancels) {
+      cancel(reason);
+    }
   }
 
   private send(cmd: string): void {
-    if (this.proc && !this.proc.killed && this.proc.stdin.writable) {
-      this.proc.stdin.write(`${cmd}\n`);
+    if (this.proc && !this.proc.killed && this.proc.exitCode === null && this.proc.stdin.writable) {
+      try {
+        this.proc.stdin.write(`${cmd}\n`);
+      } catch {
+        // ignore broken pipe race during shutdown
+      }
     }
   }
 
   private waitForToken(predicate: (line: string) => boolean, timeoutMs = 15000): Promise<string> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      if (!this.proc || this.proc.killed || this.proc.exitCode !== null) {
+        reject(new Error(`UCI process ${this.engineName} is not running`));
+        return;
+      }
+
+      let done = false;
+      const cleanup = () => {
+        clearTimeout(timer);
         this.lineListeners.delete(onLine);
+        this.waiterCancels.delete(onCancel);
+      };
+
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        cleanup();
         reject(new Error(`UCI timeout waiting for ${this.engineName} (${timeoutMs}ms)`));
       }, timeoutMs);
+      timer.unref?.();
+
+      const onCancel = (err: Error) => {
+        if (done) return;
+        done = true;
+        cleanup();
+        reject(err);
+      };
 
       const onLine = (line: string) => {
+        if (done) return;
         if (predicate(line)) {
-          clearTimeout(timer);
-          this.lineListeners.delete(onLine);
+          done = true;
+          cleanup();
           resolve(line);
         }
       };
+
       this.lineListeners.add(onLine);
+      this.waiterCancels.add(onCancel);
     });
   }
 
   private setOptionIfSupported(name: string, value: string | number | boolean): void {
     const key = name.toLowerCase();
     // Strict hardware & protocol rule: NEVER send Stockfish-only options to Lc0!
-    if (
-      this.kind === 'lc0' &&
-      (key === 'hash' || key === 'uci_limitstrength' || key === 'uci_elo' || key === 'skill level')
-    ) {
+    if (this.kind === 'lc0' && LC0_FORBIDDEN_OPTIONS.has(key)) {
       return;
     }
     if (this.supportedOptions.size === 0 || this.supportedOptions.has(key)) {
       this.send(`setoption name ${name} value ${value}`);
     }
+  }
+
+  async syncReady(): Promise<void> {
+    if (!this.isRunning() || !this.dirty) return;
+    await this.runSerialized(async () => {
+      if (!this.isRunning() || !this.dirty) return;
+      const ready = this.waitForToken((l) => l === 'readyok', 10000);
+      this.send('isready');
+      await ready;
+      this.dirty = false;
+    });
   }
 
   async start(): Promise<void> {
@@ -249,6 +333,11 @@ export class UciSession {
     this.currentElo = null;
     this.currentSkillLevel = 20;
 
+    // Prevent EPIPE exceptions on shutdown and stderr pipe backpressure deadlocks (especially Lc0 DirectML)
+    child.stdin.on('error', () => {});
+    child.stderr.on('error', () => {});
+    child.stderr.resume();
+
     const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     this.rl = rl;
     rl.on('line', (raw) => {
@@ -267,40 +356,67 @@ export class UciSession {
       }
     });
 
-    child.on('exit', () => {
-      if (this.proc === child) {
-        this.started = false;
-        this.searching = false;
-        this.dirty = false;
-        this.proc = null;
+    const handleTermination = (reason: Error) => {
+      if (this.proc !== child) return;
+      this.started = false;
+      this.searching = false;
+      this.dirty = false;
+      this.proc = null;
+      if (this.rl === rl) {
+        rl.removeAllListeners();
+        rl.close();
+        this.rl = null;
       }
+      const activeCancel = this.activeSearchCancel;
+      this.activeSearchCancel = null;
+      if (activeCancel) {
+        activeCancel();
+      }
+      this.cancelWaiters(reason);
+    };
+
+    child.on('error', (err) => {
+      handleTermination(err instanceof Error ? err : new Error(String(err)));
     });
 
-    const uciOkPromise = this.waitForToken((l) => l === 'uciok', 20000);
-    this.send('uci');
-    await uciOkPromise;
+    child.on('exit', (code, signal) => {
+      handleTermination(
+        new Error(
+          `UCI process ${this.engineName} exited (code=${code ?? 'null'}, signal=${signal ?? 'none'})`
+        )
+      );
+    });
 
-    // Apply profile-specific safe UCI options
-    if (this.kind === 'stockfish') {
-      this.setOptionIfSupported('Threads', this.threads);
-      this.setOptionIfSupported('Hash', this.hashMb);
-      this.setOptionIfSupported('UCI_ShowWDL', 'true');
-      this.setOptionIfSupported('MultiPV', this.multiPv);
-    } else if (this.kind === 'lc0') {
-      this.setOptionIfSupported('Threads', this.threads);
-      this.setOptionIfSupported('MultiPV', this.multiPv);
-      this.setOptionIfSupported('UCI_ShowWDL', 'true');
-    } else {
-      this.setOptionIfSupported('Threads', this.threads);
-      this.setOptionIfSupported('Hash', this.hashMb);
-      this.setOptionIfSupported('MultiPV', this.multiPv);
+    try {
+      const uciOkPromise = this.waitForToken((l) => l === 'uciok', 20000);
+      this.send('uci');
+      await uciOkPromise;
+
+      // Apply profile-specific safe UCI options
+      if (this.kind === 'stockfish') {
+        this.setOptionIfSupported('Threads', this.threads);
+        this.setOptionIfSupported('Hash', this.hashMb);
+        this.setOptionIfSupported('UCI_ShowWDL', 'true');
+        this.setOptionIfSupported('MultiPV', this.multiPv);
+      } else if (this.kind === 'lc0') {
+        this.setOptionIfSupported('Threads', this.threads);
+        this.setOptionIfSupported('MultiPV', this.multiPv);
+        this.setOptionIfSupported('UCI_ShowWDL', 'true');
+      } else {
+        this.setOptionIfSupported('Threads', this.threads);
+        this.setOptionIfSupported('Hash', this.hashMb);
+        this.setOptionIfSupported('MultiPV', this.multiPv);
+      }
+
+      const readyPromise = this.waitForToken((l) => l === 'readyok', 20000);
+      this.send('isready');
+      await readyPromise;
+      this.started = true;
+      this.dirty = false;
+    } catch (err) {
+      await this.quit().catch(() => {});
+      throw err;
     }
-
-    const readyPromise = this.waitForToken((l) => l === 'readyok', 20000);
-    this.send('isready');
-    await readyPromise;
-    this.started = true;
-    this.dirty = false;
   }
 
   stop(): void {
@@ -411,7 +527,7 @@ export class UciSession {
       let latestNps = 0;
       let lastEmitTs = 0;
       let emitTimer: ReturnType<typeof setTimeout> | null = null;
-      const throttleMs = this.kind === 'lc0' ? 90 : 75;
+      const throttleMs = this.kind === 'lc0' ? 60 : 50;
 
       const resolvePvSan = (pvUci: string[]): string[] => {
         if (pvUci.length === 0) return [];
@@ -465,6 +581,7 @@ export class UciSession {
           this.send('stop');
           resolve(buildEval());
         }, timeoutMs);
+        timer.unref?.();
 
         const finish = (bestMove?: string, interrupted = false) => {
           if (settled) return;
@@ -515,11 +632,18 @@ export class UciSession {
               if (parsed.pvUci.length > 0 && resolvePvSan(parsed.pvUci).length === 0) {
                 return;
               }
+              const prev = lineMap.get(parsed.multipv);
+              if (parsed.pvUci.length === 0 && prev && prev.pvUci.length > 0) {
+                parsed.pvUci = prev.pvUci;
+              }
+              const changed = hasMultiPvLineChanged(prev, parsed);
               lineMap.set(parsed.multipv, parsed);
               if (parsed.depth > bestDepth) bestDepth = parsed.depth;
               if (parsed.nodes) latestNodes = parsed.nodes;
               if (parsed.nps) latestNps = parsed.nps;
-              scheduleUpdate();
+              if (changed) {
+                scheduleUpdate();
+              }
             }
           } else if (line.startsWith('bestmove ')) {
             const bestMove = line.split(/\s+/)[1];
@@ -598,6 +722,8 @@ export class UciSession {
     this.dirty = false;
     this.proc = null;
 
+    this.cancelWaiters(new Error(`UCI session ${this.engineName} closed`));
+
     if (this.rl) {
       this.rl.removeAllListeners();
       this.rl.close();
@@ -605,7 +731,7 @@ export class UciSession {
     }
     this.lineListeners.clear();
 
-    if (!proc || proc.killed) return;
+    if (!proc || proc.killed || proc.exitCode !== null || proc.signalCode !== null) return;
 
     try {
       if (proc.stdin.writable) {
@@ -617,6 +743,10 @@ export class UciSession {
     }
 
     await new Promise<void>((resolve) => {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        resolve();
+        return;
+      }
       let done = false;
       const finish = () => {
         if (done) return;
@@ -625,12 +755,13 @@ export class UciSession {
       };
       const timer = setTimeout(() => {
         try {
-          if (!proc.killed) proc.kill('SIGKILL');
+          if (!proc.killed && proc.exitCode === null) proc.kill('SIGKILL');
         } catch {
           // ignore
         }
         finish();
-      }, 800);
+      }, 600);
+      timer.unref?.();
 
       proc.once('exit', () => {
         clearTimeout(timer);
@@ -668,6 +799,8 @@ export interface WarmUciSessionLike {
   start(): Promise<void>;
   stop(): void;
   quit(): Promise<void>;
+  isDirty?(): boolean;
+  syncReady?(): Promise<void>;
 }
 
 export function isWarmStockfishTestEnv(): boolean {
@@ -828,8 +961,15 @@ export class StockfishWarmPool<TSession extends WarmUciSessionLike = UciSession>
     }
     const key = buildStockfishPoolKey(resolved);
 
+    // Drop stale dead standby reference immediately
+    if (this.standby && !this.standby.isRunning()) {
+      this.standby = null;
+      this.standbyKey = '';
+      this.standbyBinary = null;
+    }
+
     // Fast path: standby is already hot & waiting at 0% idle CPU
-    if (this.standby?.isRunning() && this.standbyKey === key) {
+    if (this.standby && this.standbyKey === key) {
       const readySession = this.standby;
       this.standby = null;
       this.standbyKey = '';
@@ -872,6 +1012,11 @@ export class StockfishWarmPool<TSession extends WarmUciSessionLike = UciSession>
       this.standbyKey = buildStockfishPoolKey(resolved);
       this.standbyBinary = resolved.binaryPath;
       this.returns++;
+      // If the recycled session was interrupted mid-search, drain stop -> readyok in the
+      // background so the next acquire() skips isready completely on its critical path.
+      if (session.isDirty?.()) {
+        void session.syncReady?.().catch(() => {});
+      }
       return;
     }
 

@@ -3,17 +3,18 @@ import os from 'node:os';
 import {
   type EngineConfig,
   type EngineKind,
+  fenToEpd,
   type Lc0Status,
   type MaiaVariant,
   makeNullMoveFen,
 } from '@escaque/shared';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { getDb } from '../db/sqlite.js';
 import { maiaService } from '../engines/maia-service.js';
-import { stockfishWarmPool, UciSession } from '../engines/uci-session.js';
+import { stockfishWarmPool, UciSession, type WarmStockfishConfig } from '../engines/uci-session.js';
 import { findLc0Binary, findLc0Weights, findStockfishBinary } from '../paths.js';
 import { sendApiError } from '../utils/http.js';
-import { resolveDefaultStockfishConfig } from '../ws/engine-ws.js';
+import { invalidateEngineRowCache, resolveDefaultStockfishConfig } from '../ws/engine-ws.js';
 
 const BUILTIN_ENGINE_IDS = new Set(['stockfish-19', 'lc0-directml', 'maia3-local']);
 
@@ -29,8 +30,124 @@ interface ThreatResult {
   wdl?: [number, number, number];
 }
 
-const THREAT_CACHE_MAX = 128;
+interface ThreatInFlightEntry {
+  key: string;
+  waiters: number;
+  cancelled: boolean;
+  promise: Promise<ThreatResult>;
+}
+
+const THREAT_CACHE_MAX = 256;
+const THREAT_IDLE_MS = 45_000;
 const threatCache = new Map<string, ThreatResult>();
+const threatInFlight = new Map<string, ThreatInFlightEntry>();
+
+let threatSession: UciSession | null = null;
+let threatSessionBinary = '';
+let threatIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let threatQueue: Promise<unknown> = Promise.resolve();
+let activeThreatEntry: ThreatInFlightEntry | null = null;
+let pendingThreatCount = 0;
+
+function clearThreatIdleTimer(): void {
+  if (threatIdleTimer !== null) {
+    clearTimeout(threatIdleTimer);
+    threatIdleTimer = null;
+  }
+}
+
+function scheduleThreatIdleQuit(): void {
+  clearThreatIdleTimer();
+  if (!threatSession || pendingThreatCount > 0) return;
+  threatIdleTimer = setTimeout(() => {
+    threatIdleTimer = null;
+    if (pendingThreatCount === 0) {
+      void quitThreatSession();
+    }
+  }, THREAT_IDLE_MS);
+  threatIdleTimer.unref?.();
+}
+
+async function quitThreatSession(): Promise<void> {
+  clearThreatIdleTimer();
+  const current = threatSession;
+  threatSession = null;
+  threatSessionBinary = '';
+  if (current) {
+    await current.quit().catch(() => {});
+  }
+}
+
+function getThreatCache(key: string): ThreatResult | undefined {
+  const hit = threatCache.get(key);
+  if (!hit) return undefined;
+  threatCache.delete(key);
+  threatCache.set(key, hit);
+  return hit;
+}
+
+function setThreatCache(key: string, value: ThreatResult): void {
+  if (threatCache.has(key)) {
+    threatCache.delete(key);
+  } else if (threatCache.size >= THREAT_CACHE_MAX) {
+    const oldest = threatCache.keys().next().value;
+    if (oldest !== undefined) threatCache.delete(oldest);
+  }
+  threatCache.set(key, value);
+}
+
+export function clearThreatCache(): void {
+  threatCache.clear();
+}
+
+function getOrCreateThreatSession(): UciSession {
+  const binaryPath = resolveDefaultStockfishConfig().binaryPath || findStockfishBinary() || '';
+  if (threatSession && threatSessionBinary === binaryPath) {
+    return threatSession;
+  }
+  if (threatSession) {
+    const stale = threatSession;
+    threatSession = null;
+    void stale.quit().catch(() => {});
+  }
+  threatSessionBinary = binaryPath;
+  threatSession = new UciSession({
+    kind: 'stockfish',
+    binaryPath,
+    threads: 2,
+    hashMb: 64,
+    multiPv: 1,
+  });
+  return threatSession;
+}
+
+function watchRequestAbort(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  onAbort: () => void
+): { isAborted: () => boolean; cleanup: () => void } {
+  let aborted = Boolean(req.raw.aborted);
+  const triggerAbort = () => {
+    if (aborted) return;
+    aborted = true;
+    onAbort();
+  };
+  const onReplyClose = () => {
+    if (!reply.raw.writableEnded) {
+      triggerAbort();
+    }
+  };
+  reply.raw.once('close', onReplyClose);
+  req.raw.once('aborted', triggerAbort);
+
+  return {
+    isAborted: () => aborted,
+    cleanup: () => {
+      reply.raw.off('close', onReplyClose);
+      req.raw.off('aborted', triggerAbort);
+    },
+  };
+}
 
 function mapEngine(row: Record<string, unknown>): EngineConfig {
   const kind = String(row.kind) as EngineKind;
@@ -89,6 +206,10 @@ export function getLc0Status(): Lc0Status {
 }
 
 export async function registerEngineRoutes(app: FastifyInstance): Promise<void> {
+  app.addHook('onClose', async () => {
+    await quitThreatSession();
+  });
+
   app.get('/api/engines', async () => {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM engines ORDER BY is_default DESC, created_at ASC').all();
@@ -142,6 +263,7 @@ export async function registerEngineRoutes(app: FastifyInstance): Promise<void> 
       body.version ?? ''
     );
 
+    invalidateEngineRowCache();
     const row = db.prepare('SELECT * FROM engines WHERE id = ?').get(id)!;
     return mapEngine(row);
   });
@@ -199,9 +321,11 @@ export async function registerEngineRoutes(app: FastifyInstance): Promise<void> 
       db.prepare(`UPDATE engines SET ${sets.join(', ')} WHERE id = ?`).run(...vals, id);
     }
 
+    invalidateEngineRowCache();
     const updated = db.prepare('SELECT * FROM engines WHERE id = ?').get(id)!;
     const mapped = mapEngine(updated);
     if (mapped.kind === 'stockfish') {
+      void quitThreatSession();
       void stockfishWarmPool
         .invalidate()
         .then(() => stockfishWarmPool.warmUp(resolveDefaultStockfishConfig()));
@@ -221,6 +345,7 @@ export async function registerEngineRoutes(app: FastifyInstance): Promise<void> 
       );
     }
     db.prepare('DELETE FROM engines WHERE id = ?').run(id);
+    invalidateEngineRowCache();
     return { deleted: true };
   });
 
@@ -293,23 +418,44 @@ export async function registerEngineRoutes(app: FastifyInstance): Promise<void> 
     }
 
     const kind: 'stockfish' | 'lc0' | 'uci' = cfg && cfg.kind !== 'maia3' ? cfg.kind : 'stockfish';
-    const session = new UciSession({
-      kind,
-      binaryPath: cfg?.binaryPath,
-      weightsPath: cfg?.weightsPath,
-      backend: cfg?.backend,
-      threads: cfg?.threads ?? (kind === 'lc0' ? 2 : 4),
-      hashMb: kind === 'lc0' ? 0 : Math.min(256, cfg?.hashMb ?? 256),
-      multiPv: body.multiPv ?? cfg?.multiPv ?? (kind === 'lc0' ? 2 : 3),
-      nodesLimit: body.nodes ?? cfg?.nodesLimit ?? 800,
-      name: cfg?.name,
+    const targetMultiPv = body.multiPv ?? cfg?.multiPv ?? (kind === 'lc0' ? 2 : 3);
+    const warmCfg: WarmStockfishConfig | null =
+      kind === 'stockfish'
+        ? {
+            binaryPath: cfg?.binaryPath || findStockfishBinary() || '',
+            threads: cfg?.threads ?? 4,
+            hashMb: cfg?.hashMb ?? 512,
+            multiPv: targetMultiPv,
+            name: cfg?.name ?? 'Stockfish 19 NNUE',
+            backend: cfg?.backend ?? 'cpu-avx2',
+          }
+        : null;
+
+    const acquiredWarm = warmCfg ? await stockfishWarmPool.acquire(warmCfg) : null;
+    const session =
+      acquiredWarm ??
+      new UciSession({
+        kind,
+        binaryPath: warmCfg?.binaryPath ?? cfg?.binaryPath,
+        weightsPath: cfg?.weightsPath,
+        backend: warmCfg?.backend ?? cfg?.backend,
+        threads: warmCfg?.threads ?? cfg?.threads ?? (kind === 'lc0' ? 2 : 4),
+        hashMb: kind === 'lc0' ? 0 : (warmCfg?.hashMb ?? Math.min(256, cfg?.hashMb ?? 256)),
+        multiPv: targetMultiPv,
+        nodesLimit: body.nodes ?? cfg?.nodesLimit ?? 800,
+        name: warmCfg?.name ?? cfg?.name,
+      });
+
+    const abortWatcher = watchRequestAbort(req, reply, () => {
+      session.stop();
     });
 
     try {
       return await session.evaluate(body.fen, {
         depth: kind === 'lc0' ? undefined : (body.depth ?? 16),
         nodes: kind === 'lc0' ? (body.nodes ?? cfg?.nodesLimit ?? 800) : body.nodes,
-        multiPv: body.multiPv ?? cfg?.multiPv ?? (kind === 'lc0' ? 2 : 3),
+        multiPv: targetMultiPv,
+        shouldCancel: abortWatcher.isAborted,
       });
     } catch (err) {
       return sendApiError(
@@ -319,7 +465,12 @@ export async function registerEngineRoutes(app: FastifyInstance): Promise<void> 
         err instanceof Error ? err.message : 'Error evaluando posición.'
       );
     } finally {
-      await session.quit();
+      abortWatcher.cleanup();
+      if (warmCfg) {
+        await stockfishWarmPool.release(session, warmCfg);
+      } else {
+        await session.quit();
+      }
     }
   });
 
@@ -329,55 +480,158 @@ export async function registerEngineRoutes(app: FastifyInstance): Promise<void> 
       return sendApiError(reply, 400, 'INVALID_ARGS', 'fen is required.');
     }
 
-    const depth = Math.max(8, Math.min(16, Number(body.depth ?? 12)));
-    const cacheKey = `${depth}|${body.fen.trim()}`;
-    const cached = threatCache.get(cacheKey);
+    const trimmedFen = body.fen.trim();
+    const rawDepth = Number(body.depth ?? 12);
+    const depth = Math.max(8, Math.min(16, Number.isFinite(rawDepth) ? Math.round(rawDepth) : 12));
+    const epd = fenToEpd(trimmedFen);
+    const cacheKey = `${depth}|${epd || trimmedFen}`;
+
+    const cached = getThreatCache(cacheKey);
     if (cached) {
-      threatCache.delete(cacheKey);
-      threatCache.set(cacheKey, cached);
       return cached;
     }
 
-    const nullFen = makeNullMoveFen(body.fen);
+    const nullFen = makeNullMoveFen(trimmedFen);
     if (!nullFen) {
+      const noThreat: ThreatResult = {
+        available: false,
+        reason: 'in_check',
+        threatMoveUci: null,
+        threatMoveSan: null,
+        pvSan: [],
+      };
+      setThreatCache(cacheKey, noThreat);
+      return noThreat;
+    }
+
+    let entry = threatInFlight.get(cacheKey);
+    if (entry && !entry.cancelled) {
+      entry.waiters++;
+    } else {
+      const created: ThreatInFlightEntry = {
+        key: cacheKey,
+        waiters: 1,
+        cancelled: false,
+        promise: Promise.resolve({
+          available: false,
+          reason: 'no_threat',
+          threatMoveUci: null,
+          threatMoveSan: null,
+          pvSan: [],
+        }),
+      };
+
+      const runSearch = async (): Promise<ThreatResult> => {
+        if (created.cancelled) {
+          return {
+            available: false,
+            reason: 'no_threat',
+            threatMoveUci: null,
+            threatMoveSan: null,
+            pvSan: [],
+          };
+        }
+
+        clearThreatIdleTimer();
+        const session = getOrCreateThreatSession();
+        activeThreatEntry = created;
+        try {
+          const ev = await session.evaluate(nullFen, {
+            depth,
+            multiPv: 1,
+            shouldCancel: () => created.cancelled,
+          });
+
+          if (created.cancelled) {
+            return {
+              available: false,
+              reason: 'no_threat',
+              threatMoveUci: null,
+              threatMoveSan: null,
+              pvSan: [],
+            };
+          }
+
+          const top = ev.lines[0];
+          const uci = top?.pvUci[0] ?? ev.bestMoveUci ?? null;
+          const san = top?.pvSan[0] ?? null;
+          const result: ThreatResult = {
+            available: Boolean(uci),
+            ...(uci ? {} : { reason: 'no_threat' as const }),
+            nullMoveFen: nullFen,
+            threatMoveUci: uci,
+            threatMoveSan: san,
+            pvSan: (top?.pvSan ?? []).slice(0, 6),
+            scoreCp: top?.scoreCp,
+            scoreMate: top?.scoreMate,
+            wdl: top?.wdl,
+          };
+          setThreatCache(cacheKey, result);
+          return result;
+        } finally {
+          if (activeThreatEntry === created) {
+            activeThreatEntry = null;
+          }
+          if (threatInFlight.get(cacheKey) === created) {
+            threatInFlight.delete(cacheKey);
+          }
+          pendingThreatCount = Math.max(0, pendingThreatCount - 1);
+          scheduleThreatIdleQuit();
+        }
+      };
+
+      pendingThreatCount++;
+      const queued = threatQueue.then(runSearch, runSearch);
+      threatQueue = queued.then(
+        () => undefined,
+        () => undefined
+      );
+      created.promise = queued;
+      threatInFlight.set(cacheKey, created);
+      entry = created;
+    }
+
+    let released = false;
+    const releaseWaiter = () => {
+      if (released || !entry) return;
+      released = true;
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (entry.waiters === 0 && !entry.cancelled) {
+        entry.cancelled = true;
+        if (threatInFlight.get(cacheKey) === entry) {
+          threatInFlight.delete(cacheKey);
+        }
+        if (activeThreatEntry === entry) {
+          threatSession?.stop();
+        }
+      }
+    };
+
+    const abortWatcher = watchRequestAbort(req, reply, releaseWaiter);
+    if (abortWatcher.isAborted()) {
+      releaseWaiter();
+      abortWatcher.cleanup();
       return {
         available: false,
-        reason: 'in_check' as const,
+        reason: 'no_threat' as const,
         threatMoveUci: null,
         threatMoveSan: null,
         pvSan: [],
       };
     }
 
-    const session = new UciSession({
-      kind: 'stockfish',
-      threads: 2,
-      hashMb: 64,
-      multiPv: 1,
-    });
     try {
-      const ev = await session.evaluate(nullFen, { depth, multiPv: 1 });
-      const top = ev.lines[0];
-      const uci = top?.pvUci[0] ?? ev.bestMoveUci ?? null;
-      const san = top?.pvSan[0] ?? null;
-      const result: ThreatResult = {
-        available: Boolean(uci),
-        ...(uci ? {} : { reason: 'no_threat' as const }),
-        nullMoveFen: nullFen,
-        threatMoveUci: uci,
-        threatMoveSan: san,
-        pvSan: (top?.pvSan ?? []).slice(0, 6),
-        scoreCp: top?.scoreCp,
-        scoreMate: top?.scoreMate,
-        wdl: top?.wdl,
-      };
-      if (threatCache.size >= THREAT_CACHE_MAX) {
-        const oldest = threatCache.keys().next().value;
-        if (oldest !== undefined) threatCache.delete(oldest);
-      }
-      threatCache.set(cacheKey, result);
-      return result;
+      return await entry.promise;
     } catch (err) {
+      if (abortWatcher.isAborted()) {
+        return {
+          available: false,
+          reason: 'no_threat' as const,
+          threatMoveUci: null,
+          threatMoveSan: null,
+          pvSan: [],
+        };
+      }
       return sendApiError(
         reply,
         500,
@@ -385,7 +639,7 @@ export async function registerEngineRoutes(app: FastifyInstance): Promise<void> 
         err instanceof Error ? err.message : 'Could not compute opponent threat.'
       );
     } finally {
-      await session.quit();
+      abortWatcher.cleanup();
     }
   });
 

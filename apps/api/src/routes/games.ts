@@ -13,6 +13,7 @@ import { getDb, touchDailyActivity } from '../db/sqlite.js';
 import { reviewPgnGame } from '../engines/game-reviewer.js';
 import {
   getCachedGamesList,
+  getCachedProfile,
   invalidateGamesCache,
   invalidateProfileCache,
   setCachedGamesList,
@@ -22,6 +23,72 @@ import { computeWeakEtag, isIfNoneMatchHit, sendApiError } from '../utils/http.j
 const USER_AGENT = 'DevandChess/1.0';
 const SCOUT_TREE_MAX_PLIES = 4;
 const SCOUT_TREE_MAX_CHILDREN = 6;
+const SCOUT_CACHE_TTL_MS = 2 * 60_000;
+const SCOUT_CACHE_MAX = 32;
+const ALLOWED_GAME_SOURCES = new Set<GameRecord['source']>([
+  'local',
+  'lichess',
+  'chesscom',
+  'pgn',
+  'sparring',
+  'tournament',
+]);
+const GAME_LIST_COLUMNS =
+  'id, source, external_id, white, black, white_elo, black_elo, result, date, event, time_control, eco, opening_name, pgn, accuracy_white, accuracy_black, tags, created_at';
+const GAME_DETAIL_COLUMNS = `${GAME_LIST_COLUMNS}, review_json`;
+const USERNAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+const scoutCache = new Map<string, { value: OpponentPrepReport; expiresAt: number }>();
+const scoutInFlight = new Map<string, Promise<OpponentPrepReport>>();
+
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(n)));
+}
+
+function parseOptionalElo(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 && n <= 4000 ? Math.round(n) : null;
+}
+
+function nonPlaceholder(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return trimmed && trimmed !== '?' ? trimmed : '';
+}
+
+function resolveGameDate(bodyDate?: string | null, headerDate?: string | null): string {
+  for (const candidate of [bodyDate, headerDate]) {
+    if (typeof candidate !== 'string') continue;
+    const trimmed = candidate.trim();
+    if (!trimmed || trimmed.includes('?')) continue;
+    return trimmed;
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
+function resolveGameLang(rawLang?: string): 'en' | 'es' {
+  if (rawLang === 'en' || rawLang === 'es') return rawLang;
+  try {
+    const db = getDb();
+    const cached = getCachedProfile(db.dbPath);
+    if (cached?.language === 'es' || cached?.language === 'en') {
+      return cached.language;
+    }
+    const row = db.prepare('SELECT board_prefs_json FROM user_profile WHERE id = 1').get() as
+      | { board_prefs_json?: string }
+      | undefined;
+    if (row?.board_prefs_json) {
+      const parsed = JSON.parse(row.board_prefs_json) as { language?: string };
+      if (parsed.language === 'es' || parsed.language === 'en') return parsed.language;
+    }
+  } catch {
+    // fallback to default English
+  }
+  return 'en';
+}
 
 interface ScoutMoveStep {
   san: string;
@@ -50,14 +117,15 @@ interface MoveTreeAccumulator {
   children: Map<string, MoveTreeAccumulator>;
 }
 
-async function detectEcoFromPgn(pgn: string): Promise<{ eco: string | null; openingName: string | null }> {
+async function detectEcoFromHistory(
+  hist: string[],
+  lang: 'en' | 'es' = 'en'
+): Promise<{ eco: string | null; openingName: string | null }> {
   try {
-    const loader = new Chess();
-    loader.loadPgn(pgn);
-    const hist = loader.history();
     const replay = new Chess();
     const epds: string[] = [];
-    for (let i = 0; i < Math.min(hist.length, 24); i++) {
+    const cap = Math.min(hist.length, 24);
+    for (let i = 0; i < cap; i++) {
       replay.move(hist[i]);
       epds.push(fenToEpd(replay.fen()));
     }
@@ -68,12 +136,54 @@ async function detectEcoFromPgn(pgn: string): Promise<{ eco: string | null; open
       const match = map.get(epd);
       if (match) {
         eco = match.eco;
-        openingName = match.nameEs || match.name;
+        openingName = lang === 'es' ? match.nameEs || match.name : match.name;
       }
     }
     return { eco, openingName };
   } catch {
     return { eco: null, openingName: null };
+  }
+}
+
+async function detectEcoFromPgn(
+  pgn: string,
+  lang: 'en' | 'es' = 'en'
+): Promise<{ eco: string | null; openingName: string | null }> {
+  try {
+    const loader = new Chess();
+    loader.loadPgn(pgn);
+    return detectEcoFromHistory(loader.history(), lang);
+  } catch {
+    return { eco: null, openingName: null };
+  }
+}
+
+async function parsePgnEcoAndOpeningMoves(
+  pgn: string | undefined,
+  lang: 'en' | 'es' = 'en'
+): Promise<{
+  eco: string | null;
+  openingName: string | null;
+  moves: ScoutMoveStep[];
+}> {
+  if (!pgn?.trim()) {
+    return { eco: null, openingName: null, moves: [] };
+  }
+  try {
+    const loader = new Chess();
+    loader.loadPgn(pgn);
+    const verbose = loader.history({ verbose: true });
+    const moves: ScoutMoveStep[] = verbose.slice(0, SCOUT_TREE_MAX_PLIES).map((mv) => ({
+      san: mv.san,
+      uci: `${mv.from}${mv.to}${mv.promotion ?? ''}`,
+    }));
+    const detected = await detectEcoFromHistory(
+      verbose.map((mv) => mv.san),
+      lang
+    );
+    return { ...detected, moves };
+  } catch {
+    return { eco: null, openingName: null, moves: [] };
   }
 }
 
@@ -320,8 +430,9 @@ async function scoutOpponent(params: {
   username: string;
   platform: 'lichess' | 'chesscom';
   max: number;
+  lang: 'en' | 'es';
 }): Promise<OpponentPrepReport> {
-  const { username, platform, max } = params;
+  const { username, platform, max, lang } = params;
   const whiteItems: ScoutGameSample[] = [];
   const blackItems: ScoutGameSample[] = [];
   const lowerUser = username.toLowerCase();
@@ -407,18 +518,18 @@ async function scoutOpponent(params: {
                 : g.white.result === 'win' || g.black.result === 'win'
                   ? 'loss'
                   : 'draw';
-            const detected = g.pgn ? await detectEcoFromPgn(g.pgn) : { eco: null, openingName: null };
+            const parsed = await parsePgnEcoAndOpeningMoves(g.pgn, lang);
             const oppRatingRaw = isWhite ? g.black.rating : g.white.rating;
             const opponentElo =
               oppRatingRaw !== undefined && Number.isFinite(Number(oppRatingRaw))
                 ? Math.round(Number(oppRatingRaw))
                 : null;
             const entry: ScoutGameSample = {
-              eco: detected.eco ?? '---',
-              name: detected.openingName ?? 'Sin clasificar',
+              eco: parsed.eco ?? '---',
+              name: parsed.openingName ?? 'Sin clasificar',
               outcome,
               opponentElo,
-              moves: extractOpeningMovesFromPgn(g.pgn),
+              moves: parsed.moves,
             };
             if (isWhite) whiteItems.push(entry);
             else blackItems.push(entry);
@@ -524,6 +635,46 @@ async function scoutOpponent(params: {
   };
 }
 
+async function scoutOpponentCoalesced(params: {
+  username: string;
+  platform: 'lichess' | 'chesscom';
+  max: number;
+  lang: 'en' | 'es';
+}): Promise<OpponentPrepReport> {
+  const cacheKey = `${params.platform}|${params.username.toLowerCase()}|${params.max}|${params.lang}`;
+  const now = Date.now();
+  const cached = scoutCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    scoutCache.delete(cacheKey);
+    scoutCache.set(cacheKey, cached);
+    return cached.value;
+  }
+
+  const inflight = scoutInFlight.get(cacheKey);
+  if (inflight) return inflight;
+
+  const promise = scoutOpponent(params)
+    .then((report) => {
+      // Cache only remote platform reports; local-db fallback stays live on every call
+      if (report.source !== 'local-db') {
+        if (scoutCache.size >= SCOUT_CACHE_MAX) {
+          const oldest = scoutCache.keys().next().value;
+          if (oldest !== undefined) scoutCache.delete(oldest);
+        }
+        scoutCache.set(cacheKey, { value: report, expiresAt: Date.now() + SCOUT_CACHE_TTL_MS });
+      }
+      return report;
+    })
+    .finally(() => {
+      if (scoutInFlight.get(cacheKey) === promise) {
+        scoutInFlight.delete(cacheKey);
+      }
+    });
+
+  scoutInFlight.set(cacheKey, promise);
+  return promise;
+}
+
 export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/games', async (req, reply) => {
     const db = getDb();
@@ -533,12 +684,17 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       source?: string;
       eco?: string;
       limit?: string;
+      includeReview?: string;
     };
-    const searchText = (q.q ?? q.search ?? '').trim();
-    const sourceFilter = q.source && q.source !== 'all' ? q.source : '';
-    const ecoFilter = (q.eco ?? '').trim();
-    const limit = Math.max(1, Math.min(200, Number(q.limit ?? 100)));
-    const cacheKey = `${searchText}|${sourceFilter}|${ecoFilter}|${limit}`;
+    const searchText = (q.q ?? q.search ?? '').trim().slice(0, 80);
+    const sourceFilter =
+      q.source && q.source !== 'all' && ALLOWED_GAME_SOURCES.has(q.source as GameRecord['source'])
+        ? q.source
+        : '';
+    const ecoFilter = (q.eco ?? '').trim().slice(0, 8);
+    const limit = clampInt(q.limit, 100, 1, 200);
+    const includeReview = q.includeReview === '1';
+    const cacheKey = `${searchText}|${sourceFilter}|${ecoFilter}|${limit}|${includeReview ? '1' : '0'}`;
 
     let entry = getCachedGamesList(db.dbPath, cacheKey);
     if (!entry) {
@@ -559,7 +715,9 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
         params.push(`${ecoFilter}%`);
       }
 
-      const sql = `SELECT * FROM games ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY date DESC, created_at DESC LIMIT ?`;
+      // Omit heavy review_json blobs from list responses unless explicitly requested
+      const cols = includeReview ? GAME_DETAIL_COLUMNS : GAME_LIST_COLUMNS;
+      const sql = `SELECT ${cols} FROM games ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY date DESC, created_at DESC LIMIT ?`;
       const rows = db.prepare(sql).all(...params, limit);
       const games = rows.map(mapGame);
       const serialized = JSON.stringify({ games });
@@ -582,7 +740,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/games/report', async (req) => {
     const db = getDb();
     const q = (req.query ?? {}) as { username?: string; player?: string };
-    const targetUser = (q.username ?? q.player ?? '').trim();
+    const targetUser = (q.username ?? q.player ?? '').trim().slice(0, 64);
     const profile = db
       .prepare('SELECT display_name, lichess_username, chesscom_username FROM user_profile WHERE id = 1')
       .get() as { display_name: string; lichess_username: string; chesscom_username: string };
@@ -595,7 +753,23 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
 
-    const rows = db.prepare('SELECT * FROM games ORDER BY date DESC LIMIT 500').all();
+    // Slim projection avoids loading 500 full PGNs & megabytes of review_json into JS
+    const rows = db
+      .prepare(`
+        SELECT
+          white, black, result, date, eco, opening_name, accuracy_white, accuracy_black,
+          CASE WHEN review_json IS NOT NULL THEN 1 ELSE 0 END AS has_review,
+          CASE WHEN review_json IS NOT NULL AND json_valid(review_json)
+            THEN json_extract(review_json, '$.summaryWhite.blunder')
+            ELSE NULL END AS white_blunders,
+          CASE WHEN review_json IS NOT NULL AND json_valid(review_json)
+            THEN json_extract(review_json, '$.summaryBlack.blunder')
+            ELSE NULL END AS black_blunders
+        FROM games
+        ORDER BY date DESC
+        LIMIT 500
+      `)
+      .all();
 
     const openingStats = new Map<
       string,
@@ -661,20 +835,9 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
         }
       }
 
-      if (r.review_json && blunderTrend.length < 20) {
-        try {
-          const rev = JSON.parse(String(r.review_json)) as {
-            summaryWhite?: { blunder?: number };
-            summaryBlack?: { blunder?: number };
-          };
-          const blunders =
-            color === 'white'
-              ? Number(rev.summaryWhite?.blunder ?? 0)
-              : Number(rev.summaryBlack?.blunder ?? 0);
-          blunderTrend.push({ date: String(r.date), blunders, accuracy: acc });
-        } catch {
-          // ignore
-        }
+      if (r.has_review && blunderTrend.length < 20) {
+        const blunders = color === 'white' ? Number(r.white_blunders ?? 0) : Number(r.black_blunders ?? 0);
+        blunderTrend.push({ date: String(r.date), blunders, accuracy: acc });
       }
 
       const eco = String(r.eco || '---');
@@ -729,31 +892,43 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get('/api/games/opponent-prep', async (req, reply) => {
-    const q = (req.query ?? {}) as { username?: string; platform?: 'lichess' | 'chesscom'; max?: string };
-    const username = q.username?.trim();
-    if (!username) {
+    const q = (req.query ?? {}) as {
+      username?: string;
+      platform?: 'lichess' | 'chesscom';
+      max?: string;
+      lang?: string;
+    };
+    const username = typeof q.username === 'string' ? q.username.trim() : '';
+    if (!username || username.length > 64) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'username es obligatorio para preparación de rival.');
     }
     const platform = q.platform === 'chesscom' ? 'chesscom' : 'lichess';
-    const max = Math.max(5, Math.min(60, Number(q.max ?? 40)));
-    return scoutOpponent({ username, platform, max });
+    const max = clampInt(q.max, 40, 5, 60);
+    const lang = resolveGameLang(q.lang);
+    return scoutOpponentCoalesced({ username, platform, max, lang });
   });
 
   app.post('/api/opponents/scout', async (req, reply) => {
-    const body = (req.body ?? {}) as { username?: string; platform?: 'lichess' | 'chesscom'; max?: number };
-    const username = body.username?.trim();
-    if (!username) {
+    const body = (req.body ?? {}) as {
+      username?: string;
+      platform?: 'lichess' | 'chesscom';
+      max?: number;
+      lang?: string;
+    };
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    if (!username || username.length > 64) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'username es obligatorio para scouting de rival.');
     }
     const platform = body.platform === 'chesscom' ? 'chesscom' : 'lichess';
-    const max = Math.max(5, Math.min(60, Number(body.max ?? 40)));
-    return scoutOpponent({ username, platform, max });
+    const max = clampInt(body.max, 40, 5, 60);
+    const lang = resolveGameLang(body.lang);
+    return scoutOpponentCoalesced({ username, platform, max, lang });
   });
 
   app.get('/api/games/:id', async (req, reply) => {
     const db = getDb();
     const { id } = req.params as { id: string };
-    const row = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
+    const row = db.prepare(`SELECT ${GAME_DETAIL_COLUMNS} FROM games WHERE id = ?`).get(id);
     if (!row) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Partida no encontrada.');
     }
@@ -762,6 +937,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/games', async (req, reply) => {
     const db = getDb();
+    const q = (req.query ?? {}) as { lang?: string };
     const body = (req.body ?? {}) as {
       source?: string;
       white?: string;
@@ -774,49 +950,64 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       timeControl?: string;
       pgn?: string;
       tags?: string[];
+      lang?: string;
     };
 
-    if (!body.pgn) {
+    const pgn = typeof body.pgn === 'string' ? body.pgn.trim() : '';
+    if (!pgn || pgn.length > 200_000) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'PGN requerido.');
     }
 
     const chess = new Chess();
     try {
-      chess.loadPgn(body.pgn);
+      chess.loadPgn(pgn);
     } catch {
       return sendApiError(reply, 400, 'INVALID_PGN', 'PGN inválido: revisa la sintaxis de las jugadas.');
     }
 
+    const lang = resolveGameLang(body.lang ?? q.lang);
     const headers = chess.header();
-    const detected = await detectEcoFromPgn(body.pgn);
+    const headerEco = nonPlaceholder(headers.ECO);
+    const headerOpening = nonPlaceholder(headers.Opening);
+    // Reuse already-parsed history instead of running loadPgn a second time
+    const detected =
+      headerEco && headerOpening
+        ? { eco: headerEco, openingName: headerOpening }
+        : await detectEcoFromHistory(chess.history(), lang);
     const id = `game-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const source: GameRecord['source'] =
+      body.source && ALLOWED_GAME_SOURCES.has(body.source as GameRecord['source'])
+        ? (body.source as GameRecord['source'])
+        : 'local';
 
     db.prepare(`
       INSERT INTO games (id, source, white, black, white_elo, black_elo, result, date, event, time_control, eco, opening_name, pgn, tags)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
-      body.source || 'local',
-      body.white || headers.White || 'Blancas',
-      body.black || headers.Black || 'Negras',
-      body.whiteElo ?? (headers.WhiteElo ? Number(headers.WhiteElo) : null),
-      body.blackElo ?? (headers.BlackElo ? Number(headers.BlackElo) : null),
+      source,
+      nonPlaceholder(body.white) || nonPlaceholder(headers.White) || (lang === 'es' ? 'Blancas' : 'White'),
+      nonPlaceholder(body.black) || nonPlaceholder(headers.Black) || (lang === 'es' ? 'Negras' : 'Black'),
+      parseOptionalElo(body.whiteElo ?? headers.WhiteElo),
+      parseOptionalElo(body.blackElo ?? headers.BlackElo),
       body.result || headers.Result || '*',
-      body.date || headers.Date || new Date().toISOString().slice(0, 10),
-      body.event || headers.Event || 'Partida Local',
+      resolveGameDate(body.date, headers.Date),
+      nonPlaceholder(body.event) ||
+        nonPlaceholder(headers.Event) ||
+        (lang === 'es' ? 'Partida Local' : 'Local Game'),
       body.timeControl || headers.TimeControl || '',
-      headers.ECO || detected.eco,
-      headers.Opening || detected.openingName,
-      body.pgn,
-      JSON.stringify(body.tags ?? [])
+      headerEco || detected.eco,
+      headerOpening || detected.openingName,
+      pgn,
+      JSON.stringify(Array.isArray(body.tags) ? body.tags.slice(0, 20) : [])
     );
 
     invalidateGamesCache();
-    if (body.source === 'sparring') {
+    if (source === 'sparring') {
       touchDailyActivity(db, { sparring_games: 1, study_minutes: 15 });
     }
 
-    const row = db.prepare('SELECT * FROM games WHERE id = ?').get(id)!;
+    const row = db.prepare(`SELECT ${GAME_DETAIL_COLUMNS} FROM games WHERE id = ?`).get(id)!;
     return mapGame(row);
   });
 
@@ -832,12 +1023,13 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb();
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as { depth?: number };
-    const row = db.prepare('SELECT * FROM games WHERE id = ?').get(id);
+    const row = db.prepare('SELECT pgn FROM games WHERE id = ?').get(id);
     if (!row) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Partida no encontrada.');
     }
 
-    const report = await reviewPgnGame(String(row.pgn), { depth: body.depth ?? 13, gameId: id });
+    const depth = clampInt(body.depth, 13, 6, 20);
+    const report = await reviewPgnGame(String(row.pgn), { depth, gameId: id });
     db.prepare(`
       UPDATE games
       SET accuracy_white = ?, accuracy_black = ?, review_json = ?,
@@ -860,11 +1052,13 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/games/review-pgn', async (req, reply) => {
     const db = getDb();
     const body = (req.body ?? {}) as { pgn?: string; depth?: number };
-    if (!body.pgn) {
+    const pgn = typeof body.pgn === 'string' ? body.pgn.trim() : '';
+    if (!pgn || pgn.length > 200_000) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'PGN requerido.');
     }
     try {
-      const report = await reviewPgnGame(body.pgn, { depth: body.depth ?? 13 });
+      const depth = clampInt(body.depth, 13, 6, 20);
+      const report = await reviewPgnGame(pgn, { depth });
       touchDailyActivity(db, { games_reviewed: 1, study_minutes: 8 });
       return report;
     } catch (err) {
@@ -880,12 +1074,12 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/games/sync/lichess', async (req, reply) => {
     const db = getDb();
     const body = (req.body ?? {}) as { username?: string; max?: number; tagAsOpponent?: boolean };
-    const username = body.username?.trim();
-    if (!username) {
+    const username = typeof body.username === 'string' ? body.username.trim() : '';
+    if (!username || !USERNAME_RE.test(username)) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'Usuario de Lichess requerido.');
     }
 
-    const max = Math.min(50, Math.max(5, Number(body.max ?? 30)));
+    const max = clampInt(body.max, 30, 5, 50);
     const url = `https://lichess.org/api/games/user/${encodeURIComponent(username)}?max=${max}&pgnInJson=true&opening=true&clocks=false`;
 
     const res = await fetch(url, {
@@ -911,48 +1105,56 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       VALUES (?, 'lichess', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
+    const tagsJson = JSON.stringify(body.tagAsOpponent ? ['rival', username] : ['lichess']);
     let imported = 0;
-    for (const line of lines) {
-      try {
-        const g = JSON.parse(line) as {
-          id: string;
-          pgn?: string;
-          winner?: 'white' | 'black';
-          createdAt?: number;
-          perf?: string;
-          clock?: { initial: number; increment: number };
-          opening?: { eco: string; name: string };
-          players?: {
-            white?: { user?: { name: string }; rating?: number };
-            black?: { user?: { name: string }; rating?: number };
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const line of lines) {
+        try {
+          const g = JSON.parse(line) as {
+            id: string;
+            pgn?: string;
+            winner?: 'white' | 'black';
+            createdAt?: number;
+            perf?: string;
+            clock?: { initial: number; increment: number };
+            opening?: { eco: string; name: string };
+            players?: {
+              white?: { user?: { name: string }; rating?: number };
+              black?: { user?: { name: string }; rating?: number };
+            };
           };
-        };
-        if (!g.pgn) continue;
-        const result = g.winner === 'white' ? '1-0' : g.winner === 'black' ? '0-1' : '1/2-1/2';
-        const date = g.createdAt
-          ? new Date(g.createdAt).toISOString().slice(0, 10)
-          : new Date().toISOString().slice(0, 10);
-        const tc = g.clock ? `${Math.round(g.clock.initial / 60)}+${g.clock.increment}` : (g.perf ?? '');
-        const r = insert.run(
-          `lichess-${g.id}`,
-          `lichess:${g.id}`,
-          g.players?.white?.user?.name ?? 'Anónimo',
-          g.players?.black?.user?.name ?? 'Anónimo',
-          g.players?.white?.rating ?? null,
-          g.players?.black?.rating ?? null,
-          result,
-          date,
-          `Lichess ${g.perf ?? ''}`.trim(),
-          tc,
-          g.opening?.eco ?? null,
-          g.opening?.name ?? null,
-          g.pgn,
-          JSON.stringify(body.tagAsOpponent ? ['rival', username] : ['lichess'])
-        );
-        if (r.changes > 0) imported++;
-      } catch {
-        // skip malformed line
+          if (!g.pgn) continue;
+          const result = g.winner === 'white' ? '1-0' : g.winner === 'black' ? '0-1' : '1/2-1/2';
+          const date = g.createdAt
+            ? new Date(g.createdAt).toISOString().slice(0, 10)
+            : new Date().toISOString().slice(0, 10);
+          const tc = g.clock ? `${Math.round(g.clock.initial / 60)}+${g.clock.increment}` : (g.perf ?? '');
+          const r = insert.run(
+            `lichess-${g.id}`,
+            `lichess:${g.id}`,
+            g.players?.white?.user?.name ?? 'Anónimo',
+            g.players?.black?.user?.name ?? 'Anónimo',
+            g.players?.white?.rating ?? null,
+            g.players?.black?.rating ?? null,
+            result,
+            date,
+            `Lichess ${g.perf ?? ''}`.trim(),
+            tc,
+            g.opening?.eco ?? null,
+            g.opening?.name ?? null,
+            g.pgn,
+            tagsJson
+          );
+          if (r.changes > 0) imported++;
+        } catch {
+          // skip malformed line
+        }
       }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
     }
 
     if (imported > 0) invalidateGamesCache();
@@ -966,11 +1168,17 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/games/sync/chesscom', async (req, reply) => {
     const db = getDb();
-    const body = (req.body ?? {}) as { username?: string; max?: number; tagAsOpponent?: boolean };
-    const username = body.username?.trim().toLowerCase();
-    if (!username) {
+    const body = (req.body ?? {}) as {
+      username?: string;
+      max?: number;
+      tagAsOpponent?: boolean;
+      lang?: string;
+    };
+    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    if (!username || !USERNAME_RE.test(username)) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'Usuario de Chess.com requerido.');
     }
+    const lang = resolveGameLang(body.lang);
 
     const archRes = await fetch(
       `https://api.chess.com/pub/player/${encodeURIComponent(username)}/games/archives`,
@@ -995,7 +1203,8 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       VALUES (?, 'chesscom', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    const max = Math.min(50, Math.max(5, Number(body.max ?? 30)));
+    const max = clampInt(body.max, 30, 5, 50);
+    const tagsJson = JSON.stringify(body.tagAsOpponent ? ['rival', username] : ['chesscom']);
     let imported = 0;
     let total = 0;
 
@@ -1026,7 +1235,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
         const date = g.end_time
           ? new Date(g.end_time * 1000).toISOString().slice(0, 10)
           : new Date().toISOString().slice(0, 10);
-        const detected = await detectEcoFromPgn(g.pgn);
+        const detected = await detectEcoFromPgn(g.pgn, lang);
         const extId = `chesscom:${g.url}`;
         const r = insert.run(
           `cc-${Date.now()}-${total}`,
@@ -1042,7 +1251,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
           detected.eco,
           detected.openingName,
           g.pgn,
-          JSON.stringify(body.tagAsOpponent ? ['rival', username] : ['chesscom'])
+          tagsJson
         );
         if (r.changes > 0) imported++;
       }

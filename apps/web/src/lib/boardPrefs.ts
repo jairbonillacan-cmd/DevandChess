@@ -630,67 +630,118 @@ export function pieceSvgUrl(set: PieceSet, code: string): string {
 }
 
 const preloadedPieceSets = new Set<PieceSet>();
+const preloadedPieceUrls = new Set<string>();
+const inflightPieceSets = new Map<PieceSet, Promise<void>>();
+
+type IdleCallbackScheduler = (callback: () => void, options?: { timeout?: number }) => number;
+
+function runDuringIdle(fn: () => void, immediate = false): void {
+  if (immediate) {
+    fn();
+    return;
+  }
+  const ric = (globalThis as { requestIdleCallback?: IdleCallbackScheduler }).requestIdleCallback;
+  if (typeof ric === 'function') {
+    ric(() => fn(), { timeout: 1200 });
+  } else {
+    globalThis.setTimeout(fn, 1);
+  }
+}
 
 /**
  * Silently warms the browser image cache for all 12 piece SVGs (`wK..bP`) of the active
- * piece set so first drags, drops, and pawn promotion modals never blink for 1 frame.
- * Idempotent per piece set and safe in SSR/Node environments.
+ * piece set during browser idle time so initial paint frames stay 120Hz-smooth while
+ * drags, drops, and pawn promotion modals never blink for 1 frame.
+ * Deduplicated per piece set, per SVG URL, and across concurrent in-flight requests.
  */
-export function preloadPieceSet(set: PieceSet, opts?: { force?: boolean }): Promise<void> {
+export function preloadPieceSet(
+  set: PieceSet,
+  opts?: { force?: boolean; immediate?: boolean }
+): Promise<void> {
   const normalized = normalizePieceSet(set);
-  if (!opts?.force && preloadedPieceSets.has(normalized)) {
-    return Promise.resolve();
-  }
   if (typeof globalThis.Image !== 'function') {
     return Promise.resolve();
   }
 
+  if (!opts?.force) {
+    const existing = inflightPieceSets.get(normalized);
+    if (existing) return existing;
+    if (preloadedPieceSets.has(normalized)) return Promise.resolve();
+  } else {
+    for (const code of PIECE_SVG_CODES) {
+      preloadedPieceUrls.delete(pieceSvgUrl(normalized, code));
+    }
+  }
+
   preloadedPieceSets.add(normalized);
   const ImageCtor = globalThis.Image;
-  const inflight: HTMLImageElement[] = [];
 
-  const tasks = PIECE_SVG_CODES.map((code) => {
-    const img = new ImageCtor();
-    inflight.push(img);
-    img.decoding = 'async';
+  const task = new Promise<void>((resolveAll) => {
+    runDuringIdle(() => {
+      const inflight: HTMLImageElement[] = [];
+      const urlsToLoad: string[] = [];
 
-    return new Promise<void>((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      };
-
-      img.onload = () => {
-        if (typeof img.decode === 'function') {
-          void img
-            .decode()
-            .catch(() => {})
-            .finally(done);
-        } else {
-          done();
-        }
-      };
-      img.onerror = done;
-      img.src = pieceSvgUrl(normalized, code);
-
-      if (img.complete) {
-        if (typeof img.decode === 'function') {
-          void img
-            .decode()
-            .catch(() => {})
-            .finally(done);
-        } else {
-          done();
-        }
+      for (const code of PIECE_SVG_CODES) {
+        const url = pieceSvgUrl(normalized, code);
+        if (!opts?.force && preloadedPieceUrls.has(url)) continue;
+        preloadedPieceUrls.add(url);
+        urlsToLoad.push(url);
       }
-    });
+
+      if (urlsToLoad.length === 0) {
+        resolveAll();
+        return;
+      }
+
+      const decodeTasks = urlsToLoad.map((url) => {
+        const img = new ImageCtor();
+        inflight.push(img);
+        img.decoding = 'async';
+
+        return new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            if (!ok) preloadedPieceUrls.delete(url);
+            resolve();
+          };
+
+          const decodeAndFinish = () => {
+            if (typeof img.decode === 'function') {
+              void img
+                .decode()
+                .catch(() => {})
+                .finally(() => finish(true));
+            } else {
+              finish(true);
+            }
+          };
+
+          img.onload = decodeAndFinish;
+          img.onerror = () => finish(false);
+          img.src = url;
+
+          if (img.complete) {
+            if (img.naturalWidth > 0) decodeAndFinish();
+            else finish(false);
+          }
+        });
+      });
+
+      void Promise.all(decodeTasks).then(() => {
+        inflight.length = 0;
+        resolveAll();
+      });
+    }, Boolean(opts?.immediate));
+  }).finally(() => {
+    if (inflightPieceSets.get(normalized) === task) {
+      inflightPieceSets.delete(normalized);
+    }
   });
 
-  return Promise.all(tasks).then(() => {
-    inflight.length = 0;
-  });
+  inflightPieceSets.set(normalized, task);
+  return task;
 }
 
 export function getPreloadedPieceSets(): readonly PieceSet[] {
@@ -699,6 +750,8 @@ export function getPreloadedPieceSets(): readonly PieceSet[] {
 
 export function clearPreloadedPieceSets(): void {
   preloadedPieceSets.clear();
+  preloadedPieceUrls.clear();
+  inflightPieceSets.clear();
 }
 
 export function getBoardThemeMeta(id: BoardTheme): BoardThemeMeta {

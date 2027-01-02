@@ -1,6 +1,6 @@
 import { type EngineEvaluation, formatEvalScore, formatSan, type MaiaPrediction } from '@escaque/shared';
-import { ShieldAlert } from 'lucide-solid';
-import { createMemo, For, Show } from 'solid-js';
+import { Pause, Play, ShieldAlert } from 'lucide-solid';
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js';
 import {
   DuBadge,
   DuMagneticSlider,
@@ -17,6 +17,10 @@ import type { EngineMode } from './types';
 const SF_DEPTHS = [14, 18, 20, 22, 24] as const;
 const LC0_NODES = [400, 800, 1500, 2500] as const;
 const MAIA_ELOS = [1100, 1300, 1500, 1700, 1900, 2100, 2300, 2500] as const;
+
+const WDL_BAR_TRANSITION = 'width calc(180ms * var(--motion-scale, 1)) var(--ease-crisp), opacity 140ms ease';
+const MAIA_FILL_TRANSITION =
+  'transform calc(180ms * var(--motion-scale, 1)) var(--ease-crisp), opacity 140ms ease';
 
 export interface ThreatSummary {
   loading: boolean;
@@ -60,18 +64,109 @@ export interface AnalysisEnginePanelProps {
   onHoverUci?: (uci: string | null) => void;
 }
 
-export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
-  const topSfLine = () => props.sfEval?.lines[0];
+type HoveredSlot = { engine: 'sf' | 'lc0' | 'maia'; idx: number } | null;
 
-  const activeWdl = () => {
-    const raw = topSfLine()?.wdl ?? props.lc0Eval?.lines[0]?.wdl;
+function formatPvPreview(
+  pvSan: readonly string[],
+  notation: 'en' | 'es',
+  maxMoves: number
+): { first: string; rest: string } {
+  if (!pvSan.length) return { first: '', rest: '' };
+  const slice = pvSan.slice(0, maxMoves);
+  const first = formatSan(slice[0], notation);
+  const rest =
+    slice.length > 1
+      ? slice
+          .slice(1)
+          .map((s) => formatSan(s, notation))
+          .join(' ')
+      : '';
+  return { first, rest };
+}
+
+export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
+  const [hoveredSlot, setHoveredSlot] = createSignal<HoveredSlot>(null);
+  let hoverOwned = false;
+
+  const sfRowCount = () => Math.max(1, Math.min(4, props.multiPv));
+  const lc0RowCount = () => Math.max(1, Math.min(2, props.multiPv));
+  const sfInnerHeight = () => sfRowCount() * 26 - 2;
+  const lc0InnerHeight = () => lc0RowCount() * 26 - 2;
+  const supportsWdl = () =>
+    props.engineMode === 'stockfish' || props.engineMode === 'lc0' || props.engineMode === 'triple';
+
+  const sfLines = createMemo(() => (props.sfEval?.lines ?? []).slice(0, sfRowCount()));
+  const lc0Lines = createMemo(() => (props.lc0Eval?.lines ?? []).slice(0, lc0RowCount()));
+  const maiaCandidates = createMemo(() => (props.maiaPred?.candidates ?? []).slice(0, 4));
+
+  const topSfLine = () => props.sfEval?.lines[0];
+  const topLc0Line = () => props.lc0Eval?.lines[0];
+
+  const activeTelemetry = createMemo(() => {
+    const sf = topSfLine();
+    if (sf) return { depth: sf.depth, nps: sf.nps, nodes: sf.nodes };
+    const lc0 = topLc0Line();
+    if (lc0) return { depth: lc0.depth, nps: lc0.nps, nodes: lc0.nodes };
+    return null;
+  });
+
+  const activeWdl = createMemo(() => {
+    const raw = topSfLine()?.wdl ?? topLc0Line()?.wdl;
     if (!raw) return null;
     const total = raw[0] + raw[1] + raw[2];
     if (total <= 0) return null;
     const w = Math.round((raw[0] / total) * 100);
-    const l = Math.round((raw[2] / total) * 100);
+    const l = Math.min(100 - w, Math.round((raw[2] / total) * 100));
     const d = Math.max(0, 100 - w - l);
     return { w, d, l };
+  });
+
+  const wdlW = () => activeWdl()?.w ?? 0;
+  const wdlD = () => activeWdl()?.d ?? 0;
+  const wdlL = () => activeWdl()?.l ?? 0;
+
+  const wdlSummary = () => {
+    const wdl = activeWdl();
+    if (!wdl) {
+      return tr('Calculating win, draw, loss odds…', 'Calculando probabilidades de resultado…');
+    }
+    return tr(
+      `Win ${wdl.w}%, Draw ${wdl.d}%, Loss ${wdl.l}%`,
+      `Blancas ${wdl.w}%, Tablas ${wdl.d}%, Negras ${wdl.l}%`
+    );
+  };
+
+  // Keep the yellow board preview arrow synced even if Stockfish/Lc0 updates PV while hovered
+  createEffect(() => {
+    const slot = hoveredSlot();
+    if (!slot || !props.engineEnabled || !props.showLines) {
+      if (hoverOwned) {
+        hoverOwned = false;
+        props.onHoverUci?.(null);
+      }
+      return;
+    }
+    hoverOwned = true;
+    let uci: string | null = null;
+    if (slot.engine === 'sf') {
+      uci = sfLines()[slot.idx]?.pvUci[0] ?? null;
+    } else if (slot.engine === 'lc0') {
+      uci = lc0Lines()[slot.idx]?.pvUci[0] ?? null;
+    } else {
+      uci = maiaCandidates()[slot.idx]?.uci ?? null;
+    }
+    props.onHoverUci?.(uci);
+  });
+
+  onCleanup(() => {
+    if (hoverOwned) {
+      hoverOwned = false;
+      props.onHoverUci?.(null);
+    }
+  });
+
+  const clearHover = () => {
+    setHoveredSlot(null);
   };
 
   const sfDepthOptions = createMemo(() =>
@@ -168,7 +263,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center justify-between gap-1.5">
+      <div class="flex min-h-[28px] flex-wrap items-center justify-between gap-1.5">
         <fieldset class="dc-toggle-group" aria-label={tr('Engine overlays', 'Visibilidad del motor')}>
           <button
             type="button"
@@ -176,7 +271,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
             aria-pressed={props.showLines ? 'true' : 'false'}
             onClick={props.onToggleLines}
             class="dc-toggle-chip"
-            style={{ padding: '0 7px' }}
+            style={{ padding: '0 6px' }}
           >
             {tr('Lines', 'Líneas')}
           </button>
@@ -186,7 +281,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
             aria-pressed={props.showArrows ? 'true' : 'false'}
             onClick={props.onToggleArrows}
             class="dc-toggle-chip"
-            style={{ padding: '0 7px' }}
+            style={{ padding: '0 6px' }}
           >
             {tr('Arrows', 'Flechas')}
           </button>
@@ -196,7 +291,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
             aria-pressed={props.showEvalBar ? 'true' : 'false'}
             onClick={props.onToggleEvalBar}
             class="dc-toggle-chip"
-            style={{ padding: '0 7px' }}
+            style={{ padding: '0 6px' }}
           >
             {tr('Eval', 'Eval')}
           </button>
@@ -209,7 +304,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
                 aria-pressed={props.showThreat ? 'true' : 'false'}
                 onClick={props.onToggleThreat}
                 class="dc-toggle-chip"
-                style={{ padding: '0 7px' }}
+                style={{ padding: '0 6px' }}
               >
                 {tr('Threat', 'Amenaza')}
               </button>
@@ -224,7 +319,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
                 aria-pressed={props.showHeatmap ? 'true' : 'false'}
                 onClick={props.onToggleHeatmap}
                 class="dc-toggle-chip"
-                style={{ padding: '0 7px' }}
+                style={{ padding: '0 6px' }}
               >
                 {tr('Heat', 'Táctica')}
               </button>
@@ -232,52 +327,75 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
           </DuTooltip>
         </fieldset>
 
-        <Show when={props.engineEnabled && topSfLine()}>
-          {(line) => (
+        <Show when={props.engineEnabled && activeTelemetry()}>
+          {(tel) => (
             <span
-              class="body-small outline-text tabular-nums shrink-0"
-              style={{ 'font-family': 'var(--app-mono-font)', 'font-size': '11px' }}
+              class="inline-flex shrink-0 items-center justify-end gap-1 whitespace-nowrap text-[11px] outline-text tabular-nums"
+              style={{ 'font-family': 'var(--app-mono-font)' }}
             >
-              <DuRollingNumber value={line().depth} prefix="d" />
-              {line().nps
-                ? ` · ${Math.round((line().nps ?? 0) / 1000).toLocaleString(localeTag())} kN/s`
-                : ''}
+              <span class="inline-flex min-w-[26px] justify-end">
+                <DuRollingNumber value={tel().depth} prefix="d" />
+              </span>
+              <Show when={tel().nps || tel().nodes}>
+                <span aria-hidden="true" class="opacity-45">
+                  ·
+                </span>
+                <span class="inline-block min-w-[70px] text-right">
+                  {tel().nps
+                    ? `${Math.round((tel().nps ?? 0) / 1000).toLocaleString(localeTag())} kN/s`
+                    : `${(tel().nodes ?? 0).toLocaleString(localeTag())}n`}
+                </span>
+              </Show>
             </span>
           )}
         </Show>
       </div>
 
-      {/* Live Stockfish 19 / Lc0 Win-Draw-Loss probability bar */}
-      <Show when={props.engineEnabled && activeWdl()}>
-        {(wdl) => (
-          <div class="space-y-0.5">
-            <div
-              class="dc-wdl-bar"
-              style={{ 'block-size': '13px' }}
-              role="img"
-              aria-label={tr(
-                `Win ${wdl().w}%, Draw ${wdl().d}%, Loss ${wdl().l}%`,
-                `Blancas ${wdl().w}%, Tablas ${wdl().d}%, Negras ${wdl().l}%`
-              )}
+      {/* Live Stockfish 19 / Lc0 Win-Draw-Loss probability bar (fixed 13px slot prevents CLS) */}
+      <Show when={props.engineEnabled && supportsWdl()}>
+        <div class="space-y-0.5">
+          <div
+            class="dc-wdl-bar"
+            style={{ 'block-size': '13px', background: 'var(--bg-elevated)' }}
+            role="img"
+            aria-label={wdlSummary()}
+            title={wdlSummary()}
+          >
+            <span
+              class="dc-wdl-bar__w"
+              style={{
+                width: `${wdlW()}%`,
+                opacity: wdlW() > 0 ? 1 : 0,
+                transition: WDL_BAR_TRANSITION,
+              }}
+              aria-hidden={wdlW() === 0 ? 'true' : undefined}
             >
-              <Show when={wdl().w > 0}>
-                <span class="dc-wdl-bar__w" style={{ 'inline-size': `${wdl().w}%` }}>
-                  {wdl().w >= 14 ? `${wdl().w}%` : ''}
-                </span>
-              </Show>
-              <Show when={wdl().d > 0}>
-                <span class="dc-wdl-bar__d" style={{ 'inline-size': `${wdl().d}%` }}>
-                  {wdl().d >= 14 ? `${wdl().d}%` : ''}
-                </span>
-              </Show>
-              <Show when={wdl().l > 0}>
-                <span class="dc-wdl-bar__b" style={{ 'inline-size': `${wdl().l}%` }}>
-                  {wdl().l >= 14 ? `${wdl().l}%` : ''}
-                </span>
-              </Show>
-            </div>
+              {wdlW() >= 14 ? `${wdlW()}%` : ''}
+            </span>
+            <span
+              class="dc-wdl-bar__d"
+              style={{
+                width: `${wdlD()}%`,
+                opacity: wdlD() > 0 ? 1 : 0,
+                transition: WDL_BAR_TRANSITION,
+              }}
+              aria-hidden={wdlD() === 0 ? 'true' : undefined}
+            >
+              {wdlD() >= 14 ? `${wdlD()}%` : ''}
+            </span>
+            <span
+              class="dc-wdl-bar__b"
+              style={{
+                width: `${wdlL()}%`,
+                opacity: wdlL() > 0 ? 1 : 0,
+                transition: WDL_BAR_TRANSITION,
+              }}
+              aria-hidden={wdlL() === 0 ? 'true' : undefined}
+            >
+              {wdlL() >= 14 ? `${wdlL()}%` : ''}
+            </span>
           </div>
-        )}
+        </div>
       </Show>
 
       {/* Lichess-style Null-Move Threat Banner */}
@@ -329,7 +447,7 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
               (props.threat.scoreCp !== undefined || props.threat.scoreMate !== undefined)
             }
           >
-            <DuBadge tone="danger" size="xs" mono class="shrink-0">
+            <DuBadge tone="danger" size="xs" mono class="min-w-[46px] shrink-0 justify-end">
               {formatEvalScore(props.threat!.scoreCp, props.threat!.scoreMate)}
             </DuBadge>
           </Show>
@@ -340,12 +458,24 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
         <Show
           when={props.engineEnabled}
           fallback={
-            <p class="body-small outline-text pt-1" style={{ margin: 0 }}>
-              {tr(
-                'Engine paused. Press Space or toggle switch to resume.',
-                'Motor pausado. Pulsa Espacio o activa el interruptor.'
-              )}
-            </p>
+            <div class="dc-engine-section flex items-center justify-between gap-2 px-1">
+              <span class="inline-flex min-w-0 items-center gap-1.5 text-[12px] outline-text">
+                <Pause class="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
+                <span class="truncate">
+                  {tr('Engine paused · Press', 'Motor pausado · Pulsa')}{' '}
+                  <kbd class="dc-kbd align-middle">{tr('Space', 'Espacio')}</kbd>
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => props.onEngineEnabledChange(true)}
+                class="dc-tool-btn dc-tool-btn--compact shrink-0"
+                style={{ 'block-size': '24px', padding: '0 8px', 'font-size': '11.5px' }}
+              >
+                <Play class="h-3 w-3" aria-hidden="true" />
+                <span>{tr('Resume', 'Reanudar')}</span>
+              </button>
+            </div>
           }
         >
           <div class="space-y-1.5">
@@ -358,43 +488,52 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
                   </DuBadge>
                 </div>
                 <DuSkeletonReveal
-                  loading={!props.sfEval?.lines.length}
+                  loading={!sfLines().length}
                   variant="lines"
-                  rows={Math.min(2, props.multiPv)}
+                  rows={Math.min(3, sfRowCount())}
+                  height={`${sfInnerHeight() + 4}px`}
                   class="px-1 py-0.5"
                   ariaLabel={tr('Evaluating with Stockfish 19…', 'Calculando con Stockfish 19…')}
                 >
-                  <div class="space-y-0.5">
-                    <For each={(props.sfEval?.lines ?? []).slice(0, props.multiPv)}>
-                      {(line) => (
-                        <button
-                          type="button"
-                          onPointerEnter={() => props.onHoverUci?.(line.pvUci[0] ?? null)}
-                          onPointerLeave={() => props.onHoverUci?.(null)}
-                          onClick={() => {
-                            props.onHoverUci?.(null);
-                            const first = line.pvUci[0];
-                            if (first && first.length >= 4) {
-                              props.onPlayUci(first.slice(0, 2), first.slice(2, 4), first[4]);
-                            }
-                          }}
-                          class="flex w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1 py-1 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--dc-row-hover)] active:scale-[0.985]"
-                        >
-                          <span
-                            class="w-11 shrink-0 text-right text-[12px] font-semibold tabular-nums"
-                            style={{ color: 'var(--engine-sf)', 'font-family': 'var(--app-mono-font)' }}
+                  <div
+                    class="space-y-0.5"
+                    style={{ 'min-block-size': `${sfInnerHeight()}px`, contain: 'layout style' }}
+                  >
+                    <Index each={sfLines()}>
+                      {(line, idx) => {
+                        const pv = () => formatPvPreview(line().pvSan, props.notation, 9);
+                        return (
+                          <button
+                            type="button"
+                            onPointerEnter={() => setHoveredSlot({ engine: 'sf', idx })}
+                            onPointerLeave={clearHover}
+                            onFocus={() => setHoveredSlot({ engine: 'sf', idx })}
+                            onBlur={clearHover}
+                            onClick={() => {
+                              clearHover();
+                              const first = line().pvUci[0];
+                              if (first && first.length >= 4) {
+                                props.onPlayUci(first.slice(0, 2), first.slice(2, 4), first[4]);
+                              }
+                            }}
+                            class="group flex h-[24px] w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1 py-0 text-left transition-[background-color,transform] duration-150 ease-out hover:bg-[var(--dc-row-hover)] active:scale-[0.985]"
                           >
-                            {formatEvalScore(line.scoreCp, line.scoreMate)}
-                          </span>
-                          <span class="truncate text-[12px] on-surface-text">
-                            {line.pvSan
-                              .slice(0, 9)
-                              .map((s) => formatSan(s, props.notation))
-                              .join(' ')}
-                          </span>
-                        </button>
-                      )}
-                    </For>
+                            <span
+                              class="min-w-[46px] shrink-0 whitespace-nowrap text-right text-[12px] font-semibold tabular-nums"
+                              style={{ color: 'var(--engine-sf)', 'font-family': 'var(--app-mono-font)' }}
+                            >
+                              {formatEvalScore(line().scoreCp, line().scoreMate)}
+                            </span>
+                            <span class="min-w-0 flex-1 truncate text-[12px] leading-[1.35] tabular-nums">
+                              <span class="font-semibold on-surface-text">{pv().first}</span>
+                              <Show when={pv().rest}>
+                                <span class="text-[var(--text-secondary)]"> {pv().rest}</span>
+                              </Show>
+                            </span>
+                          </button>
+                        );
+                      }}
+                    </Index>
                   </div>
                 </DuSkeletonReveal>
               </div>
@@ -417,47 +556,63 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
                   />
                 </div>
                 <Show
-                  when={!lc0HasError() || Boolean(props.lc0Eval?.lines.length)}
-                  fallback={<span class="block px-1 py-0.5 body-small outline-text">{props.lc0Detail}</span>}
+                  when={!lc0HasError() || Boolean(lc0Lines().length)}
+                  fallback={
+                    <span
+                      class="flex items-center px-1 py-0.5 body-small outline-text"
+                      style={{ 'min-block-size': `${lc0InnerHeight() + 4}px` }}
+                    >
+                      {props.lc0Detail}
+                    </span>
+                  }
                 >
                   <DuSkeletonReveal
-                    loading={!props.lc0Eval?.lines.length}
+                    loading={!lc0Lines().length}
                     variant="lines"
-                    rows={1}
+                    rows={lc0RowCount()}
+                    height={`${lc0InnerHeight() + 4}px`}
                     class="px-1 py-0.5"
                     ariaLabel={tr('Evaluating Lc0 neural network…', 'Evaluando red neuronal Lc0…')}
                   >
-                    <div class="space-y-0.5">
-                      <For each={(props.lc0Eval?.lines ?? []).slice(0, Math.min(2, props.multiPv))}>
-                        {(line) => (
-                          <button
-                            type="button"
-                            onPointerEnter={() => props.onHoverUci?.(line.pvUci[0] ?? null)}
-                            onPointerLeave={() => props.onHoverUci?.(null)}
-                            onClick={() => {
-                              props.onHoverUci?.(null);
-                              const first = line.pvUci[0];
-                              if (first && first.length >= 4) {
-                                props.onPlayUci(first.slice(0, 2), first.slice(2, 4), first[4]);
-                              }
-                            }}
-                            class="flex w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1 py-1 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--dc-row-hover)] active:scale-[0.985]"
-                          >
-                            <span
-                              class="w-11 shrink-0 text-right text-[12px] font-semibold tabular-nums"
-                              style={{ color: 'var(--engine-lc0)', 'font-family': 'var(--app-mono-font)' }}
+                    <div
+                      class="space-y-0.5"
+                      style={{ 'min-block-size': `${lc0InnerHeight()}px`, contain: 'layout style' }}
+                    >
+                      <Index each={lc0Lines()}>
+                        {(line, idx) => {
+                          const pv = () => formatPvPreview(line().pvSan, props.notation, 8);
+                          return (
+                            <button
+                              type="button"
+                              onPointerEnter={() => setHoveredSlot({ engine: 'lc0', idx })}
+                              onPointerLeave={clearHover}
+                              onFocus={() => setHoveredSlot({ engine: 'lc0', idx })}
+                              onBlur={clearHover}
+                              onClick={() => {
+                                clearHover();
+                                const first = line().pvUci[0];
+                                if (first && first.length >= 4) {
+                                  props.onPlayUci(first.slice(0, 2), first.slice(2, 4), first[4]);
+                                }
+                              }}
+                              class="group flex h-[24px] w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1 py-0 text-left transition-[background-color,transform] duration-150 ease-out hover:bg-[var(--dc-row-hover)] active:scale-[0.985]"
                             >
-                              {formatEvalScore(line.scoreCp, line.scoreMate)}
-                            </span>
-                            <span class="truncate text-[12px] on-surface-text">
-                              {line.pvSan
-                                .slice(0, 8)
-                                .map((s) => formatSan(s, props.notation))
-                                .join(' ')}
-                            </span>
-                          </button>
-                        )}
-                      </For>
+                              <span
+                                class="min-w-[46px] shrink-0 whitespace-nowrap text-right text-[12px] font-semibold tabular-nums"
+                                style={{ color: 'var(--engine-lc0)', 'font-family': 'var(--app-mono-font)' }}
+                              >
+                                {formatEvalScore(line().scoreCp, line().scoreMate)}
+                              </span>
+                              <span class="min-w-0 flex-1 truncate text-[12px] leading-[1.35] tabular-nums">
+                                <span class="font-semibold on-surface-text">{pv().first}</span>
+                                <Show when={pv().rest}>
+                                  <span class="text-[var(--text-secondary)]"> {pv().rest}</span>
+                                </Show>
+                              </span>
+                            </button>
+                          );
+                        }}
+                      </Index>
                     </div>
                   </DuSkeletonReveal>
                 </Show>
@@ -509,48 +664,64 @@ export function AnalysisEnginePanel(props: AnalysisEnginePanelProps) {
                 </Show>
 
                 <DuSkeletonReveal
-                  loading={!props.maiaPred?.candidates.length}
+                  loading={!maiaCandidates().length}
                   variant="lines"
-                  rows={1}
+                  rows={2}
+                  height="62px"
                   class="px-1 py-0.5"
                   ariaLabel={tr('Predicting human moves…', 'Calculando jugadas humanas…')}
                 >
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <For each={(props.maiaPred?.candidates ?? []).slice(0, 4)}>
-                      {(c) => {
-                        const pct = Math.round(c.probability * 100);
+                  <div
+                    class="grid min-h-[58px] grid-cols-2 content-start gap-1.5"
+                    style={{ contain: 'layout style' }}
+                  >
+                    <Index each={maiaCandidates()}>
+                      {(c, idx) => {
+                        const prob = () => Math.max(0, Math.min(1, c().probability));
+                        const pct = () => Math.round(prob() * 100);
                         return (
                           <button
                             type="button"
-                            onPointerEnter={() => props.onHoverUci?.(c.uci)}
-                            onPointerLeave={() => props.onHoverUci?.(null)}
+                            onPointerEnter={() => setHoveredSlot({ engine: 'maia', idx })}
+                            onPointerLeave={clearHover}
+                            onFocus={() => setHoveredSlot({ engine: 'maia', idx })}
+                            onBlur={clearHover}
                             onClick={() => {
-                              props.onHoverUci?.(null);
-                              props.onPlayUci(c.uci.slice(0, 2), c.uci.slice(2, 4), c.uci[4]);
+                              clearHover();
+                              const uci = c().uci;
+                              if (uci && uci.length >= 4) {
+                                props.onPlayUci(uci.slice(0, 2), uci.slice(2, 4), uci[4]);
+                              }
                             }}
-                            class="relative flex w-full cursor-pointer items-center justify-between overflow-hidden rounded-[7px] border-0 bg-[var(--bg-elevated)] px-2 py-1 text-left transition-[background-color,transform] duration-150 hover:bg-[var(--bg-hover)] active:scale-[0.97]"
+                            class="group relative flex h-[26px] w-full cursor-pointer items-center justify-between gap-1.5 overflow-hidden rounded-[7px] border-0 bg-[var(--bg-elevated)] px-2 py-0 text-left transition-[background-color,box-shadow,transform] duration-150 ease-out hover:bg-[var(--bg-hover)] hover:shadow-[0_0_0_1px_color-mix(in_oklab,var(--engine-maia)_32%,transparent)_inset] active:scale-[0.97]"
                           >
                             <span
-                              class="pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-200 ease-out"
+                              class="pointer-events-none absolute inset-0 origin-left opacity-85 group-hover:opacity-100 motion-reduce:transition-none!"
                               style={{
-                                width: `${Math.min(100, pct)}%`,
-                                background: 'color-mix(in oklab, var(--engine-maia) 15%, transparent)',
+                                transform: `scaleX(${prob().toFixed(4)})`,
+                                transition: MAIA_FILL_TRANSITION,
+                                background:
+                                  'linear-gradient(90deg, color-mix(in oklab, var(--engine-maia) 20%, transparent), color-mix(in oklab, var(--engine-maia) 11%, transparent))',
                               }}
                               aria-hidden="true"
                             />
-                            <span class="relative z-10 text-[12px] font-medium on-surface-text">
-                              {formatSan(c.san, props.notation)}
+                            <span
+                              class={`relative z-10 truncate text-[12px] on-surface-text ${
+                                idx === 0 ? 'font-semibold' : 'font-medium'
+                              }`}
+                            >
+                              {formatSan(c().san, props.notation)}
                             </span>
                             <span
-                              class="relative z-10 text-[11px] outline-text tabular-nums"
+                              class="relative z-10 min-w-[30px] shrink-0 text-right text-[11px] outline-text tabular-nums transition-colors duration-150 group-hover:text-[var(--text-primary)]"
                               style={{ 'font-family': 'var(--app-mono-font)' }}
                             >
-                              {pct}%
+                              {pct()}%
                             </span>
                           </button>
                         );
                       }}
-                    </For>
+                    </Index>
                   </div>
                 </DuSkeletonReveal>
               </div>

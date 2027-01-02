@@ -14,6 +14,25 @@ import { UciSession } from '../engines/uci-session.js';
 import { invalidateGamesCache } from '../utils/cache.js';
 import { sendApiError } from '../utils/http.js';
 
+const UCI_MOVE_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+const SPARRING_SF_THREADS = 2;
+const SPARRING_SF_HASH_MB = 64;
+const SPARRING_SF_IDLE_MS = 60_000;
+const TOURNAMENT_COLUMNS =
+  'id, name, format, time_control, status, current_round, total_rounds, participants_json, matches_json, created_at';
+
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(n)));
+}
+
+function clampFloat(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
 function mapTournament(row: Record<string, unknown>): TournamentRecord {
   return {
     id: String(row.id),
@@ -30,6 +49,92 @@ function mapTournament(row: Record<string, unknown>): TournamentRecord {
 }
 
 export async function registerSparringRoutes(app: FastifyInstance): Promise<void> {
+  // Dedicated 1-slot warm Stockfish standby (scoped per Fastify instance) so
+  // consecutive sparring moves, fallbacks & coach-checks skip OS process spawn.
+  let standbySf: UciSession | null = null;
+  let sfSlotInUse = false;
+  let sfIdleTimer: ReturnType<typeof setTimeout> | null = null;
+  let closing = false;
+
+  const clearSfIdleTimer = () => {
+    if (sfIdleTimer !== null) {
+      clearTimeout(sfIdleTimer);
+      sfIdleTimer = null;
+    }
+  };
+
+  const disposeStandbySf = async () => {
+    clearSfIdleTimer();
+    const session = standbySf;
+    standbySf = null;
+    if (session) {
+      await session.quit().catch(() => {});
+    }
+  };
+
+  app.addHook('onClose', async () => {
+    closing = true;
+    await disposeStandbySf();
+  });
+
+  const withWarmSparringStockfish = async <T>(fn: (session: UciSession) => Promise<T>): Promise<T> => {
+    let session: UciSession;
+    let ownsSlot = false;
+
+    if (!closing && !sfSlotInUse) {
+      sfSlotInUse = true;
+      ownsSlot = true;
+      clearSfIdleTimer();
+      if (standbySf?.isRunning()) {
+        session = standbySf;
+        standbySf = null;
+      } else {
+        if (standbySf) {
+          void standbySf.quit().catch(() => {});
+          standbySf = null;
+        }
+        session = new UciSession({
+          kind: 'stockfish',
+          threads: SPARRING_SF_THREADS,
+          hashMb: SPARRING_SF_HASH_MB,
+          multiPv: 1,
+        });
+      }
+    } else {
+      session = new UciSession({
+        kind: 'stockfish',
+        threads: SPARRING_SF_THREADS,
+        hashMb: SPARRING_SF_HASH_MB,
+        multiPv: 1,
+      });
+    }
+
+    let healthy = false;
+    try {
+      const result = await fn(session);
+      healthy = true;
+      return result;
+    } finally {
+      if (ownsSlot) {
+        sfSlotInUse = false;
+      }
+      if (ownsSlot && healthy && !closing && session.isRunning() && !standbySf) {
+        session.stop();
+        standbySf = session;
+        clearSfIdleTimer();
+        sfIdleTimer = setTimeout(() => {
+          sfIdleTimer = null;
+          void disposeStandbySf();
+        }, SPARRING_SF_IDLE_MS);
+        if (typeof sfIdleTimer.unref === 'function') {
+          sfIdleTimer.unref();
+        }
+      } else {
+        await session.quit().catch(() => {});
+      }
+    }
+  };
+
   app.post('/api/sparring/move', async (req, reply) => {
     const body = (req.body ?? {}) as {
       fen?: string;
@@ -38,40 +143,60 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
       elo?: number;
       skillLevel?: number;
       nodesLimit?: number;
+      moveTimeMs?: number;
       priorMoves?: string[];
       temperature?: number;
     };
-    if (!body.fen) {
+    const fen = typeof body.fen === 'string' ? body.fen.trim() : '';
+    if (!fen || fen.length > 128) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'FEN requerido.');
     }
 
     let chess: Chess;
     try {
-      chess = new Chess(body.fen);
+      chess = new Chess(fen);
     } catch {
       return sendApiError(reply, 400, 'INVALID_FEN', 'FEN inválido.');
     }
+
+    const rawOpponent = body.opponentKind ?? body.engine ?? 'maia3';
+    const opponent: 'maia3' | 'stockfish' | 'lc0' =
+      rawOpponent === 'stockfish' || rawOpponent === 'lc0' ? rawOpponent : 'maia3';
 
     if (chess.isGameOver()) {
       return {
         gameOver: true,
         moveUci: null,
         moveSan: null,
-        engineUsed: body.opponentKind ?? body.engine ?? 'maia3',
+        engineUsed: opponent,
       };
     }
 
-    const opponent = body.opponentKind ?? body.engine ?? 'maia3';
+    const eloNum = body.elo !== undefined && Number.isFinite(Number(body.elo)) ? Number(body.elo) : undefined;
+    const skillLevel =
+      body.skillLevel !== undefined && Number.isFinite(Number(body.skillLevel))
+        ? clampInt(body.skillLevel, 10, 0, 20)
+        : undefined;
 
     const playWithStockfish = async (fallbackReason?: string) => {
-      const session = new UciSession({ kind: 'stockfish', threads: 2, hashMb: 128, multiPv: 1 });
-      try {
-        const res = await session.chooseMove(body.fen!, {
-          elo: body.elo ? Math.max(1320, Math.min(3190, body.elo)) : undefined,
-          skillLevel: body.skillLevel,
-          moveTimeMs: 400,
+      const clampedElo = eloNum !== undefined ? clampInt(eloNum, 1500, 1320, 3190) : undefined;
+      const defaultMoveTime = fallbackReason
+        ? 180
+        : clampedElo !== undefined && clampedElo <= 1800
+          ? 200
+          : 280;
+      const moveTimeMs =
+        body.moveTimeMs !== undefined
+          ? clampInt(body.moveTimeMs, defaultMoveTime, 80, 1500)
+          : defaultMoveTime;
+
+      return withWarmSparringStockfish(async (session) => {
+        const res = await session.chooseMove(fen, {
+          elo: clampedElo,
+          skillLevel,
+          moveTimeMs,
         });
-        const moveSan = uciToSan(body.fen!, res.bestMove) ?? res.bestMove;
+        const moveSan = uciToSan(fen, res.bestMove) ?? res.bestMove;
         return {
           moveUci: res.bestMove,
           moveSan,
@@ -80,9 +205,7 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
           evalCp: res.evalCp,
           ...(fallbackReason ? { fallbackFrom: fallbackReason } : {}),
         };
-      } finally {
-        await session.quit();
-      }
+      });
     };
 
     if (opponent === 'stockfish') {
@@ -90,17 +213,16 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
     }
 
     if (opponent === 'lc0') {
+      const nodes = clampInt(body.nodesLimit, 400, 50, 2000);
       const session = new UciSession({
         kind: 'lc0',
         threads: 2,
         multiPv: 1,
-        nodesLimit: Math.max(50, Math.min(2000, body.nodesLimit ?? 400)),
+        nodesLimit: nodes,
       });
       try {
-        const res = await session.chooseMove(body.fen, {
-          nodes: Math.max(50, Math.min(2000, body.nodesLimit ?? 400)),
-        });
-        const moveSan = uciToSan(body.fen, res.bestMove) ?? res.bestMove;
+        const res = await session.chooseMove(fen, { nodes });
+        const moveSan = uciToSan(fen, res.bestMove) ?? res.bestMove;
         return {
           moveUci: res.bestMove,
           moveSan,
@@ -116,11 +238,16 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
     }
 
     try {
+      const priorMoves = Array.isArray(body.priorMoves)
+        ? body.priorMoves
+            .filter((m): m is string => typeof m === 'string' && UCI_MOVE_RE.test(m))
+            .slice(0, 256)
+        : undefined;
       const res = await maiaService.chooseBotMove({
-        fen: body.fen,
-        elo: body.elo ?? 1200,
-        priorMoves: body.priorMoves,
-        temperature: body.temperature ?? 0.65,
+        fen,
+        elo: clampInt(eloNum, 1200, 600, 2600),
+        priorMoves,
+        temperature: clampFloat(body.temperature, 0.65, 0.05, 2.5),
       });
       return {
         moveUci: res.moveUci,
@@ -144,32 +271,45 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
       userMoveUci?: string;
       notation?: NotationStyle;
     };
-    const moveUci = body.candidateMoveUci ?? body.userMoveUci;
-    if (!body.fenBefore || !moveUci) {
+    const fenBefore = typeof body.fenBefore === 'string' ? body.fenBefore.trim() : '';
+    const moveUci =
+      typeof (body.candidateMoveUci ?? body.userMoveUci) === 'string'
+        ? String(body.candidateMoveUci ?? body.userMoveUci)
+            .trim()
+            .toLowerCase()
+        : '';
+    if (!fenBefore || fenBefore.length > 128 || !moveUci) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'fenBefore y candidateMoveUci son obligatorios.');
+    }
+    if (!UCI_MOVE_RE.test(moveUci)) {
+      return sendApiError(reply, 400, 'ILLEGAL_MOVE', 'La jugada candidata es ilegal en esta posición.');
     }
 
     let chess: Chess;
     try {
-      chess = new Chess(body.fenBefore);
+      chess = new Chess(fenBefore);
     } catch {
       return sendApiError(reply, 400, 'INVALID_FEN', 'FEN inválido.');
     }
 
     const mover = chess.turn();
-    const m = chess.move({
-      from: moveUci.slice(0, 2),
-      to: moveUci.slice(2, 4),
-      promotion: moveUci[4],
-    });
+    let m: ReturnType<Chess['move']> | null = null;
+    try {
+      m = chess.move({
+        from: moveUci.slice(0, 2),
+        to: moveUci.slice(2, 4),
+        promotion: moveUci[4],
+      });
+    } catch {
+      m = null;
+    }
     if (!m) {
       return sendApiError(reply, 400, 'ILLEGAL_MOVE', 'La jugada candidata es ilegal en esta posición.');
     }
     const fenAfter = chess.fen();
 
-    const sf = new UciSession({ kind: 'stockfish', threads: 3, hashMb: 128, multiPv: 1 });
-    try {
-      const evBefore = await sf.evaluate(body.fenBefore, { depth: 12, multiPv: 1 });
+    return withWarmSparringStockfish(async (sf) => {
+      const evBefore = await sf.evaluate(fenBefore, { depth: 12, multiPv: 1 });
       const evAfter = await sf.evaluate(fenAfter, { depth: 12, multiPv: 1 });
       const topBefore = evBefore.lines[0];
       const topAfter = evAfter.lines[0];
@@ -181,7 +321,7 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
       const evalAfterCp = mateAfter !== null ? (mateAfter > 0 ? 10000 : -10000) : (topAfter?.scoreCp ?? 0);
 
       const bestMoveUci = evBefore.bestMoveUci ?? topBefore?.pvUci[0] ?? '';
-      const bestMoveSan = bestMoveUci ? (uciToSan(body.fenBefore, bestMoveUci) ?? bestMoveUci) : '';
+      const bestMoveSan = bestMoveUci ? (uciToSan(fenBefore, bestMoveUci) ?? bestMoveUci) : '';
 
       const metrics = await bloodBridge.metrics({
         evalBeforeCp,
@@ -194,7 +334,7 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
       });
 
       const coach = await bloodBridge.coach({
-        fenBefore: body.fenBefore,
+        fenBefore,
         fenAfter,
         moveSan: m.san,
         bestMoveSan,
@@ -203,7 +343,7 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
         mateAfter,
         color: mover,
         classification: metrics.classification,
-        notation: body.notation ?? 'es',
+        notation: body.notation === 'en' ? 'en' : 'es',
       });
 
       const isBlunder =
@@ -224,16 +364,14 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
         advice: coach.explanation,
         coach,
       };
-    } finally {
-      await sf.quit();
-    }
+    });
   });
 
   // ==================== TORNEOS LOCALES ====================
 
   app.get('/api/tournaments', async () => {
     const db = getDb();
-    const rows = db.prepare('SELECT * FROM tournaments ORDER BY created_at DESC').all();
+    const rows = db.prepare(`SELECT ${TOURNAMENT_COLUMNS} FROM tournaments ORDER BY created_at DESC`).all();
     return {
       tournaments: rows.map(mapTournament),
     };
@@ -256,8 +394,13 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
       estimated_elo: number;
     };
 
-    const baseElo = Number(body.playerElo ?? body.baseElo ?? profile.estimated_elo ?? 1200);
-    const count = Math.max(3, Math.min(7, Number(body.opponentCount ?? body.opponentsCount ?? 3)));
+    const baseElo = clampInt(
+      body.playerElo ?? body.baseElo,
+      Number(profile.estimated_elo ?? 1200),
+      400,
+      3200
+    );
+    const count = clampInt(body.opponentCount ?? body.opponentsCount, 3, 3, 7);
 
     const botPool: Array<{
       name: string;
@@ -334,15 +477,18 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
       VALUES (?, ?, ?, ?, 'active', 1, ?, ?, ?)
     `).run(
       id,
-      body.name?.trim() || `Copa DevandChess (${baseElo} ELO)`,
+      (typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '') ||
+        `Copa DevandChess (${baseElo} ELO)`,
       body.format === 'swiss' ? 'swiss' : 'round_robin',
-      body.timeControl || '15+10',
+      typeof body.timeControl === 'string' && body.timeControl.trim()
+        ? body.timeControl.trim().slice(0, 24)
+        : '15+10',
       totalRounds,
       JSON.stringify(participants),
       JSON.stringify(matches)
     );
 
-    const row = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(id)!;
+    const row = db.prepare(`SELECT ${TOURNAMENT_COLUMNS} FROM tournaments WHERE id = ?`).get(id)!;
     return mapTournament(row);
   });
 
@@ -358,7 +504,7 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
       return sendApiError(reply, 400, 'INVALID_ARGS', 'result debe ser 1-0, 0-1 o 1/2-1/2.');
     }
 
-    const row = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(id);
+    const row = db.prepare(`SELECT ${TOURNAMENT_COLUMNS} FROM tournaments WHERE id = ?`).get(id);
     if (!row) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Torneo no encontrado.');
     }
@@ -370,8 +516,8 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
       return sendApiError(reply, 404, 'NOT_FOUND', 'Partida de torneo no encontrada.');
     }
 
-    let savedGameId = body.gameId ?? null;
-    if (!savedGameId && body.pgn) {
+    let savedGameId = typeof body.gameId === 'string' && body.gameId.trim() ? body.gameId.trim() : null;
+    if (!savedGameId && typeof body.pgn === 'string' && body.pgn.trim()) {
       const whiteP = participants.find((p) => p.id === target.whiteId);
       const blackP = participants.find((p) => p.id === target.blackId);
       savedGameId = `game-tourn-${Date.now()}`;
@@ -388,7 +534,7 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
         new Date().toISOString().slice(0, 10),
         String(row.name),
         String(row.time_control),
-        body.pgn,
+        body.pgn.trim().slice(0, 200_000),
         JSON.stringify(['torneo', id])
       );
       invalidateGamesCache();
@@ -456,7 +602,7 @@ export async function registerSparringRoutes(app: FastifyInstance): Promise<void
 
     touchDailyActivity(db, { sparring_games: 1, study_minutes: 15 });
 
-    const updated = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(id)!;
+    const updated = db.prepare(`SELECT ${TOURNAMENT_COLUMNS} FROM tournaments WHERE id = ?`).get(id)!;
     return mapTournament(updated);
   });
 

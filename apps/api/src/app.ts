@@ -35,9 +35,50 @@ import { registerPuzzleRoutes } from './routes/puzzles.js';
 import { registerSparringRoutes } from './routes/sparring.js';
 import { registerStudyRoutes } from './routes/studies.js';
 import { registerVisionRoutes } from './routes/vision.js';
+import { computeWeakEtag, isIfNoneMatchHit } from './utils/http.js';
 import { registerEngineWebSocket } from './ws/engine-ws.js';
 
 const MIN_COMPRESS_BYTES = 1024;
+const HEALTH_PROBE_TTL_MS = 5_000;
+const HEALTH_PROBE_FALLBACK_TTL_MS = 1_500;
+const WEB_DIST_NORMALIZED = WEB_DIST_DIR.replace(/\\/g, '/').replace(/\/?$/, '/');
+const RUNTIME_TAG =
+  typeof (globalThis as Record<string, unknown>).Bun !== 'undefined'
+    ? `bun-${((globalThis as Record<string, unknown>).Bun as { version?: string }).version ?? '1'}`
+    : `node-${process.version}`;
+
+const HEALTH_RESPONSE_SCHEMA = {
+  response: {
+    200: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        status: { type: 'string' },
+        app: { type: 'string' },
+        brand: { type: 'string' },
+        version: { type: 'string' },
+        stage: { type: 'string' },
+        runtime: { type: 'string' },
+        sqliteDriver: { type: 'string' },
+        uptimeSec: { type: 'integer' },
+        bloodMode: { type: 'string' },
+        duckdbReady: { type: 'boolean' },
+        stockfishWarm: { type: 'boolean' },
+        engines: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            stockfish: { type: 'boolean' },
+            lc0: { type: 'boolean' },
+            maia3: { type: 'boolean' },
+            vision: { type: 'boolean' },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
 const BROTLI_OPTIONS = {
   params: {
     [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
@@ -47,7 +88,19 @@ const GZIP_OPTIONS = { level: 6 };
 
 function isCompressibleContentType(rawHeader: unknown): boolean {
   if (typeof rawHeader !== 'string' || !rawHeader) return false;
-  const mime = rawHeader.split(';', 1)[0].trim().toLowerCase();
+  if (
+    rawHeader === 'application/json; charset=utf-8' ||
+    rawHeader === 'application/json' ||
+    rawHeader === 'text/html; charset=utf-8' ||
+    rawHeader === 'image/svg+xml' ||
+    rawHeader === 'text/css; charset=utf-8' ||
+    rawHeader === 'application/javascript; charset=utf-8' ||
+    rawHeader === 'text/javascript; charset=utf-8'
+  ) {
+    return true;
+  }
+  const semiIdx = rawHeader.indexOf(';');
+  const mime = (semiIdx === -1 ? rawHeader : rawHeader.slice(0, semiIdx)).trim().toLowerCase();
   if (mime.startsWith('text/')) return true;
   if (mime === 'application/json' || mime.endsWith('+json')) return true;
   if (
@@ -82,6 +135,18 @@ function parseEncodingQuality(acceptHeader: string, token: 'br' | 'gzip'): numbe
 
 function selectResponseEncoding(acceptEncoding: unknown): 'br' | 'gzip' | null {
   if (typeof acceptEncoding !== 'string' || !acceptEncoding) return null;
+  if (acceptEncoding === 'identity') return null;
+  // Fast path for standard browser Accept-Encoding headers without quality weights
+  if (!acceptEncoding.includes(';')) {
+    const lower = acceptEncoding.toLowerCase();
+    if (lower === 'br' || lower === 'br, gzip' || lower.includes('br')) {
+      if (/(?:^|[\s,])br(?:$|[\s,])/.test(lower)) return 'br';
+    }
+    if (lower === 'gzip' || /(?:^|[\s,])gzip(?:$|[\s,])/.test(lower)) {
+      return 'gzip';
+    }
+    return null;
+  }
   const brQ = parseEncodingQuality(acceptEncoding, 'br');
   const gzipQ = parseEncodingQuality(acceptEncoding, 'gzip');
   if (brQ <= 0 && gzipQ <= 0) return null;
@@ -96,10 +161,8 @@ function appendVaryAcceptEncoding(reply: FastifyReply): void {
     return;
   }
   const current = Array.isArray(existing) ? existing.join(', ') : String(existing);
-  const tokens = current.split(',').map((t) => t.trim().toLowerCase());
-  if (!tokens.includes('accept-encoding')) {
-    reply.header('vary', `${current}, Accept-Encoding`);
-  }
+  if (current.toLowerCase().includes('accept-encoding')) return;
+  reply.header('vary', `${current}, Accept-Encoding`);
 }
 
 function weakenEtag(reply: FastifyReply): void {
@@ -110,7 +173,10 @@ function weakenEtag(reply: FastifyReply): void {
 }
 
 function resolveStaticCacheControl(filePath: string): string {
-  const rel = path.relative(WEB_DIST_DIR, filePath).replace(/\\/g, '/');
+  const normalized = filePath.replace(/\\/g, '/');
+  const rel = normalized.startsWith(WEB_DIST_NORMALIZED)
+    ? normalized.slice(WEB_DIST_NORMALIZED.length)
+    : path.relative(WEB_DIST_DIR, filePath).replace(/\\/g, '/');
   if (rel.startsWith('assets/') || rel.startsWith('pieces/')) {
     return 'public, max-age=31536000, immutable';
   }
@@ -121,6 +187,17 @@ function resolveStaticCacheControl(filePath: string): string {
     return 'no-cache';
   }
   return 'public, max-age=3600';
+}
+
+interface HealthProbeSnapshot {
+  bloodMode: 'blood-native' | 'ts-fallback';
+  engines: {
+    stockfish: boolean;
+    lc0: boolean;
+    maia3: boolean;
+    vision: boolean;
+  };
+  expiresAt: number;
 }
 
 export async function createEscaqueApp(opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
@@ -167,15 +244,27 @@ export async function createEscaqueApp(opts: { logger?: boolean } = {}): Promise
     const encoding = selectResponseEncoding(request.headers['accept-encoding']);
     if (!encoding) return payload;
 
-    if (typeof payload === 'string' || Buffer.isBuffer(payload) || payload instanceof Uint8Array) {
-      const rawBuf =
-        typeof payload === 'string'
-          ? Buffer.from(payload)
-          : Buffer.isBuffer(payload)
-            ? payload
-            : Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
+    if (typeof payload === 'string') {
+      if (Buffer.byteLength(payload, 'utf8') <= MIN_COMPRESS_BYTES) return payload;
+      const rawBuf = Buffer.from(payload, 'utf8');
+      const compressed =
+        encoding === 'br'
+          ? zlib.brotliCompressSync(rawBuf, BROTLI_OPTIONS)
+          : zlib.gzipSync(rawBuf, GZIP_OPTIONS);
 
-      if (rawBuf.byteLength <= MIN_COMPRESS_BYTES) return payload;
+      if (compressed.byteLength >= rawBuf.byteLength) return payload;
+
+      weakenEtag(reply);
+      reply.header('content-encoding', encoding);
+      reply.header('content-length', compressed.byteLength);
+      return compressed;
+    }
+
+    if (Buffer.isBuffer(payload) || payload instanceof Uint8Array) {
+      if (payload.byteLength <= MIN_COMPRESS_BYTES) return payload;
+      const rawBuf = Buffer.isBuffer(payload)
+        ? payload
+        : Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
 
       const compressed =
         encoding === 'br'
@@ -209,14 +298,44 @@ export async function createEscaqueApp(opts: { logger?: boolean } = {}): Promise
     return payload;
   });
 
-  // Unified API Health Check
-  app.get('/api/health', async () => {
-    const blood = await bloodBridge.getStatus();
-    const vision = visionService.getStatus();
-    const runtime =
-      typeof (globalThis as Record<string, unknown>).Bun !== 'undefined'
-        ? `bun-${((globalThis as Record<string, unknown>).Bun as { version?: string }).version ?? '1'}`
-        : `node-${process.version}`;
+  // Coalesced short-TTL probe cache so repeated /api/health polls avoid disk walks & IPC chatter
+  let healthProbeCache: HealthProbeSnapshot | null = null;
+  let healthProbeInFlight: Promise<HealthProbeSnapshot> | null = null;
+
+  const readHealthProbe = async (forceRefresh: boolean): Promise<HealthProbeSnapshot> => {
+    const now = Date.now();
+    if (!forceRefresh && healthProbeCache && healthProbeCache.expiresAt > now) {
+      return healthProbeCache;
+    }
+    if (healthProbeInFlight) return healthProbeInFlight;
+
+    healthProbeInFlight = (async (): Promise<HealthProbeSnapshot> => {
+      const blood = await bloodBridge.getStatus();
+      const vision = visionService.getStatus();
+      const ttl = blood.mode === 'blood-native' ? HEALTH_PROBE_TTL_MS : HEALTH_PROBE_FALLBACK_TTL_MS;
+      const snapshot: HealthProbeSnapshot = {
+        bloodMode: blood.mode,
+        engines: {
+          stockfish: Boolean(findStockfishBinary()),
+          lc0: Boolean(findLc0Binary() && findLc0Weights()),
+          maia3: true,
+          vision: vision.available,
+        },
+        expiresAt: Date.now() + ttl,
+      };
+      healthProbeCache = snapshot;
+      return snapshot;
+    })().finally(() => {
+      healthProbeInFlight = null;
+    });
+
+    return healthProbeInFlight;
+  };
+
+  // Unified API Health Check with compiled fast-json-stringify response schema
+  app.get('/api/health', { schema: HEALTH_RESPONSE_SCHEMA }, async (req) => {
+    const q = (req.query ?? {}) as { refresh?: string };
+    const probe = await readHealthProbe(q.refresh === '1');
 
     return {
       status: 'ok',
@@ -224,18 +343,13 @@ export async function createEscaqueApp(opts: { logger?: boolean } = {}): Promise
       brand: 'DevandChess',
       version: APP_VERSION,
       stage: APP_STAGE,
-      runtime,
+      runtime: RUNTIME_TAG,
       sqliteDriver: db.driver,
       uptimeSec: Math.round((Date.now() - startedAt) / 1000),
-      bloodMode: blood.mode,
+      bloodMode: probe.bloodMode,
       duckdbReady: duckdb.isReady(),
       stockfishWarm: stockfishWarmPool.getStatus().ready,
-      engines: {
-        stockfish: Boolean(findStockfishBinary()),
-        lc0: Boolean(findLc0Binary() && findLc0Weights()),
-        maia3: true,
-        vision: vision.available,
-      },
+      engines: probe.engines,
     };
   });
 
@@ -258,11 +372,20 @@ export async function createEscaqueApp(opts: { logger?: boolean } = {}): Promise
 
   // Serve built SolidJS SPA (apps/web/dist) in production with aggressive static caching
   if (fs.existsSync(WEB_DIST_DIR)) {
+    const indexFile = path.join(WEB_DIST_DIR, 'index.html');
+    let cachedIndexHtml: { body: Buffer; etag: string } | null = null;
+    if (fs.existsSync(indexFile)) {
+      const htmlBuf = fs.readFileSync(indexFile);
+      cachedIndexHtml = { body: htmlBuf, etag: computeWeakEtag(htmlBuf) };
+    }
+
     await app.register(fastifyStatic, {
       root: WEB_DIST_DIR,
       prefix: '/',
       wildcard: false,
       cacheControl: false,
+      etag: true,
+      lastModified: true,
       setHeaders: (res, filePath) => {
         res.setHeader('Cache-Control', resolveStaticCacheControl(filePath));
       },
@@ -277,10 +400,17 @@ export async function createEscaqueApp(opts: { logger?: boolean } = {}): Promise
           },
         });
       }
-      const indexFile = path.join(WEB_DIST_DIR, 'index.html');
-      if (fs.existsSync(indexFile)) {
-        const html = await fs.promises.readFile(indexFile);
-        return reply.header('Cache-Control', 'no-cache').type('text/html; charset=utf-8').send(html);
+      if (!cachedIndexHtml && fs.existsSync(indexFile)) {
+        const htmlBuf = await fs.promises.readFile(indexFile);
+        cachedIndexHtml = { body: htmlBuf, etag: computeWeakEtag(htmlBuf) };
+      }
+      if (cachedIndexHtml) {
+        reply.header('Cache-Control', 'no-cache');
+        reply.header('ETag', cachedIndexHtml.etag);
+        if (isIfNoneMatchHit(req.headers['if-none-match'], cachedIndexHtml.etag)) {
+          return reply.code(304).send();
+        }
+        return reply.type('text/html; charset=utf-8').send(cachedIndexHtml.body);
       }
       return reply
         .code(404)

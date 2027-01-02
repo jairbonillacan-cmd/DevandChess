@@ -10,7 +10,16 @@ import {
   uciToSan,
 } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { CheckCircle2, Copy, HelpCircle, Microscope, RefreshCw, Sparkles, XCircle } from 'lucide-solid';
+import {
+  CheckCircle2,
+  Copy,
+  Flame,
+  HelpCircle,
+  Microscope,
+  RefreshCw,
+  Sparkles,
+  XCircle,
+} from 'lucide-solid';
 import {
   createEffect,
   createMemo,
@@ -54,8 +63,16 @@ type StatsCompat = Partial<PuzzleStats> & {
 };
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const STORM_DURATION_SEC = 180;
 const THEME_ENTRIES = Object.entries(TACTIC_THEMES_ES);
 const SIDE_DOT_BORDER = '1.5px solid color-mix(in oklab, var(--md-sys-color-on-surface) 38%, transparent)';
+
+function formatClock(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
 
 const QUICK_MOTIFS = [
   { id: 'all', labelEn: 'All', labelEs: 'Todos' },
@@ -93,7 +110,9 @@ export function TacticsModule() {
   let boardWrapEl: HTMLDivElement | undefined;
   let feedbackEl: HTMLDivElement | undefined;
   let streakEl: HTMLDivElement | undefined;
+  let streakBadgeEl: HTMLSpanElement | undefined;
   let eloBadgeEl: HTMLSpanElement | undefined;
+  let subtabsEl: HTMLDivElement | undefined;
 
   const clearPendingTimer = () => {
     if (pendingTimer !== undefined) {
@@ -259,11 +278,83 @@ export function TacticsModule() {
     }
   };
 
+  const openCurrentInAnalysis = () => {
+    const activeCard = tab() === 'fsrs' ? fsrsQueue()[fsrsIdx()] : undefined;
+    const title =
+      tab() === 'fsrs' && activeCard
+        ? activeCard.title
+        : `${tr('Puzzle', 'Ejercicio')} #${puzzle()?.id ?? ''}`;
+    openInAnalysis({ fen: fen(), title });
+  };
+
+  const copyCurrentFen = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        showToast(tr('Clipboard unavailable.', 'Portapapeles no disponible.'), 'info');
+        return;
+      }
+      await navigator.clipboard.writeText(fen());
+      showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
+    } catch {
+      showToast(tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'), 'info');
+    }
+  };
+
   onMount(() => {
     void loadStats();
     void fetchNextPuzzle('adaptive');
+
+    const keyAc = new AbortController();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (tab() === 'woodpecker' && !activeWp()) return;
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (document.querySelector('dialog[open]') || target?.closest('dialog[open], [popover]:popover-open')) {
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (key === 'h') {
+        if (status() !== 'solved') {
+          e.preventDefault();
+          showHint();
+        }
+        return;
+      }
+
+      if (key === 'a') {
+        e.preventDefault();
+        openCurrentInAnalysis();
+        return;
+      }
+
+      if ((e.key === ' ' || e.key === 'Enter') && !e.repeat && status() === 'solved' && tab() !== 'fsrs') {
+        const interactiveTarget = target?.closest<HTMLElement>(
+          'button, a, summary, [role="tab"], [role="option"], [role="slider"], [role="spinbutton"]'
+        );
+        if (interactiveTarget?.matches(':focus-visible')) return;
+
+        if (tab() === 'woodpecker' && activeWp()) return;
+        e.preventDefault();
+        clearPendingTimer();
+        void fetchNextPuzzle(tab() === 'storm' ? 'storm' : undefined);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, { signal: keyAc.signal });
+
     onCleanup(() => {
       disposed = true;
+      keyAc.abort();
       clearPendingTimer();
       puzzleAbort?.abort();
       statsAbort?.abort();
@@ -349,23 +440,21 @@ export function TacticsModule() {
 
     const nextIdx = idx + 1;
     if (nextIdx >= activePuz.movesUci.length || chess.isCheckmate()) {
+      const cleanSolve = !failedOnce();
       setStatus('solved');
       playChessSound('correct', soundOn());
-      queueMicrotask(() => {
-        triggerSpringPop(feedbackEl);
-        triggerSpringPop(streakEl);
-      });
       const elapsedMs = Date.now() - startTimeMs;
 
       const wp = activeWp();
       if (tab() === 'woodpecker' && wp) {
+        queueMicrotask(() => triggerSpringPop(feedbackEl));
         const nextWpIdx = wp.index + 1;
         const completed = nextWpIdx >= wp.puzzles.length;
         const deltaSec = Math.max(1, Math.round(elapsedMs / 1000));
         const totalElapsed = wp.elapsedSeconds + deltaSec;
         await api.post(`/api/puzzles/woodpecker/cycles/${wp.cycleId}/progress`, {
           solvedDelta: 1,
-          correctDelta: failedOnce() ? 0 : 1,
+          correctDelta: cleanSolve ? 1 : 0,
           elapsedSeconds: totalElapsed,
           currentIndex: nextWpIdx,
           completed,
@@ -395,11 +484,18 @@ export function TacticsModule() {
 
       if (tab() === 'storm' && stormActive()) {
         setStormScore((s) => s + 1);
-        setStormStreak((s) => s + 1);
+        setStormStreak((s) => (cleanSolve ? s + 1 : 0));
+        queueMicrotask(() => {
+          triggerSpringPop(feedbackEl);
+          if (cleanSolve) {
+            triggerSpringPop(streakEl);
+            triggerSpringPop(streakBadgeEl);
+          }
+        });
         void api.post('/api/puzzles/attempt', {
           puzzleId: activePuz.id,
           mode: 'storm',
-          solved: !failedOnce(),
+          solved: cleanSolve,
           timeMs: elapsedMs,
           puzzleRating: activePuz.rating,
         });
@@ -410,17 +506,25 @@ export function TacticsModule() {
         return;
       }
 
+      setSessionStreak((s) => (cleanSolve ? s + 1 : 0));
+      queueMicrotask(() => {
+        triggerSpringPop(feedbackEl);
+        if (cleanSolve) {
+          triggerSpringPop(streakEl);
+          triggerSpringPop(streakBadgeEl);
+        }
+      });
+
       const res = await api.post<{ ratingAfter: number; delta: number }>('/api/puzzles/attempt', {
         puzzleId: activePuz.id,
         mode: tab(),
-        solved: !failedOnce(),
+        solved: cleanSolve,
         timeMs: elapsedMs,
         puzzleRating: activePuz.rating,
       });
       if (disposed) return;
       setRatingDelta(res.delta);
-      setSessionStreak((s) => (failedOnce() ? 0 : s + 1));
-      if (!failedOnce()) triggerSpringPop(eloBadgeEl);
+      if (cleanSolve) triggerSpringPop(eloBadgeEl);
       await loadStats();
       await loadProfile();
       return;
@@ -504,6 +608,31 @@ export function TacticsModule() {
   const activeFsrsCard = () => fsrsQueue()[fsrsIdx()];
   const turnSide = () => (fen().split(' ')[1] === 'b' ? 'black' : 'white');
   const totalInParquet = () => stats()?.totalInParquet ?? stats()?.totalInDb ?? 50000;
+  const activeStreak = () => (tab() === 'storm' ? stormStreak() : sessionStreak());
+  const streakTone = () => {
+    const s = activeStreak();
+    if (s >= 5) return 'warning' as const;
+    if (s >= 2) return 'success' as const;
+    return 'primary' as const;
+  };
+  const stormRatio = () => Math.max(0, Math.min(1, stormSeconds() / STORM_DURATION_SEC));
+  const stormUrgent = () => stormActive() && stormSeconds() <= 20;
+  const stormWarn = () => stormActive() && stormSeconds() > 20 && stormSeconds() <= 45;
+
+  const handleSubtabKeyDown = (e: KeyboardEvent, idx: number) => {
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % MODE_OPTIONS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + MODE_OPTIONS.length) % MODE_OPTIONS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = MODE_OPTIONS.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      const target = MODE_OPTIONS[nextIdx];
+      switchTab(target.id);
+      const btn = subtabsEl?.querySelector<HTMLButtonElement>(`[data-mode="${target.id}"]`);
+      btn?.focus();
+    }
+  };
 
   const themeSelectOptions = createMemo(() => [
     { value: 'all', label: tr('All motifs', 'Todos los motivos') },
@@ -522,17 +651,24 @@ export function TacticsModule() {
   });
 
   return (
-    <div class="space-y-3">
+    <div class="space-y-2.5">
       {/* Sleek borderless underline sub-tabs (eliminates stacked dark pill tower) */}
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" aria-label={tr('Puzzle modes', 'Modos de táctica')} class="dc-subtabs">
+        <div
+          ref={subtabsEl}
+          role="tablist"
+          aria-label={tr('Puzzle modes', 'Modos de táctica')}
+          class="dc-subtabs"
+        >
           <For each={MODE_OPTIONS}>
-            {(opt) => {
+            {(opt, idx) => {
               const active = () => tab() === opt.id;
               return (
                 <button
                   type="button"
                   role="tab"
+                  data-mode={opt.id}
+                  tabIndex={active() ? 0 : -1}
                   class="dc-subtab"
                   aria-selected={active() ? 'true' : 'false'}
                   onPointerOver={() => {
@@ -541,6 +677,7 @@ export function TacticsModule() {
                   onFocus={() => {
                     if (opt.id === 'woodpecker') void WoodpeckerView.preload();
                   }}
+                  onKeyDown={(e) => handleSubtabKeyDown(e, idx())}
                   onClick={() => switchTab(opt.id)}
                 >
                   <span>{lang() === 'es' ? opt.labelEs : opt.labelEn}</span>
@@ -579,7 +716,7 @@ export function TacticsModule() {
               <div
                 ref={boardWrapEl}
                 class="w-full"
-                style={{ 'max-width': 'min(calc(100dvh - 210px), 560px)' }}
+                style={{ 'max-width': 'min(calc(100dvh - 196px), 552px)' }}
               >
                 <ChessboardSolid
                   fen={fen()}
@@ -589,88 +726,162 @@ export function TacticsModule() {
                   arrows={hintArrow()}
                   blindfold={tab() === 'blindfold'}
                   onMove={(from, to, promo) => void handlePuzzleMove(from, to, promo)}
-                  maxWidth={560}
+                  maxWidth={552}
                 />
               </div>
             </div>
 
-            <div class="space-y-3 lg:col-span-5">
+            <div class="space-y-2.5 lg:col-span-5">
               {/* Primary Puzzle Companion Card */}
-              <section class="content-box surface-container-low" style={{ padding: '16px', gap: '14px' }}>
+              <section
+                class="content-box surface-container-low"
+                style={{ padding: '14px 16px', gap: '11px' }}
+              >
                 <Show when={tab() === 'storm'}>
-                  <div
-                    class="dc-row-card flex items-center justify-between gap-3"
-                    style={{ padding: '10px 14px' }}
-                  >
-                    <div class="flex items-center gap-3.5 tabular-nums">
-                      <span
-                        class="text-[22px] font-semibold text-[var(--accent)] leading-none"
-                        style={{ 'font-family': 'var(--app-mono-font)' }}
-                      >
-                        {Math.floor(stormSeconds() / 60)}:{String(stormSeconds() % 60).padStart(2, '0')}
-                      </span>
-                      <div class="text-[12px] text-[var(--text-secondary)] leading-snug">
-                        <div>
-                          {tr('Score:', 'Puntos:')}{' '}
-                          <strong class="text-[var(--text-primary)]">
-                            <DuRollingNumber value={stormScore()} />
-                          </strong>
-                        </div>
-                        <div>
-                          {tr('Streak:', 'Racha:')} <DuRollingNumber value={stormStreak()} /> ·{' '}
-                          {tr('Misses:', 'Errores:')} {stormErrors()}
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStormSeconds(180);
-                        setStormScore(0);
-                        setStormStreak(0);
-                        setStormErrors(0);
-                        setStormActive(true);
-                        void fetchNextPuzzle('storm');
-                      }}
-                      class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
-                    >
-                      {stormActive() ? tr('Restart', 'Reiniciar') : tr('Start Storm', 'Iniciar Storm')}
-                    </button>
-                  </div>
-                </Show>
-
-                <Show when={tab() === 'woodpecker' && activeWp()}>
-                  {(wp) => (
-                    <div
-                      class="dc-row-card flex items-center justify-between gap-2"
-                      style={{ padding: '10px 14px' }}
-                    >
-                      <div class="min-w-0">
-                        <div class="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                          {wp().set.name}
-                        </div>
-                        <div class="text-[11.5px] text-[var(--text-muted)] tabular-nums">
-                          {tr('Puzzle', 'Ejercicio')} <DuRollingNumber value={wp().index + 1} /> /{' '}
-                          {wp().puzzles.length}
+                  <div class="dc-row-card space-y-2" style={{ padding: '10px 12px' }}>
+                    <div class="flex items-center justify-between gap-2.5">
+                      <div class="flex items-center gap-3 tabular-nums">
+                        <span
+                          class="text-[21px] font-semibold leading-none"
+                          style={{
+                            'font-family': 'var(--app-mono-font)',
+                            color: stormUrgent()
+                              ? 'var(--state-danger)'
+                              : stormWarn()
+                                ? 'var(--state-warn)'
+                                : 'var(--accent)',
+                            transition: 'color 200ms ease',
+                          }}
+                        >
+                          {formatClock(stormSeconds())}
+                        </span>
+                        <div class="text-[12px] text-[var(--text-secondary)] leading-snug">
+                          <div class="flex items-center gap-1.5">
+                            <span>
+                              {tr('Score:', 'Puntos:')}{' '}
+                              <strong class="text-[var(--text-primary)]">
+                                <DuRollingNumber value={stormScore()} />
+                              </strong>
+                            </span>
+                            <Show when={!stormActive() && stormSeconds() === 0}>
+                              <DuBadge tone="warning" size="xs">
+                                {tr("Time's up", '¡Tiempo!')}
+                              </DuBadge>
+                            </Show>
+                          </div>
+                          <div>
+                            {tr('Streak:', 'Racha:')} <DuRollingNumber value={stormStreak()} /> ·{' '}
+                            {tr('Misses:', 'Errores:')} {stormErrors()}
+                          </div>
                         </div>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setActiveWp(null)}
-                        class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                        onClick={() => {
+                          setStormSeconds(STORM_DURATION_SEC);
+                          setStormScore(0);
+                          setStormStreak(0);
+                          setStormErrors(0);
+                          setStormActive(true);
+                          void fetchNextPuzzle('storm');
+                        }}
+                        class="style-7 slim rounded primary-container on-primary-container-text anim-ripple shrink-0"
                       >
-                        {tr('Exit cycle', 'Salir')}
+                        {stormActive() ? tr('Restart', 'Reiniciar') : tr('Start Storm', 'Iniciar Storm')}
                       </button>
                     </div>
-                  )}
+
+                    {/* GPU-composited scaleX Storm countdown progress bar */}
+                    <div
+                      role="progressbar"
+                      aria-label={tr('Storm time remaining', 'Tiempo restante de Storm')}
+                      aria-valuemin={0}
+                      aria-valuemax={STORM_DURATION_SEC}
+                      aria-valuenow={stormSeconds()}
+                      aria-valuetext={formatClock(stormSeconds())}
+                      class="h-1.5 w-full overflow-hidden rounded-full"
+                      style={{
+                        background: 'color-mix(in oklab, var(--md-sys-color-on-surface) 10%, transparent)',
+                      }}
+                    >
+                      <div
+                        class="h-full w-full rounded-full"
+                        style={{
+                          background: stormUrgent()
+                            ? 'var(--state-danger)'
+                            : stormWarn()
+                              ? 'var(--state-warn)'
+                              : 'var(--accent)',
+                          opacity: stormActive() || stormSeconds() > 0 ? 1 : 0.4,
+                          transform: `scaleX(${stormRatio().toFixed(4)})`,
+                          'transform-origin': 'left center',
+                          transition: stormActive()
+                            ? 'transform calc(950ms * var(--motion-scale, 1)) linear, background-color 220ms ease'
+                            : 'transform calc(180ms * var(--motion-scale, 1)) var(--ease-crisp), background-color 220ms ease',
+                          'will-change': stormActive() ? 'transform' : 'auto',
+                        }}
+                      />
+                    </div>
+                  </div>
+                </Show>
+
+                <Show when={tab() === 'woodpecker' && activeWp()}>
+                  {(wp) => {
+                    const ratio = () =>
+                      wp().puzzles.length > 0 ? Math.min(1, wp().index / wp().puzzles.length) : 0;
+                    return (
+                      <div class="dc-row-card space-y-2" style={{ padding: '10px 12px' }}>
+                        <div class="flex items-center justify-between gap-2">
+                          <div class="min-w-0">
+                            <div class="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                              {wp().set.name}
+                            </div>
+                            <div class="text-[11.5px] text-[var(--text-muted)] tabular-nums">
+                              {tr('Puzzle', 'Ejercicio')} <DuRollingNumber value={wp().index + 1} /> /{' '}
+                              {wp().puzzles.length} · {formatClock(wp().elapsedSeconds)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveWp(null)}
+                            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0"
+                          >
+                            {tr('Exit cycle', 'Salir')}
+                          </button>
+                        </div>
+                        <div
+                          role="progressbar"
+                          aria-label={tr('Woodpecker cycle progress', 'Progreso del ciclo Woodpecker')}
+                          aria-valuemin={0}
+                          aria-valuemax={wp().puzzles.length}
+                          aria-valuenow={wp().index}
+                          class="h-1.5 w-full overflow-hidden rounded-full"
+                          style={{
+                            background:
+                              'color-mix(in oklab, var(--md-sys-color-on-surface) 10%, transparent)',
+                          }}
+                        >
+                          <div
+                            class="h-full w-full rounded-full"
+                            style={{
+                              background: 'var(--accent)',
+                              transform: `scaleX(${ratio().toFixed(4)})`,
+                              'transform-origin': 'left center',
+                              transition: 'transform calc(200ms * var(--motion-scale, 1)) var(--ease-crisp)',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  }}
                 </Show>
 
                 <Show
                   when={tab() === 'fsrs'}
                   fallback={
                     <DuSkeletonReveal loading={loadingPuzzle() && !puzzle()} variant="lines" rows={4}>
-                      <div class="space-y-3">
-                        <div class="flex items-center justify-between gap-2">
+                      <div class="space-y-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
                           <div class="flex items-center gap-2 min-w-0">
                             <span
                               class="inline-block h-2.5 w-2.5 rounded-full shrink-0"
@@ -684,17 +895,35 @@ export function TacticsModule() {
                               <DuSlotText text={statusHeading()} />
                             </span>
                           </div>
-                          <Show when={puzzle()}>
-                            {(p) => (
-                              <DuBadge tone="neutral" size="sm" mono>
-                                {p().rating} Elo
-                              </DuBadge>
-                            )}
-                          </Show>
+                          <div class="flex items-center gap-1.5 shrink-0">
+                            <Show when={activeStreak() > 0}>
+                              <span ref={streakBadgeEl} class="inline-flex">
+                                <DuBadge
+                                  tone={streakTone()}
+                                  size="sm"
+                                  mono
+                                  icon={() => <Flame class="h-3 w-3" aria-hidden="true" />}
+                                  title={tr('Current clean solve streak', 'Racha actual sin errores')}
+                                >
+                                  <DuRollingNumber
+                                    value={activeStreak()}
+                                    suffix={activeStreak() >= 3 ? '×' : undefined}
+                                  />
+                                </DuBadge>
+                              </span>
+                            </Show>
+                            <Show when={puzzle()}>
+                              {(p) => (
+                                <DuBadge tone="neutral" size="sm" mono>
+                                  {p().rating} Elo
+                                </DuBadge>
+                              )}
+                            </Show>
+                          </div>
                         </div>
 
                         <Show when={tab() === 'blindfold'}>
-                          <p class="text-[12.5px] text-[var(--text-secondary)] m-0">
+                          <p class="text-[12px] text-[var(--text-secondary)] m-0">
                             {tr(
                               'Hover the board briefly to peek at piece placement.',
                               'Pasa el cursor sobre el tablero para confirmar posiciones.'
@@ -706,32 +935,40 @@ export function TacticsModule() {
                           <Show when={status() === 'solved'}>
                             <div
                               ref={feedbackEl}
-                              class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px]"
+                              class="flex items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-[12.5px]"
                               style={{
                                 background: 'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))',
                                 color: 'var(--text-primary)',
                               }}
                             >
-                              <CheckCircle2
-                                class="h-4 w-4 shrink-0"
-                                style={{ color: 'var(--state-good)' }}
-                                aria-hidden="true"
-                              />
-                              <span>
-                                {tr('Solved.', 'Resuelto.')}{' '}
-                                <Show when={ratingDelta() !== null}>
-                                  <strong class="tabular-nums">
-                                    ({(ratingDelta() ?? 0) >= 0 ? `+${ratingDelta()}` : ratingDelta()} Elo)
-                                  </strong>
-                                </Show>
+                              <span class="flex items-center gap-2 min-w-0">
+                                <CheckCircle2
+                                  class="h-4 w-4 shrink-0"
+                                  style={{ color: 'var(--state-good)' }}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {tr('Solved.', 'Resuelto.')}{' '}
+                                  <Show when={ratingDelta() !== null}>
+                                    <strong class="tabular-nums">
+                                      ({(ratingDelta() ?? 0) >= 0 ? `+${ratingDelta()}` : ratingDelta()} Elo)
+                                    </strong>
+                                  </Show>
+                                </span>
                               </span>
+                              <Show when={tab() !== 'woodpecker'}>
+                                <span class="hidden sm:inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] shrink-0">
+                                  <kbd class="dc-kbd">{tr('Space', 'Espacio')}</kbd>
+                                  <span>{tr('next', 'sig.')}</span>
+                                </span>
+                              </Show>
                             </div>
                           </Show>
 
                           <Show when={status() === 'wrong'}>
                             <div
                               ref={feedbackEl}
-                              class="flex items-center gap-2 rounded-[10px] px-3 py-2.5 text-[12.5px]"
+                              class="flex items-center gap-2 rounded-[10px] px-3 py-2 text-[12.5px]"
                               style={{
                                 background:
                                   'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
@@ -750,9 +987,16 @@ export function TacticsModule() {
                         </div>
 
                         <div class="flex flex-wrap items-center gap-1.5">
-                          <button type="button" onClick={showHint} class="dc-tool-btn dc-tool-btn--tonal">
+                          <button
+                            type="button"
+                            onClick={showHint}
+                            aria-keyshortcuts="h"
+                            title={tr('Hint (H)', 'Pista (H)')}
+                            class="dc-tool-btn dc-tool-btn--tonal"
+                          >
                             <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
                             <span>{tr('Hint', 'Pista')}</span>
+                            <kbd class="dc-kbd hidden sm:inline-flex">H</kbd>
                           </button>
                           <Show when={puzzle() && status() !== 'solved'}>
                             <button
@@ -775,21 +1019,19 @@ export function TacticsModule() {
                               }}
                               class="dc-tool-btn dc-tool-btn--tonal"
                             >
-                              {tr('Solution', 'Ver solución')}
+                              {tr('Solution', 'Solución')}
                             </button>
                           </Show>
                           <button
                             type="button"
-                            onClick={() =>
-                              openInAnalysis({
-                                fen: fen(),
-                                title: `${tr('Puzzle', 'Ejercicio')} #${puzzle()?.id ?? ''}`,
-                              })
-                            }
+                            onClick={openCurrentInAnalysis}
+                            aria-keyshortcuts="a"
+                            title={tr('Open in Analyze (A)', 'Abrir en Analizar (A)')}
                             class="dc-tool-btn dc-tool-btn--tonal"
                           >
                             <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
                             <span>{tr('Analyze', 'Analizar')}</span>
+                            <kbd class="dc-kbd hidden sm:inline-flex">A</kbd>
                           </button>
                           <DuIconSwapButton
                             icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
@@ -797,26 +1039,35 @@ export function TacticsModule() {
                             title={tr('Copy FEN', 'Copiar FEN')}
                             ariaLabel={tr('Copy puzzle FEN', 'Copiar FEN del ejercicio')}
                             class="dc-tool-btn dc-tool-btn--icon dc-tool-btn--tonal"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard?.writeText(fen());
-                                showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
-                              } catch {
-                                showToast(
-                                  tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'),
-                                  'info'
-                                );
-                              }
-                            }}
+                            onClick={copyCurrentFen}
                           />
-                          <button
-                            type="button"
-                            onClick={() => void fetchNextPuzzle()}
-                            class="ml-auto style-7 slim rounded primary-container on-primary-container-text anim-ripple"
-                          >
-                            <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{tr('Next', 'Siguiente')}</span>
-                          </button>
+                          <Show when={tab() !== 'woodpecker'}>
+                            <button
+                              type="button"
+                              onClick={() => void fetchNextPuzzle()}
+                              aria-keyshortcuts={status() === 'solved' ? 'Space Enter' : undefined}
+                              title={
+                                status() === 'solved'
+                                  ? tr('Next puzzle (Space / Enter)', 'Siguiente puzzle (Espacio / Enter)')
+                                  : tr('Skip to next puzzle', 'Saltar al siguiente puzzle')
+                              }
+                              class="ml-auto style-7 slim rounded primary-container on-primary-container-text anim-ripple"
+                            >
+                              <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{tr('Next', 'Siguiente')}</span>
+                              <Show when={status() === 'solved'}>
+                                <kbd
+                                  class="dc-kbd hidden sm:inline-flex"
+                                  style={{
+                                    background: 'color-mix(in oklab, currentColor 16%, transparent)',
+                                    color: 'inherit',
+                                  }}
+                                >
+                                  ↵
+                                </kbd>
+                              </Show>
+                            </button>
+                          </Show>
                         </div>
 
                         <Show when={puzzle() && status() === 'solved'}>
@@ -838,9 +1089,9 @@ export function TacticsModule() {
                           </DuPrettyDetails>
                         </Show>
 
-                        {/* Quiet Session Stats Footer — balances right rail next to 560px board */}
+                        {/* Quiet Session Stats Footer — balanced right rail inside 1440×900 */}
                         <div
-                          class="grid grid-cols-3 gap-2 pt-3 tabular-nums"
+                          class="grid grid-cols-3 gap-2 pt-2.5 tabular-nums"
                           style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
                         >
                           <div>
@@ -854,7 +1105,7 @@ export function TacticsModule() {
                           <div ref={streakEl}>
                             <div class="text-[11px] text-[var(--text-muted)]">{tr('Streak', 'Racha')}</div>
                             <div class="text-[13px] font-semibold text-[var(--text-primary)]">
-                              <DuRollingNumber value={sessionStreak()} />
+                              <DuRollingNumber value={activeStreak()} />
                             </div>
                           </div>
                           <div class="text-right">
@@ -886,7 +1137,7 @@ export function TacticsModule() {
                       }
                     >
                       {(card) => (
-                        <div class="space-y-3">
+                        <div class="space-y-2.5">
                           <div class="flex items-center justify-between text-[12px] text-[var(--text-muted)] tabular-nums">
                             <span>
                               {tr('Card', 'Tarjeta')} <DuRollingNumber value={fsrsIdx() + 1} /> /{' '}
@@ -899,7 +1150,64 @@ export function TacticsModule() {
                           <h3 class="text-[14px] font-semibold text-[var(--text-primary)] m-0">
                             {card().title}
                           </h3>
-                          <p class="text-[12.5px] text-[var(--text-secondary)] m-0">{card().promptNote}</p>
+                          <Show when={card().promptNote}>
+                            <p class="text-[12.5px] text-[var(--text-secondary)] m-0">{card().promptNote}</p>
+                          </Show>
+
+                          <div aria-live="polite">
+                            <Show when={status() === 'wrong'}>
+                              <div
+                                ref={feedbackEl}
+                                class="flex items-center gap-2 rounded-[10px] px-3 py-2 text-[12.5px]"
+                                style={{
+                                  background:
+                                    'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
+                                  color: 'var(--state-danger)',
+                                }}
+                              >
+                                <XCircle class="h-4 w-4 shrink-0" aria-hidden="true" />
+                                <span>
+                                  {tr(
+                                    'Not the saved move. Follow the hint arrow and try again.',
+                                    'No es la jugada guardada. Revisa la flecha guía e intenta de nuevo.'
+                                  )}
+                                </span>
+                              </div>
+                            </Show>
+                          </div>
+
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={showHint}
+                              aria-keyshortcuts="h"
+                              title={tr('Hint (H)', 'Pista (H)')}
+                              class="dc-tool-btn dc-tool-btn--tonal"
+                            >
+                              <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{tr('Hint', 'Pista')}</span>
+                              <kbd class="dc-kbd hidden sm:inline-flex">H</kbd>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={openCurrentInAnalysis}
+                              aria-keyshortcuts="a"
+                              title={tr('Open in Analyze (A)', 'Abrir en Analizar (A)')}
+                              class="dc-tool-btn dc-tool-btn--tonal"
+                            >
+                              <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{tr('Analyze', 'Analizar')}</span>
+                              <kbd class="dc-kbd hidden sm:inline-flex">A</kbd>
+                            </button>
+                            <DuIconSwapButton
+                              icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
+                              iconOnly
+                              title={tr('Copy FEN', 'Copiar FEN')}
+                              ariaLabel={tr('Copy card FEN', 'Copiar FEN de la tarjeta')}
+                              class="dc-tool-btn dc-tool-btn--icon dc-tool-btn--tonal"
+                              onClick={copyCurrentFen}
+                            />
+                          </div>
 
                           <Show when={fsrsAwaitingGrade()}>
                             <div ref={feedbackEl} class="space-y-2 pt-1" aria-live="polite">
@@ -962,9 +1270,9 @@ export function TacticsModule() {
               <Show when={tab() === 'adaptive' || tab() === 'blindfold'}>
                 <section
                   class="content-box surface-container-low"
-                  style={{ padding: '14px 16px', gap: '12px' }}
+                  style={{ padding: '12px 16px', gap: '10px' }}
                 >
-                  <div class="space-y-2">
+                  <div class="space-y-1.5">
                     <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
                       {tr('Tactical motif', 'Motivo táctico')}
                     </span>
@@ -1001,7 +1309,7 @@ export function TacticsModule() {
                   </div>
 
                   <div
-                    class="space-y-2.5 pt-2.5"
+                    class="space-y-2 pt-2"
                     style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
                   >
                     <DuSwitch
@@ -1011,8 +1319,8 @@ export function TacticsModule() {
                     />
 
                     <Show when={customRange()}>
-                      <div class="space-y-2.5">
-                        <div class="flex flex-wrap items-center gap-2">
+                      <div class="space-y-2">
+                        <div class="flex flex-wrap items-center gap-x-3.5 gap-y-2">
                           <DuStepper
                             compact
                             label={tr('Min', 'Mín.')}
@@ -1021,6 +1329,7 @@ export function TacticsModule() {
                             max={Math.max(500, maxRating() - 100)}
                             step={50}
                             unit="Elo"
+                            class="[&_.dc-stepper__val]:min-w-[64px]"
                             onChange={setMinRating}
                           />
                           <DuStepper
@@ -1031,6 +1340,7 @@ export function TacticsModule() {
                             max={3000}
                             step={50}
                             unit="Elo"
+                            class="[&_.dc-stepper__val]:min-w-[64px]"
                             onChange={setMaxRating}
                           />
                         </div>

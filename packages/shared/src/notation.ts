@@ -16,21 +16,55 @@ const ES_TO_EN_PIECE: Record<string, string> = {
   C: 'N',
 };
 
+const EN_TO_ES_PROMO: Record<string, string> = {
+  Q: 'D',
+  R: 'T',
+  B: 'A',
+  N: 'C',
+};
+
+const ES_TO_EN_PROMO: Record<string, string> = {
+  D: 'Q',
+  T: 'R',
+  A: 'B',
+  C: 'N',
+};
+
+const EN_PROMO_RE = /=([QRBN])/g;
+const ES_PROMO_RE = /=([DTAC])/g;
+
+function replaceEnPromo(_: string, p: string): string {
+  return `=${EN_TO_ES_PROMO[p] ?? p}`;
+}
+
+function replaceEsPromo(_: string, p: string): string {
+  return `=${ES_TO_EN_PROMO[p] ?? p}`;
+}
+
 /**
  * Convierte una jugada SAN en inglés (Nf3, Qxd5+, e8=Q#, O-O)
  * a notación algebraica oficial en español (Cf3, Dxd5+, e8=D#, O-O).
  */
 export function sanToSpanish(san: string): string {
   if (!san) return san;
-  if (san.startsWith('O-O') || san.startsWith('0-0')) return san;
-
-  let out = san;
-  const first = out[0];
-  if (first && EN_TO_ES_PIECE[first]) {
-    out = EN_TO_ES_PIECE[first] + out.slice(1);
+  const first = san[0];
+  if ((first === 'O' || first === '0') && (san.startsWith('O-O') || san.startsWith('0-0'))) {
+    return san;
   }
-  out = out.replace(/=([QRBN])/g, (_, p: string) => `=${EN_TO_ES_PIECE[p] ?? p}`);
-  return out;
+
+  const mappedFirst = EN_TO_ES_PIECE[first];
+  const eqIdx = san.indexOf('=');
+  if (eqIdx === -1) {
+    return mappedFirst ? mappedFirst + san.slice(1) : san;
+  }
+
+  const base = mappedFirst ? mappedFirst + san.slice(1) : san;
+  if (base.indexOf('=', eqIdx + 1) === -1) {
+    const promo = base[eqIdx + 1];
+    const mappedPromo = promo ? EN_TO_ES_PROMO[promo] : undefined;
+    return mappedPromo ? `${base.slice(0, eqIdx + 1)}${mappedPromo}${base.slice(eqIdx + 2)}` : base;
+  }
+  return base.replace(EN_PROMO_RE, replaceEnPromo);
 }
 
 /**
@@ -39,15 +73,24 @@ export function sanToSpanish(san: string): string {
  */
 export function spanishToSan(sanEs: string): string {
   if (!sanEs) return sanEs;
-  if (sanEs.startsWith('O-O') || sanEs.startsWith('0-0')) return sanEs;
-
-  let out = sanEs;
-  const first = out[0];
-  if (first && ES_TO_EN_PIECE[first]) {
-    out = ES_TO_EN_PIECE[first] + out.slice(1);
+  const first = sanEs[0];
+  if ((first === 'O' || first === '0') && (sanEs.startsWith('O-O') || sanEs.startsWith('0-0'))) {
+    return sanEs;
   }
-  out = out.replace(/=([DTAC])/g, (_, p: string) => `=${ES_TO_EN_PIECE[p] ?? p}`);
-  return out;
+
+  const mappedFirst = ES_TO_EN_PIECE[first];
+  const eqIdx = sanEs.indexOf('=');
+  if (eqIdx === -1) {
+    return mappedFirst ? mappedFirst + sanEs.slice(1) : sanEs;
+  }
+
+  const base = mappedFirst ? mappedFirst + sanEs.slice(1) : sanEs;
+  if (base.indexOf('=', eqIdx + 1) === -1) {
+    const promo = base[eqIdx + 1];
+    const mappedPromo = promo ? ES_TO_EN_PROMO[promo] : undefined;
+    return mappedPromo ? `${base.slice(0, eqIdx + 1)}${mappedPromo}${base.slice(eqIdx + 2)}` : base;
+  }
+  return base.replace(ES_PROMO_RE, replaceEsPromo);
 }
 
 export function formatSan(san: string, style: NotationStyle): string {
@@ -207,76 +250,79 @@ export function translateTheme(theme: string): string {
   return TACTIC_THEMES_ES[theme]?.label ?? theme;
 }
 
-const OPENING_REPLACEMENTS: Array<[RegExp, string]> = [
-  [/\bSicilian Defense\b/g, 'Defensa Siciliana'],
-  [/\bFrench Defense\b/g, 'Defensa Francesa'],
-  [/\bCaro-Kann Defense\b/g, 'Defensa Caro-Kann'],
-  [/\bItalian Game\b/g, 'Apertura Italiana'],
-  [/\bRuy Lopez\b/g, 'Apertura Española (Ruy López)'],
-  [/\bQueen's Gambit Declined\b/g, 'Gambito de Dama Declinado'],
-  [/\bQueen's Gambit Accepted\b/g, 'Gambito de Dama Aceptado'],
-  [/\bQueen's Gambit\b/g, 'Gambito de Dama'],
-  [/\bQueen's Pawn Game\b/g, 'Apertura de Peón de Dama'],
-  [/\bKing's Pawn Game\b/g, 'Apertura de Peón de Rey'],
-  [/\bKing's Knight Opening\b/g, 'Apertura de Caballo de Rey'],
-  [/\bCenter Game\b/g, 'Apertura del Centro'],
-  [/\bDanish Gambit\b/g, 'Gambito Danés'],
-  [/\bPonziani Opening\b/g, 'Apertura Ponziani'],
-  [/\bDamiano Defense\b/g, 'Defensa Damiano'],
-  [/\bLatvian Gambit\b/g, 'Gambito Letón'],
-  [/\bElephant Gambit\b/g, 'Gambito Elefante'],
-  [/\bVienna Gambit\b/g, 'Gambito Vienés'],
-  [/\bKing's Indian Defense\b/g, 'Defensa India de Rey'],
-  [/\bQueen's Indian Defense\b/g, 'Defensa India de Dama'],
-  [/\bNimzo-Indian Defense\b/g, 'Defensa Nimzoindia'],
-  [/\bGrünfeld Defense\b/g, 'Defensa Grünfeld'],
-  [/\bSlav Defense\b/g, 'Defensa Eslava'],
-  [/\bSemi-Slav Defense\b/g, 'Defensa Semieslava'],
-  [/\bScandinavian Defense\b/g, 'Defensa Escandinava'],
-  [/\bAlekhine Defense\b/g, 'Defensa Alekhine'],
-  [/\bPirc Defense\b/g, 'Defensa Pirc'],
-  [/\bModern Defense\b/g, 'Defensa Moderna'],
-  [/\bDutch Defense\b/g, 'Defensa Holandesa'],
-  [/\bPhilidor Defense\b/g, 'Defensa Philidor'],
-  [/\bPetrov's Defense\b/g, 'Defensa Petrov (Rusa)'],
-  [/\bRussian Game\b/g, 'Apertura Rusa (Petrov)'],
-  [/\bScotch Game\b/g, 'Apertura Escocesa'],
-  [/\bVienna Game\b/g, 'Apertura Vienesa'],
-  [/\bEnglish Opening\b/g, 'Apertura Inglesa'],
-  [/\bRéti Opening\b/g, 'Apertura Réti'],
-  [/\bCatalan Opening\b/g, 'Apertura Catalana'],
-  [/\bLondon System\b/g, 'Sistema Londres'],
-  [/\bKing's Gambit\b/g, 'Gambito de Rey'],
-  [/\bFour Knights Game\b/g, 'Apertura de los Cuatro Caballos'],
-  [/\bThree Knights Opening\b/g, 'Apertura de los Tres Caballos'],
-  [/\bTwo Knights Defense\b/g, 'Defensa de los Dos Caballos'],
-  [/\bBishop's Opening\b/g, 'Apertura del Alfil'],
-  [/\bBenoni Defense\b/g, 'Defensa Benoni'],
-  [/\bBird Opening\b/g, 'Apertura Bird'],
-  [/\bTrompowsky Attack\b/g, 'Ataque Trompowsky'],
-  [/\bTorre Attack\b/g, 'Ataque Torre (Carlos Torre)'],
-  [/\bMexican Defense\b/g, 'Defensa Mexicana (Dos Caballos Tango)'],
-  [/\bVariation\b/g, 'Variante'],
-  [/\bAttack\b/g, 'Ataque'],
-  [/\bDefense\b/g, 'Defensa'],
-  [/\bGambit\b/g, 'Gambito'],
-  [/\bExchange\b/g, 'Cambio'],
-  [/\bAdvance\b/g, 'Avance'],
-  [/\bClassical\b/g, 'Clásica'],
-  [/\bClosed\b/g, 'Cerrada'],
-  [/\bOpen\b/g, 'Abierta'],
-  [/\bDeclined\b/g, 'Declinado'],
-  [/\bAccepted\b/g, 'Aceptado'],
-  [/\bOpening\b/g, 'Apertura'],
-  [/\bGame\b/g, 'Partida'],
-];
+const OPENING_TRANSLATIONS: Record<string, string> = {
+  'Sicilian Defense': 'Defensa Siciliana',
+  'French Defense': 'Defensa Francesa',
+  'Caro-Kann Defense': 'Defensa Caro-Kann',
+  'Italian Game': 'Apertura Italiana',
+  'Ruy Lopez': 'Apertura Española (Ruy López)',
+  "Queen's Gambit Declined": 'Gambito de Dama Declinado',
+  "Queen's Gambit Accepted": 'Gambito de Dama Aceptado',
+  "Queen's Gambit": 'Gambito de Dama',
+  "Queen's Pawn Game": 'Apertura de Peón de Dama',
+  "King's Pawn Game": 'Apertura de Peón de Rey',
+  "King's Knight Opening": 'Apertura de Caballo de Rey',
+  'Center Game': 'Apertura del Centro',
+  'Danish Gambit': 'Gambito Danés',
+  'Ponziani Opening': 'Apertura Ponziani',
+  'Damiano Defense': 'Defensa Damiano',
+  'Latvian Gambit': 'Gambito Letón',
+  'Elephant Gambit': 'Gambito Elefante',
+  'Vienna Gambit': 'Gambito Vienés',
+  "King's Indian Defense": 'Defensa India de Rey',
+  "Queen's Indian Defense": 'Defensa India de Dama',
+  'Nimzo-Indian Defense': 'Defensa Nimzoindia',
+  'Grünfeld Defense': 'Defensa Grünfeld',
+  'Semi-Slav Defense': 'Defensa Semieslava',
+  'Slav Defense': 'Defensa Eslava',
+  'Scandinavian Defense': 'Defensa Escandinava',
+  'Alekhine Defense': 'Defensa Alekhine',
+  'Pirc Defense': 'Defensa Pirc',
+  'Modern Defense': 'Defensa Moderna',
+  'Dutch Defense': 'Defensa Holandesa',
+  'Philidor Defense': 'Defensa Philidor',
+  "Petrov's Defense": 'Defensa Petrov (Rusa)',
+  'Russian Game': 'Apertura Rusa (Petrov)',
+  'Scotch Game': 'Apertura Escocesa',
+  'Vienna Game': 'Apertura Vienesa',
+  'English Opening': 'Apertura Inglesa',
+  'Réti Opening': 'Apertura Réti',
+  'Catalan Opening': 'Apertura Catalana',
+  'London System': 'Sistema Londres',
+  "King's Gambit": 'Gambito de Rey',
+  'Four Knights Game': 'Apertura de los Cuatro Caballos',
+  'Three Knights Opening': 'Apertura de los Tres Caballos',
+  'Two Knights Defense': 'Defensa de los Dos Caballos',
+  "Bishop's Opening": 'Apertura del Alfil',
+  'Benoni Defense': 'Defensa Benoni',
+  'Bird Opening': 'Apertura Bird',
+  'Trompowsky Attack': 'Ataque Trompowsky',
+  'Torre Attack': 'Ataque Torre (Carlos Torre)',
+  'Mexican Defense': 'Defensa Mexicana (Dos Caballos Tango)',
+  Variation: 'Variante',
+  Attack: 'Ataque',
+  Defense: 'Defensa',
+  Gambit: 'Gambito',
+  Exchange: 'Cambio',
+  Advance: 'Avance',
+  Classical: 'Clásica',
+  Closed: 'Cerrada',
+  Open: 'Abierta',
+  Declined: 'Declinado',
+  Accepted: 'Aceptado',
+  Opening: 'Apertura',
+  Game: 'Partida',
+};
+
+const OPENING_COMBINED_RE = new RegExp(`\\b(?:${Object.keys(OPENING_TRANSLATIONS).join('|')})\\b`, 'g');
+
+function replaceOpeningMatch(match: string): string {
+  return OPENING_TRANSLATIONS[match] ?? match;
+}
 
 export function translateOpeningName(name: string): string {
-  let result = name;
-  for (const [pattern, replacement] of OPENING_REPLACEMENTS) {
-    result = result.replace(pattern, replacement);
-  }
-  return result;
+  if (!name) return name;
+  return name.replace(OPENING_COMBINED_RE, replaceOpeningMatch);
 }
 
 export const MOVE_CLASS_META: Record<MoveClassification, { labelEs: string; symbol: string; color: string }> =

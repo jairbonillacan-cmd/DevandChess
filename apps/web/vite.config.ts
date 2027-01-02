@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, type Plugin } from 'vite';
 import solid from 'vite-plugin-solid';
-import { stripShowcaseLayerBlocks } from './src/lib/cssStripShowcase';
+import { stripDeadDevandCss } from './src/lib/cssStripShowcase';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEVAND_LAZY_BRIDGE_PATH = path.resolve(__dirname, 'src/lib/devandUiLazy.ts');
@@ -11,7 +11,8 @@ const DEVAND_LAZY_BRIDGE_PATH = path.resolve(__dirname, 'src/lib/devandUiLazy.ts
 /**
  * Mechanical backpressure: redirects dynamic `import('devand-ui')` calls inside `apps/web/src`
  * to the narrow `devandUiLazy.ts` re-export surface so Rollup tree-shakes unused `themes-data.js`
- * (84 KB) and `modals.js` (76 KB) out of the production bundle completely.
+ * (84 KB), `modals.js` (76 KB), and `theme.js` (7.7 KB) out of the production bundle completely
+ * without emitting empty chunks.
  */
 function narrowDynamicDevandUiPlugin(): Plugin {
   return {
@@ -32,19 +33,25 @@ function narrowDynamicDevandUiPlugin(): Plugin {
   };
 }
 
+/**
+ * Strips `@layer showcase { ... }` blocks and confirmed dead showcase/demo widget rules from
+ * `devand-ui` CSS while leaving all 19 themes, 7 nav styles, modals, switches, sliders, tooltips,
+ * and animations 100% intact.
+ */
 function stripUnusedShowcaseLayerPlugin(): Plugin {
   return {
     name: 'devandchess-strip-unused-showcase-layer',
     enforce: 'post',
     transform(code, id) {
-      if (!id.endsWith('.css') || !code.includes('@layer')) return null;
-      const stripped = stripShowcaseLayerBlocks(code);
+      const cleanId = id.split('?')[0];
+      if (!cleanId.endsWith('.css') || !code.includes('@layer')) return null;
+      const stripped = stripDeadDevandCss(code);
       return stripped === code ? null : { code: stripped, map: null };
     },
     generateBundle(_options, bundle) {
       for (const asset of Object.values(bundle)) {
         if (asset.type === 'asset' && asset.fileName.endsWith('.css') && typeof asset.source === 'string') {
-          asset.source = stripShowcaseLayerBlocks(asset.source);
+          asset.source = stripDeadDevandCss(asset.source);
         }
       }
     },
@@ -87,20 +94,13 @@ export default defineConfig({
           ) {
             return 'chess-vendor';
           }
-          if (normalized.includes('/devand-ui/src/js/themes-data.js')) {
-            return 'devand-themes';
-          }
-          if (normalized.includes('/devand-ui/src/js/modals.js')) {
-            return 'devand-modals';
-          }
           if (normalized.includes('/node_modules/lucide-solid/')) {
             return 'icons-vendor';
           }
           if (
             normalized.includes('/devand-ui/src/js/motion-engine.js') ||
             normalized.includes('/devand-ui/src/js/components-new.js') ||
-            normalized.includes('/devand-ui/src/js/icons.js') ||
-            normalized.includes('/devand-ui/src/js/theme.js')
+            normalized.includes('/devand-ui/src/js/icons.js')
           ) {
             return 'ui-vendor';
           }

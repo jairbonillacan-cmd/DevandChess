@@ -5,6 +5,7 @@ PRAGMA busy_timeout = 5000;
 PRAGMA cache_size = -16000;
 PRAGMA temp_store = MEMORY;
 PRAGMA mmap_size = 67108864;
+PRAGMA wal_autocheckpoint = 1000;
 
 -- 1. Perfil y preferencias globales (fila única id=1)
 CREATE TABLE IF NOT EXISTS user_profile (
@@ -44,6 +45,7 @@ CREATE TABLE IF NOT EXISTS daily_logs (
   calculation_drills INTEGER NOT NULL DEFAULT 0,
   study_minutes INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS idx_daily_logs_date ON daily_logs(date DESC);
 
 -- 3. Registro de motores IA locales (Stockfish 19, Lc0 DirectML, Maia-3, UCI externos)
 CREATE TABLE IF NOT EXISTS engines (
@@ -61,6 +63,7 @@ CREATE TABLE IF NOT EXISTS engines (
   version TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_engines_kind_default ON engines(kind, is_default DESC, created_at ASC);
 
 -- 4. Historial de intentos de táctica (ref a data/puzzles.parquet.id)
 CREATE TABLE IF NOT EXISTS puzzle_attempts (
@@ -74,6 +77,7 @@ CREATE TABLE IF NOT EXISTS puzzle_attempts (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_puzzle_attempts_date ON puzzle_attempts(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_puzzle_attempts_created_solved ON puzzle_attempts(created_at DESC, solved);
 
 -- 5. Sets y ciclos del Método Woodpecker
 CREATE TABLE IF NOT EXISTS woodpecker_sets (
@@ -86,6 +90,7 @@ CREATE TABLE IF NOT EXISTS woodpecker_sets (
   puzzle_ids TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_woodpecker_sets_created ON woodpecker_sets(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS woodpecker_cycles (
   id TEXT PRIMARY KEY,
@@ -100,6 +105,8 @@ CREATE TABLE IF NOT EXISTS woodpecker_cycles (
   started_at TEXT NOT NULL DEFAULT (datetime('now')),
   completed_at TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_woodpecker_cycles_set_num ON woodpecker_cycles(set_id, cycle_number ASC);
+CREATE INDEX IF NOT EXISTS idx_woodpecker_cycles_status ON woodpecker_cycles(status);
 
 -- 6. Tarjetas unificadas FSRS v6 (errores propios, aperturas, táctica, finales)
 CREATE TABLE IF NOT EXISTS fsrs_cards (
@@ -122,6 +129,9 @@ CREATE TABLE IF NOT EXISTS fsrs_cards (
 );
 CREATE INDEX IF NOT EXISTS idx_fsrs_due ON fsrs_cards(due);
 CREATE INDEX IF NOT EXISTS idx_fsrs_type ON fsrs_cards(card_type);
+CREATE INDEX IF NOT EXISTS idx_fsrs_type_due ON fsrs_cards(card_type, due);
+CREATE INDEX IF NOT EXISTS idx_fsrs_type_ref_due ON fsrs_cards(card_type, ref_id, due);
+CREATE INDEX IF NOT EXISTS idx_fsrs_stability ON fsrs_cards(stability);
 
 -- 7. Repertorios y árboles de aperturas
 CREATE TABLE IF NOT EXISTS repertoires (
@@ -132,6 +142,7 @@ CREATE TABLE IF NOT EXISTS repertoires (
   stage_min INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_repertoires_color_created ON repertoires(color DESC, created_at ASC);
 
 CREATE TABLE IF NOT EXISTS repertoire_nodes (
   id TEXT PRIMARY KEY,
@@ -146,6 +157,9 @@ CREATE TABLE IF NOT EXISTS repertoire_nodes (
   is_mainline INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_rep_nodes_rep ON repertoire_nodes(repertoire_id);
+CREATE INDEX IF NOT EXISTS idx_rep_nodes_rep_ply ON repertoire_nodes(repertoire_id, ply ASC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_rep_nodes_rep_parent_move ON repertoire_nodes(repertoire_id, parent_id, move_uci);
+CREATE INDEX IF NOT EXISTS idx_rep_nodes_parent ON repertoire_nodes(parent_id);
 
 -- 8. Progreso en 32 finales esenciales
 CREATE TABLE IF NOT EXISTS endgame_progress (
@@ -155,6 +169,7 @@ CREATE TABLE IF NOT EXISTS endgame_progress (
   best_moves INTEGER,
   last_practiced TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_endgame_progress_completed ON endgame_progress(completed);
 
 -- 9. Base personal de partidas (Lichess, Chess.com, PGN, Sparring, Torneos)
 CREATE TABLE IF NOT EXISTS games (
@@ -180,6 +195,10 @@ CREATE TABLE IF NOT EXISTS games (
 );
 CREATE INDEX IF NOT EXISTS idx_games_date ON games(date DESC);
 CREATE INDEX IF NOT EXISTS idx_games_source ON games(source);
+CREATE INDEX IF NOT EXISTS idx_games_created_at ON games(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_games_date_created ON games(date DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_games_source_date_created ON games(source, date DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_games_eco ON games(eco COLLATE NOCASE);
 
 -- 10. Estudios personales por capítulos
 CREATE TABLE IF NOT EXISTS studies (
@@ -189,6 +208,8 @@ CREATE TABLE IF NOT EXISTS studies (
   category TEXT NOT NULL DEFAULT 'personal',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_studies_created_at ON studies(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_studies_category_created ON studies(category, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS study_chapters (
   id TEXT PRIMARY KEY,
@@ -201,6 +222,7 @@ CREATE TABLE IF NOT EXISTS study_chapters (
   guess_mode INTEGER NOT NULL DEFAULT 0,
   player_color TEXT NOT NULL DEFAULT 'white'
 );
+CREATE INDEX IF NOT EXISTS idx_study_chapters_study_order ON study_chapters(study_id, chapter_order ASC, id ASC);
 
 -- 11. Torneos locales contra bots
 CREATE TABLE IF NOT EXISTS tournaments (
@@ -215,6 +237,7 @@ CREATE TABLE IF NOT EXISTS tournaments (
   matches_json TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_tournaments_created_at ON tournaments(created_at DESC);
 
 -- 12. Biblioteca de libros PDF y marcadores de diagramas
 CREATE TABLE IF NOT EXISTS books (
@@ -228,6 +251,7 @@ CREATE TABLE IF NOT EXISTS books (
   diagram_scans_count INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_books_created_at ON books(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS book_bookmarks (
   id TEXT PRIMARY KEY,
@@ -239,6 +263,7 @@ CREATE TABLE IF NOT EXISTS book_bookmarks (
   note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_book_bookmarks_book_page ON book_bookmarks(book_id, page ASC, created_at DESC);
 
 -- 13. Currículo, Gimnasio de Cálculo y Caché Syzygy
 CREATE TABLE IF NOT EXISTS curriculum_progress (
@@ -246,6 +271,7 @@ CREATE TABLE IF NOT EXISTS curriculum_progress (
   completed INTEGER NOT NULL DEFAULT 0,
   completed_at TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_curriculum_progress_completed ON curriculum_progress(completed);
 
 CREATE TABLE IF NOT EXISTS calculation_stats (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -255,6 +281,7 @@ CREATE TABLE IF NOT EXISTS calculation_stats (
   duration_sec INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE INDEX IF NOT EXISTS idx_calculation_stats_created_at ON calculation_stats(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS syzygy_cache (
   fen TEXT PRIMARY KEY,

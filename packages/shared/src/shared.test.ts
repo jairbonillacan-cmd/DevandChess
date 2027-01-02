@@ -1,3 +1,4 @@
+import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
 import {
   APP_LANGUAGES,
@@ -8,12 +9,16 @@ import {
   classifyMove,
   computeMaterialBalance,
   computeMoveAccuracy,
+  countPiecesOnBoard,
   cpToWinProbability,
   createInitialFsrsState,
   DEFAULT_BOARD_PREFERENCES,
   DEFAULT_LANGUAGE,
+  describeIntervalEs,
+  fenToEpd,
   findHangingPieces,
   formatSan,
+  getLegalDestsMap,
   isBoardTheme,
   isLanguage,
   isPieceSet,
@@ -39,6 +44,7 @@ import {
   tsBloodNotation,
   tsBloodZobrist,
   uciListToSanList,
+  uciToSan,
 } from './index.js';
 
 describe('@escaque/shared', () => {
@@ -367,5 +373,303 @@ describe('@escaque/shared', () => {
     expect(insights.bishopPair.white).toBe(true);
     expect(insights.bishopPair.black).toBe(false);
     expect(insights.openFiles).toContain('a');
+  });
+
+  it('handles promotions, underpromotions, and Spanish promotion formatting accurately', () => {
+    const promoFen = '3r2k1/4P3/8/8/8/8/1p6/R3K3 w - - 0 1';
+    expect(uciToSan(promoFen, 'e7e8q')).toBe('e8=Q+');
+    expect(uciToSan(promoFen, 'e7e8r')).toBe('e8=R+');
+    expect(uciToSan(promoFen, 'e7e8b')).toBe('e8=B');
+    expect(uciToSan(promoFen, 'e7e8n')).toBe('e8=N');
+    expect(uciToSan(promoFen, 'e7d8q')).toBe('exd8=Q+');
+    expect(uciToSan(promoFen, 'e7d8n')).toBe('exd8=N');
+    // Missing or invalid promotion suffix must be rejected
+    expect(uciToSan(promoFen, 'e7e8')).toBeNull();
+    expect(uciToSan(promoFen, 'e7e8k')).toBeNull();
+    expect(uciToSan(promoFen, 'e7e8Q')).toBeNull();
+
+    // Capture underpromotion with check for Black
+    const blackPromoFen = '6k1/8/8/8/8/8/1p6/R3K3 b - - 0 1';
+    expect(uciToSan(blackPromoFen, 'b2a1q')).toBe('bxa1=Q+');
+    expect(uciToSan(blackPromoFen, 'b2a1n')).toBe('bxa1=N');
+    expect(uciToSan(blackPromoFen, 'b2b1q')).toBe('b1=Q+');
+
+    // Promotion mate (a3 bishop guards f8; f7/g7/h7 pawns trap king on g8)
+    const promoMateFen = '5rk1/4Pppp/8/8/8/B7/8/4K3 w - - 0 1';
+    expect(uciToSan(promoMateFen, 'e7f8q')).toBe('exf8=Q#');
+    expect(uciToSan(promoMateFen, 'e7f8r')).toBe('exf8=R#');
+
+    // Spanish/English formatting for all promotion pieces (and non-promotion =K untouched)
+    expect(formatSan('exf8=Q#', 'es')).toBe('exf8=D#');
+    expect(formatSan('exf8=R#', 'es')).toBe('exf8=T#');
+    expect(formatSan('e8=B', 'es')).toBe('e8=A');
+    expect(formatSan('bxa1=N+', 'es')).toBe('bxa1=C+');
+    expect(spanishToSan('exf8=D#')).toBe('exf8=Q#');
+    expect(spanishToSan('exf8=T#')).toBe('exf8=R#');
+    expect(spanishToSan('e8=A')).toBe('e8=B');
+    expect(spanishToSan('bxa1=C+')).toBe('bxa1=N+');
+    expect(sanToSpanish('e8=K')).toBe('e8=K');
+    expect(spanishToSan('e8=R')).toBe('e8=R');
+
+    // Promotion destination is deduplicated in getLegalDestsMap
+    const dests = getLegalDestsMap(promoFen);
+    expect(dests.get('e7')?.sort()).toEqual(['d8', 'e8']);
+  });
+
+  it('handles castling legality, check/mate castling, and castling rights revocation', () => {
+    // Both sides can castle kingside and queenside
+    const castleFen = 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1';
+    expect(uciToSan(castleFen, 'e1g1')).toBe('O-O');
+    expect(uciToSan(castleFen, 'e1c1')).toBe('O-O-O');
+    expect(uciListToSanList(castleFen, ['e1g1', 'e8c8'])).toEqual(['O-O', 'O-O-O']);
+    expect(getLegalDestsMap(castleFen).get('e1')).toEqual(expect.arrayContaining(['g1', 'c1']));
+
+    // Queenside castling is legal even when b1 is attacked (only e1, d1, c1 must be unattacked)
+    const b1AttackedFen = '1r2k3/8/8/8/8/8/8/R3K2R w KQ - 0 1';
+    expect(uciToSan(b1AttackedFen, 'e1c1')).toBe('O-O-O');
+    expect(getLegalDestsMap(b1AttackedFen).get('e1')).toContain('c1');
+
+    // Castling through check (f1 attacked by bishop on a6) is illegal
+    const throughCheckFen = '4k3/8/b7/8/8/8/8/R3K2R w KQ - 0 1';
+    expect(uciToSan(throughCheckFen, 'e1g1')).toBeNull();
+    expect(uciToSan(throughCheckFen, 'e1c1')).toBe('O-O-O');
+    expect(getLegalDestsMap(throughCheckFen).get('e1')).not.toContain('g1');
+
+    // Castling out of check is illegal
+    const inCheckFen = '4k3/8/8/8/8/8/4r3/R3K2R w KQ - 0 1';
+    expect(uciToSan(inCheckFen, 'e1g1')).toBeNull();
+    expect(uciToSan(inCheckFen, 'e1c1')).toBeNull();
+
+    // Castling giving check
+    const castleCheckFen = '5k2/8/8/8/8/8/8/4K2R w K - 0 1';
+    expect(uciToSan(castleCheckFen, 'e1g1')).toBe('O-O+');
+
+    // Castling rights lost after rook moves and returns
+    expect(uciListToSanList(castleFen, ['h1g1', 'a8b8', 'g1h1', 'b8a8', 'e1g1'])).toEqual([
+      'Rg1',
+      'Rb8',
+      'Rh1',
+      'Ra8',
+    ]);
+
+    // Castling rights lost when rook on corner is captured
+    const rookCaptureFen = 'r3k2r/8/8/8/8/8/1b6/R3K2R b KQkq - 0 1';
+    expect(uciListToSanList(rookCaptureFen, ['b2a1', 'e1c1'])).toEqual(['Bxa1']);
+  });
+
+  it('handles en passant, horizontal-pin en passant, and en passant escaping check', () => {
+    // Sequence creating and immediately playing en passant
+    const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    expect(uciListToSanList(startFen, ['e2e4', 'a7a6', 'e4e5', 'd7d5', 'e5d6'])).toEqual([
+      'e4',
+      'a6',
+      'e5',
+      'd5',
+      'exd6',
+    ]);
+
+    // Horizontal pin: capturing en passant exposes White king on a5 to Black rook on h5
+    const pinnedEpFen = '8/8/8/K2pP2r/8/8/8/7k w - d6 0 1';
+    expect(uciToSan(pinnedEpFen, 'e5d6')).toBeNull();
+    expect(getLegalDestsMap(pinnedEpFen).get('e5')).toEqual(['e6']);
+
+    // En passant is the ONLY move escaping check (so White's double push is + not #)
+    const epEscapeFen = '8/8/1ppp4/1pkp4/1pp1p3/1PP5/3P4/4K3 w - - 0 1';
+    const chessOracle = new Chess(epEscapeFen);
+    const expectedSan = chessOracle.move({ from: 'd2', to: 'd4' }).san;
+    expect(expectedSan).toBe('d4+');
+    expect(uciListToSanList(epEscapeFen, ['d2d4', 'e4d3'])).toEqual(['d4+', 'exd3']);
+  });
+
+  it('matches chess.js on disambiguation, pinned siblings, material balance, hanging pieces, and insights', () => {
+    // Pinned knight on c6 cannot move to e7 -> Ne7 (not Nge7)
+    const pinnedSiblingFen = 'r1bqkbnr/ppp2ppp/2n5/1B1pP3/4P3/8/PPPP2PP/RNBQK1NR b KQkq - 2 4';
+    expect(uciToSan(pinnedSiblingFen, 'g8e7')).toBe('Ne7');
+
+    // Three queens disambiguation (file + rank -> full square; with and without check)
+    const threeQueensFen = '8/7k/8/Q7/8/8/8/Q3Q2K w - - 0 1';
+    expect(uciToSan(threeQueensFen, 'a1e5')).toBe('Qa1e5');
+    expect(uciToSan(threeQueensFen, 'a5e5')).toBe('Q5e5');
+    expect(uciToSan(threeQueensFen, 'e1e5')).toBe('Qee5');
+    expect(uciToSan('7k/8/8/Q7/8/8/8/Q3Q2K w - - 0 1', 'a1e5')).toBe('Qa1e5+');
+
+    // Differential check against chess.js on a complex tactical position
+    const complexFen = 'r2q1rk1/pb1nbppp/1p2pn2/2pp4/2PP4/2NBPN2/PP3PPP/R1BQ1RK1 w - - 0 9';
+    const oracle = new Chess(complexFen);
+    const pvUci = ['c4d5', 'e6d5', 'b2b3', 'f6e4', 'c1b2', 'f7f5', 'a1c1', 'a8c8'];
+    const expectedSans = pvUci.map(
+      (u) => oracle.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san
+    );
+    expect(uciListToSanList(complexFen, pvUci)).toEqual(expectedSans);
+
+    // Legal destinations match chess.js unique (from -> to) set
+    const oracle2 = new Chess(complexFen);
+    const expectedDests = new Map<string, Set<string>>();
+    for (const m of oracle2.moves({ verbose: true })) {
+      const s = expectedDests.get(m.from) ?? new Set<string>();
+      s.add(m.to);
+      expectedDests.set(m.from, s);
+    }
+    const actualDests = getLegalDestsMap(complexFen);
+    expect(actualDests.size).toBe(expectedDests.size);
+    for (const [from, set] of expectedDests) {
+      expect(actualDests.get(from)?.slice().sort()).toEqual([...set].sort());
+    }
+
+    // Insights: favorable capture (pawn attacks defended knight), contested square, half-open files, inCheck
+    const insightsFen = '4k3/4r3/8/3p4/4N3/5P2/8/4K2R w - - 0 1';
+    const ins = analyzePositionInsights(insightsFen);
+    expect(ins.hangingSquares).toContainEqual({
+      square: 'e4',
+      color: 'w',
+      piece: 'n',
+      reason: 'favorable_capture',
+    });
+    expect(ins.halfOpenFiles.white).toContain('d');
+    expect(ins.halfOpenFiles.black).toContain('f');
+    expect(ins.inCheck).toBe(false);
+
+    // Check detection in insights
+    expect(analyzePositionInsights('4k3/8/8/8/8/8/8/4R1K1 b - - 0 1').inCheck).toBe(true);
+
+    // Semi-Slav translation and EPD / piece counting helpers
+    expect(translateOpeningName('Semi-Slav Defense: Meran Variation')).toBe(
+      'Defensa Semieslava: Meran Variante'
+    );
+    expect(fenToEpd('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1')).toBe(
+      'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3'
+    );
+    expect(fenToEpd('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -')).toBe(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -'
+    );
+    expect(countPiecesOnBoard('4k3/8/3P4/4n3/4P3/5N2/8/2B1KB2 w - - 0 1')).toBe(8);
+  });
+
+  it('rejects invalid FENs gracefully across utilities and handles 4-field EPDs', () => {
+    const invalidFens = [
+      '',
+      'not-a-fen',
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR', // missing side to move
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR x KQkq - 0 1', // invalid turn
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQ1BNR w KQkq - 0 1', // missing white king
+      'rnbqkbnr/pppppppp/8/8/8/4K3/PPPPPPPP/RNBQKBNR w KQkq - 0 1', // duplicate white king
+      'P7/8/8/8/8/8/8/4k2K w - - 0 1', // pawn on rank 8
+      '4k3/8/8/8/8/8/8/p6K w - - 0 1', // pawn on rank 1
+      'rnbqkbnr/pp22pp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', // consecutive digits
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq e3 0 1', // illegal ep rank for white
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq e6 0 1', // illegal ep rank for black
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - -1 1', // negative halfmove
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 0', // zero fullmove
+      ' rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', // leading space
+    ];
+
+    for (const badFen of invalidFens) {
+      expect(uciToSan(badFen, 'e2e4')).toBeNull();
+      expect(uciListToSanList(badFen, ['e2e4'])).toEqual([]);
+      expect(getLegalDestsMap(badFen).size).toBe(0);
+      expect(makeNullMoveFen(badFen)).toBeNull();
+      expect(analyzePositionInsights(badFen)).toEqual({
+        hangingSquares: [],
+        contestedSquares: [],
+        passedPawns: [],
+        bishopPair: { white: false, black: false },
+        openFiles: [],
+        halfOpenFiles: { white: [], black: [] },
+        materialDiff: 0,
+        inCheck: false,
+      });
+      expect(() => computeMaterialBalance(badFen)).toThrow();
+      expect(() => findHangingPieces(badFen)).toThrow();
+    }
+
+    // 4-field EPD is accepted just like chess.js
+    const epd = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
+    expect(uciToSan(epd, 'e2e4')).toBe('e4');
+    expect(computeMaterialBalance(epd).diff).toBe(0);
+    expect(analyzePositionInsights(epd).bishopPair).toEqual({ white: true, black: true });
+    expect(makeNullMoveFen(epd)).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1');
+  });
+
+  it('handles FSRS review edge cases and Spanish interval descriptions cleanly', () => {
+    // Invalid Date input to createInitialFsrsState falls back cleanly
+    const fallbackInit = createInitialFsrsState(new Date('invalid-date'));
+    expect(Number.isNaN(Date.parse(fallbackInit.due))).toBe(false);
+    expect(fallbackInit.reps).toBe(0);
+
+    // Full progression across Good -> Easy -> Again (lapse in Review state)
+    const t0 = new Date('2026-01-01T12:00:00Z');
+    const card0 = createInitialFsrsState(t0);
+    const card1 = reviewFsrsCard(card0, 4, t0); // Easy -> Review state
+    expect(card1.reps).toBe(1);
+    expect(card1.scheduledDays).toBeGreaterThanOrEqual(1);
+
+    const t1 = new Date(card1.due);
+    const card2 = reviewFsrsCard(card1, 1, t1); // Again -> lapse
+    expect(card2.reps).toBe(2);
+    expect(card2.lapses).toBe(1);
+    expect(Number.isFinite(card2.stability)).toBe(true);
+    expect(Number.isFinite(card2.difficulty)).toBe(true);
+
+    // Clock skew (review timestamp earlier than lastReview) must clamp elapsedDays to 0 and stay finite
+    const skewedTime = new Date('2025-12-01T00:00:00Z');
+    const skewed = reviewFsrsCard(card1, 3, skewedTime);
+    expect(skewed.elapsedDays).toBe(0);
+    expect(Number.isFinite(skewed.stability)).toBe(true);
+    expect(Number.isFinite(skewed.difficulty)).toBe(true);
+    expect(Number.isNaN(Date.parse(skewed.due))).toBe(false);
+
+    // Corrupt record (invalid dates, zero stability in Review state, out-of-range state) recovers safely
+    const recovered = reviewFsrsCard(
+      {
+        due: 'not-a-date',
+        stability: 0,
+        difficulty: Number.NaN,
+        elapsedDays: -5,
+        scheduledDays: -1,
+        reps: 3,
+        lapses: 0,
+        state: 99,
+        lastReview: 'corrupt',
+      },
+      3,
+      t0
+    );
+    expect(Number.isNaN(Date.parse(recovered.due))).toBe(false);
+    expect(recovered.stability).toBeGreaterThan(0);
+    expect(recovered.difficulty).toBeGreaterThan(0);
+    expect(recovered.elapsedDays).toBe(0);
+
+    // Spanish interval descriptions across boundaries & non-finite inputs
+    expect(describeIntervalEs(Number.NaN)).toBe('Hoy (en minutos)');
+    expect(describeIntervalEs(Number.POSITIVE_INFINITY)).toBe('Hoy (en minutos)');
+    expect(describeIntervalEs(-2)).toBe('Hoy (en minutos)');
+    expect(describeIntervalEs(0)).toBe('Hoy (en minutos)');
+    expect(describeIntervalEs(0.2)).toBe('Hoy (en minutos)');
+    expect(describeIntervalEs(1)).toBe('1 día');
+    expect(describeIntervalEs(14)).toBe('14 días');
+    expect(describeIntervalEs(29)).toBe('29 días');
+    expect(describeIntervalEs(30)).toBe('1 mes');
+    expect(describeIntervalEs(90)).toBe('3 meses');
+    expect(describeIntervalEs(365)).toBe('1 año');
+    expect(describeIntervalEs(730)).toBe('2 años');
+  });
+
+  it('executes hot PV conversion, insights, and SAN formatting paths fast', () => {
+    const fen = 'r2q1rk1/pb1nbppp/1p2pn2/2pp4/2PP4/2NBPN2/PP3PPP/R1BQ1RK1 w - - 0 9';
+    const pv = ['c4d5', 'e6d5', 'b2b3', 'f6e4', 'c1b2', 'f7f5', 'a1c1', 'a8c8', 'd1e2', 'd7f6'];
+    const sampleSans = ['Nf3', 'e4', 'Qxd5+', 'O-O', 'e8=Q#', 'R1e8+', 'exd5', 'Bxf7#'];
+
+    const tStart = performance.now();
+    for (let i = 0; i < 200; i++) {
+      const sans = uciListToSanList(fen, pv);
+      expect(sans.length).toBe(10);
+      analyzePositionInsights(fen);
+    }
+    for (let i = 0; i < 5000; i++) {
+      formatSan(sampleSans[i & 7], 'es');
+    }
+    const elapsedMs = performance.now() - tStart;
+    // Generous ceiling to stay flake-free on busy CI while catching accidental O(N^2) regressions
+    expect(elapsedMs).toBeLessThan(500);
   });
 });

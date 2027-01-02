@@ -8,7 +8,7 @@ import {
   type UserProfile,
 } from '@escaque/shared';
 import type { ColorScheme, NavStyleId, ResolvedScheme, ThemeId, ToastVariant } from 'devand-ui';
-import { createSignal } from 'solid-js';
+import { batch, createSignal } from 'solid-js';
 import { api } from '../lib/api';
 import {
   type CuratedPreset,
@@ -382,9 +382,32 @@ const [reducedMotionOverride, setReducedMotionOverrideSignal] = createSignal<boo
 
 let themeController: LightThemeController | null = null;
 
+function isSameAnalysisSnapshot(a: ActiveAnalysisSnapshot, b: ActiveAnalysisSnapshot): boolean {
+  return (
+    a.tabId === b.tabId &&
+    a.title === b.title &&
+    a.fen === b.fen &&
+    a.eco === b.eco &&
+    a.openingName === b.openingName &&
+    a.lastMoveSan === b.lastMoveSan &&
+    a.orientation === b.orientation &&
+    a.currentPly === b.currentPly &&
+    a.moveCount === b.moveCount &&
+    a.fromSavedTab === b.fromSavedTab &&
+    a.updatedAt === b.updatedAt &&
+    a.pgn === b.pgn &&
+    (a.lastMove === b.lastMove ||
+      Boolean(a.lastMove && b.lastMove && a.lastMove[0] === b.lastMove[0] && a.lastMove[1] === b.lastMove[1]))
+  );
+}
+
 /** Re-reads the latest Analysis tab state from `localStorage` into the reactive Home signal. */
 export function refreshActiveAnalysisSnapshot(): ActiveAnalysisSnapshot {
   const next = readActiveAnalysisSnapshot();
+  const prev = activeAnalysisSnapshot();
+  if (isSameAnalysisSnapshot(prev, next)) {
+    return prev;
+  }
   setActiveAnalysisSnapshotSignal(next);
   return next;
 }
@@ -396,7 +419,10 @@ export function refreshActiveAnalysisSnapshot(): ActiveAnalysisSnapshot {
 export function syncActiveAnalysisSnapshot(
   patch: Partial<ActiveAnalysisSnapshot> & { tabId?: string | null }
 ): void {
-  setActiveAnalysisSnapshotSignal((prev) => ({ ...prev, ...patch }));
+  setActiveAnalysisSnapshotSignal((prev) => {
+    const merged: ActiveAnalysisSnapshot = { ...prev, ...patch };
+    return isSameAnalysisSnapshot(prev, merged) ? prev : merged;
+  });
   try {
     if (typeof localStorage !== 'undefined' && (patch.eco !== undefined || patch.openingName !== undefined)) {
       const meta: StoredAnalysisEcoMeta = {
@@ -455,22 +481,28 @@ export function initDevandRuntime(): () => void {
   syncBoardAppearanceLazy(boardPrefs());
   const initialScale = motionScale();
   document.documentElement.style.setProperty('--motion-scale', String(initialScale));
+  document.documentElement.dataset.navStyle = devandNavStyle();
 
   themeController?.cleanup();
-  themeController = createLightThemeController({
+  const nextController = createLightThemeController({
     storageKey: THEME_STORAGE_KEY,
     defaultTheme: 'obsidian',
     defaultScheme: 'dark',
     onChange: ({ theme, scheme, resolvedScheme: resolved }) => {
-      setDevandThemeSignal(theme);
-      setDevandSchemeSignal(scheme);
-      setResolvedSchemeSignal(resolved);
+      batch(() => {
+        setDevandThemeSignal(theme);
+        setDevandSchemeSignal(scheme);
+        setResolvedSchemeSignal(resolved);
+      });
     },
   });
+  themeController = nextController;
 
-  setDevandThemeSignal(themeController.getTheme());
-  setDevandSchemeSignal(themeController.getScheme());
-  setResolvedSchemeSignal(themeController.getResolvedScheme());
+  batch(() => {
+    setDevandThemeSignal(nextController.getTheme());
+    setDevandSchemeSignal(nextController.getScheme());
+    setResolvedSchemeSignal(nextController.getResolvedScheme());
+  });
 
   return () => {
     cleanupToastHostLazy();
@@ -493,7 +525,12 @@ export function setDevandScheme(scheme: ColorScheme, transition = true): void {
     themeController.setScheme(scheme, { transition, persist: true });
   } else if (typeof document !== 'undefined') {
     document.documentElement.dataset.scheme = scheme;
-    setDevandSchemeSignal(scheme);
+    batch(() => {
+      setDevandSchemeSignal(scheme);
+      if (scheme === 'light' || scheme === 'dark') {
+        setResolvedSchemeSignal(scheme);
+      }
+    });
   }
   try {
     if (scheme === 'light' || scheme === 'dark') {
@@ -510,6 +547,9 @@ export function setDevandNavStyle(styleId: NavStyleId): void {
   navEl?.classList.add('is-nav-transitioning');
 
   const commit = () => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.navStyle = styleId;
+    }
     setDevandNavStyleSignal(styleId);
     try {
       localStorage.setItem(NAV_STORAGE_KEY, styleId);
@@ -577,9 +617,11 @@ export function setModule(target: NavModule): void {
   switch (target) {
     case 'home':
     case 'dashboard':
-      refreshActiveAnalysisSnapshot();
       prefetchDestination('home');
-      setActiveDestinationSignal('home');
+      batch(() => {
+        refreshActiveAnalysisSnapshot();
+        setActiveDestinationSignal('home');
+      });
       break;
     case 'analyze':
     case 'analysis':
@@ -595,48 +637,64 @@ export function setModule(target: NavModule): void {
       setActiveDestinationSignal('train');
       break;
     case 'tactics':
-      setTrainTab('puzzles');
       prefetchDestination('train');
-      setActiveDestinationSignal('train');
+      batch(() => {
+        setTrainTab('puzzles');
+        setActiveDestinationSignal('train');
+      });
       break;
     case 'openings':
-      setTrainTab('openings');
       prefetchDestination('train');
-      setActiveDestinationSignal('train');
+      batch(() => {
+        setTrainTab('openings');
+        setActiveDestinationSignal('train');
+      });
       break;
     case 'endgames':
-      setTrainTab('endgames');
       prefetchDestination('train');
-      setActiveDestinationSignal('train');
+      batch(() => {
+        setTrainTab('endgames');
+        setActiveDestinationSignal('train');
+      });
       break;
     case 'calculation':
-      setTrainTab('vision');
       prefetchDestination('train');
-      setActiveDestinationSignal('train');
+      batch(() => {
+        setTrainTab('vision');
+        setActiveDestinationSignal('train');
+      });
       break;
     case 'library':
       prefetchDestination('library');
       setActiveDestinationSignal('library');
       break;
     case 'database':
-      setLibraryTab('games');
       prefetchDestination('library');
-      setActiveDestinationSignal('library');
+      batch(() => {
+        setLibraryTab('games');
+        setActiveDestinationSignal('library');
+      });
       break;
     case 'broadcasts':
-      setLibraryTab('broadcasts');
       prefetchDestination('library');
-      setActiveDestinationSignal('library');
+      batch(() => {
+        setLibraryTab('broadcasts');
+        setActiveDestinationSignal('library');
+      });
       break;
     case 'studies':
-      setLibraryTab('studies');
       prefetchDestination('library');
-      setActiveDestinationSignal('library');
+      batch(() => {
+        setLibraryTab('studies');
+        setActiveDestinationSignal('library');
+      });
       break;
     case 'books':
-      setLibraryTab('books');
       prefetchDestination('library');
-      setActiveDestinationSignal('library');
+      batch(() => {
+        setLibraryTab('books');
+        setActiveDestinationSignal('library');
+      });
       break;
     case 'customize':
     case 'settings':
@@ -647,15 +705,19 @@ export function setModule(target: NavModule): void {
 }
 
 export function openCustomizeTab(tab: CustomizeSubTab): void {
-  setCustomizeTab(tab);
   prefetchDestination('customize');
-  setActiveDestinationSignal('customize');
+  batch(() => {
+    setCustomizeTab(tab);
+    setActiveDestinationSignal('customize');
+  });
 }
 
 export function openInAnalysis(transfer: AnalysisTransfer): void {
-  setAnalysisTransfer({ newTab: true, ...transfer });
   prefetchDestination('analyze');
-  setActiveDestinationSignal('analyze');
+  batch(() => {
+    setAnalysisTransfer({ newTab: true, ...transfer });
+    setActiveDestinationSignal('analyze');
+  });
 }
 
 export function consumeAnalysisTransfer(): AnalysisTransfer | null {
@@ -665,10 +727,12 @@ export function consumeAnalysisTransfer(): AnalysisTransfer | null {
 }
 
 export function openInPlay(transfer: PlayTransfer): void {
-  setPlayTransfer(transfer);
-  setFocusMode(false);
   prefetchDestination('play');
-  setActiveDestinationSignal('play');
+  batch(() => {
+    setPlayTransfer(transfer);
+    setFocusMode(false);
+    setActiveDestinationSignal('play');
+  });
 }
 
 export function consumePlayTransfer(): PlayTransfer | null {
@@ -684,36 +748,42 @@ export function toggleFocusMode(): void {
 export async function loadProfile(): Promise<UserProfile | null> {
   try {
     const res = await api.get<UserProfile>('/api/profile');
-    setProfile(res);
     const normalized = normalizeBoardPreferences(res as unknown as Partial<Record<string, unknown>>);
-    setBoardPrefsSignal(normalized);
+    const shouldApplyLang = !hasStoredLanguagePreference() && Boolean(res.language);
+    const currentLang = shouldApplyLang && res.language ? normalizeLanguage(res.language) : lang();
+    const needsNotationAlign = !hasExplicitNotationPreference() && res.notation !== currentLang;
+    const effectiveProfile: UserProfile = needsNotationAlign ? { ...res, notation: currentLang } : res;
+
+    let shouldSyncScheme = false;
+    try {
+      const stored = localStorage.getItem(THEME_STORAGE_KEY);
+      shouldSyncScheme = !stored && (res.uiTheme === 'light' || res.uiTheme === 'dark');
+    } catch {
+      // ignore
+    }
+
+    batch(() => {
+      setProfile(effectiveProfile);
+      setBoardPrefsSignal(normalized);
+      if (shouldApplyLang) {
+        setLangLocal(currentLang);
+      }
+      if (shouldSyncScheme && (res.uiTheme === 'light' || res.uiTheme === 'dark')) {
+        setDevandScheme(res.uiTheme, false);
+      }
+    });
+
     writeStoredBoardPrefs(normalized);
     syncBoardAppearanceLazy(normalized);
     preloadConfiguredPieceSets(normalized);
 
-    const currentLang =
-      !hasStoredLanguagePreference() && res.language ? normalizeLanguage(res.language) : lang();
-    if (!hasStoredLanguagePreference() && res.language) {
-      setLangLocal(currentLang);
-    }
-
-    if (!hasExplicitNotationPreference() && res.notation !== currentLang) {
-      const aligned: UserProfile = { ...res, notation: currentLang };
-      setProfile(aligned);
+    if (needsNotationAlign) {
       void api
         .patch<UserProfile>('/api/profile', { notation: currentLang })
         .then(setProfile)
         .catch(() => {});
     }
 
-    try {
-      const stored = localStorage.getItem(THEME_STORAGE_KEY);
-      if (!stored && (res.uiTheme === 'light' || res.uiTheme === 'dark')) {
-        setDevandScheme(res.uiTheme, false);
-      }
-    } catch {
-      // ignore
-    }
     return res;
   } catch {
     return null;
@@ -733,17 +803,19 @@ export async function loadBloodStatus(): Promise<BloodStatusSummary | null> {
 export async function updateProfile(patch: Partial<UserProfile>): Promise<UserProfile | null> {
   try {
     const updated = await api.patch<UserProfile>('/api/profile', patch);
-    setProfile(updated);
     const normalized = normalizeBoardPreferences(updated as unknown as Partial<Record<string, unknown>>);
-    setBoardPrefsSignal(normalized);
+    batch(() => {
+      setProfile(updated);
+      setBoardPrefsSignal(normalized);
+      if (patch.uiTheme) {
+        setDevandScheme(updated.uiTheme === 'light' ? 'light' : 'dark', true);
+      }
+      if (patch.language) {
+        setLangLocal(normalizeLanguage(updated.language));
+      }
+    });
     writeStoredBoardPrefs(normalized);
     syncBoardAppearanceLazy(normalized);
-    if (patch.uiTheme) {
-      setDevandScheme(updated.uiTheme === 'light' ? 'light' : 'dark', true);
-    }
-    if (patch.language) {
-      setLangLocal(normalizeLanguage(updated.language));
-    }
     return updated;
   } catch (err) {
     showToast(
@@ -759,19 +831,23 @@ export async function updateProfile(patch: Partial<UserProfile>): Promise<UserPr
 export async function switchLanguage(next: AppLanguage): Promise<void> {
   const normalized = normalizeLanguage(next);
   if (normalized === lang()) return;
-  setLangLocal(normalized);
-  refreshActiveAnalysisSnapshot();
   const nextPrefs = normalizeBoardPreferences({ ...boardPrefs(), language: normalized });
-  setBoardPrefsSignal(nextPrefs);
+  const alignNotation = !hasExplicitNotationPreference();
+
+  batch(() => {
+    setLangLocal(normalized);
+    refreshActiveAnalysisSnapshot();
+    setBoardPrefsSignal(nextPrefs);
+    if (alignNotation) {
+      setProfile((prev) => (prev ? { ...prev, language: normalized, notation: normalized } : prev));
+    }
+  });
+
   writeStoredBoardPrefs(nextPrefs);
   void preloadPieceSet(nextPrefs.pieceSet);
-  const alignNotation = !hasExplicitNotationPreference();
   const patch: Partial<UserProfile> = alignNotation
     ? { language: normalized, notation: normalized }
     : { language: normalized };
-  if (alignNotation) {
-    setProfile((prev) => (prev ? { ...prev, language: normalized, notation: normalized } : prev));
-  }
   try {
     const updated = await api.patch<UserProfile>('/api/profile', patch);
     setProfile(updated);
@@ -798,8 +874,6 @@ export async function updateBoardPrefs(patch: Partial<BoardPreferences>): Promis
 }
 
 export async function applyCuratedPreset(preset: CuratedPreset): Promise<void> {
-  setDevandTheme(preset.devandTheme, true);
-  setDevandScheme(preset.scheme, true);
   const presetResetPatch: Partial<BoardPreferences> = {
     boardTheme: preset.boardTheme,
     pieceSet: preset.pieceSet,
@@ -820,7 +894,12 @@ export async function applyCuratedPreset(preset: CuratedPreset): Promise<void> {
     ...boardPrefs(),
     ...presetResetPatch,
   });
-  setBoardPrefsSignal(nextPrefs);
+  const schemeChanges = preset.scheme !== devandScheme();
+  batch(() => {
+    setDevandTheme(preset.devandTheme, !schemeChanges);
+    setDevandScheme(preset.scheme, schemeChanges);
+    setBoardPrefsSignal(nextPrefs);
+  });
   writeStoredBoardPrefs(nextPrefs);
   syncBoardAppearanceLazy(nextPrefs);
   void preloadPieceSet(nextPrefs.pieceSet);

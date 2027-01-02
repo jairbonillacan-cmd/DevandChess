@@ -1,4 +1,4 @@
-import type { GameRecord } from '@escaque/shared';
+import { formatSan, type GameRecord } from '@escaque/shared';
 import { Chess } from 'chess.js';
 import {
   ArrowUpRight,
@@ -42,6 +42,7 @@ import {
   type PrettyTabOption,
 } from '../../components/devand/DevandPrimitives';
 import { api } from '../../lib/api';
+import { isReducedMotionPreferred } from '../../lib/devandRuntime';
 import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import {
@@ -52,6 +53,7 @@ import {
   type NavModule,
   openInAnalysis,
   prefetchDestination,
+  profile,
   refreshActiveAnalysisSnapshot,
   setModule,
   showToast,
@@ -60,6 +62,8 @@ import {
 import type {
   CurriculumData,
   CurriculumLesson,
+  DiagnosticAnswerSummary,
+  DiagnosticFeedback,
   DiagnosticQuestion,
   DiagnosticResult,
 } from './DashboardSubViews';
@@ -157,13 +161,23 @@ export function DashboardModule() {
 
   const [diagQuestions, setDiagQuestions] = createSignal<DiagnosticQuestion[]>([]);
   const [diagIndex, setDiagIndex] = createSignal(0);
-  const [diagAnswers, setDiagAnswers] = createSignal<Array<{ id: string; moveUci: string; timeMs: number }>>(
-    []
-  );
+  const [diagAnswers, setDiagAnswers] = createSignal<
+    Array<{ id: string; moveUci: string; timeMs: number; correct: boolean }>
+  >([]);
+  const [diagFeedback, setDiagFeedback] = createSignal<DiagnosticFeedback | null>(null);
+  const [diagSubmitting, setDiagSubmitting] = createSignal(false);
   const [diagResult, setDiagResult] = createSignal<DiagnosticResult | null>(null);
   const [loadingDiag, setLoadingDiag] = createSignal(false);
   let diagStartAt = Date.now();
+  let diagAdvanceTimer: number | undefined;
   let disposed = false;
+
+  const clearDiagTimer = () => {
+    if (diagAdvanceTimer !== undefined) {
+      window.clearTimeout(diagAdvanceTimer);
+      diagAdvanceTimer = undefined;
+    }
+  };
 
   const refreshHome = async () => {
     try {
@@ -200,6 +214,7 @@ export function DashboardModule() {
     void refreshHome();
     onCleanup(() => {
       disposed = true;
+      clearDiagTimer();
     });
   });
 
@@ -253,6 +268,8 @@ export function DashboardModule() {
 
   const showingSavedGames = () => savedGames().length > 0;
 
+  const notationStyle = () => ((profile()?.notation ?? lang()) === 'es' ? 'es' : 'en');
+
   const sideToMoveLabel = createMemo(() => {
     const turn = previewFen().split(' ')[1];
     return turn === 'b' ? tr('Black to move', 'Turno de negras') : tr('White to move', 'Turno de blancas');
@@ -303,7 +320,10 @@ export function DashboardModule() {
   };
 
   const startDiagnostic = async () => {
+    clearDiagTimer();
     setSubView('diagnostic');
+    setDiagFeedback(null);
+    setDiagSubmitting(false);
     setLoadingDiag(true);
     try {
       const data = await api.get<{ questions: DiagnosticQuestion[] }>('/api/diagnostic');
@@ -326,7 +346,8 @@ export function DashboardModule() {
     }
   };
 
-  const handleDiagnosticMove = async (from: string, to: string, promotion?: string) => {
+  const handleDiagnosticMove = (from: string, to: string, promotion?: string) => {
+    if (diagFeedback() || diagSubmitting()) return;
     const list = diagQuestions();
     const idx = diagIndex();
     const q = list[idx];
@@ -337,32 +358,66 @@ export function DashboardModule() {
     if (!move) return;
 
     const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
+    const isCorrect = q.acceptedUci.includes(uci);
     const elapsed = Math.max(500, Date.now() - diagStartAt);
-    diagStartAt = Date.now();
 
-    playChessSound(q.acceptedUci.includes(uci) ? 'correct' : 'move', boardPrefs().soundEnabled);
-    const nextAnswers = [...diagAnswers(), { id: q.id, moveUci: uci, timeMs: elapsed }];
+    playChessSound(isCorrect ? 'correct' : 'wrong', boardPrefs().soundEnabled);
+    const nextAnswers = [...diagAnswers(), { id: q.id, moveUci: uci, timeMs: elapsed, correct: isCorrect }];
     setDiagAnswers(nextAnswers);
+    setDiagFeedback({
+      questionId: q.id,
+      status: isCorrect ? 'correct' : 'wrong',
+      moveSan: move.san,
+      fenAfter: chess.fen(),
+      lastMove: [move.from, move.to],
+    });
 
-    if (idx + 1 < list.length) {
-      setDiagIndex(idx + 1);
-    } else {
-      const result = await api.post<DiagnosticResult>('/api/diagnostic/submit', {
-        answers: nextAnswers,
-      });
+    const delayMs = isReducedMotionPreferred() ? 180 : isCorrect ? 420 : 540;
+    clearDiagTimer();
+    diagAdvanceTimer = window.setTimeout(() => {
+      diagAdvanceTimer = undefined;
       if (disposed) return;
-      setDiagResult(result);
-      playChessSound('finish', boardPrefs().soundEnabled);
-      await loadProfile();
-      await refreshHome();
-      showToast(
-        tr(
-          `Level check complete: ~${result.estimatedElo} Elo`,
-          `Evaluación completada: ~${result.estimatedElo} Elo`
-        ),
-        'ok'
-      );
-    }
+
+      if (idx + 1 < list.length) {
+        setDiagFeedback(null);
+        setDiagIndex(idx + 1);
+        diagStartAt = Date.now();
+      } else {
+        setDiagSubmitting(true);
+        void api
+          .post<DiagnosticResult>('/api/diagnostic/submit', {
+            answers: nextAnswers.map(({ id, moveUci, timeMs }) => ({ id, moveUci, timeMs })),
+          })
+          .then(async (result) => {
+            if (disposed) return;
+            setDiagFeedback(null);
+            setDiagResult(result);
+            playChessSound('finish', boardPrefs().soundEnabled);
+            await loadProfile();
+            await refreshHome();
+            showToast(
+              tr(
+                `Level check complete: ~${result.estimatedElo} Elo`,
+                `Evaluación completada: ~${result.estimatedElo} Elo`
+              ),
+              'ok'
+            );
+          })
+          .catch((err) => {
+            if (disposed) return;
+            setDiagFeedback(null);
+            showToast(
+              err instanceof Error
+                ? err.message
+                : tr('Could not submit level check.', 'No se pudo enviar la evaluación.'),
+              'err'
+            );
+          })
+          .finally(() => {
+            if (!disposed) setDiagSubmitting(false);
+          });
+      }
+    }, delayMs);
   };
 
   const toggleLesson = async (lessonId: string) => {
@@ -380,10 +435,12 @@ export function DashboardModule() {
 
   const routineTitle = (item: RoutineItem): string => {
     switch (item.id) {
-      case 'daily-fsrs':
-        return item.target > 0
-          ? tr(`Spaced review (${item.target} due)`, `Repaso FSRS (${item.target} pendientes)`)
+      case 'daily-fsrs': {
+        const pending = dueFsrs();
+        return pending > 0
+          ? tr(`Spaced review (${pending} due)`, `Repaso FSRS (${pending} pendientes)`)
           : tr('Spaced review (caught up)', 'Repaso FSRS (al día)');
+      }
       case 'daily-tactics':
         return tr(
           `Tactics (${item.target} ${item.target === 1 ? 'puzzle' : 'puzzles'})`,
@@ -445,7 +502,15 @@ export function DashboardModule() {
     { id: '60', label: '60m' },
   ]);
 
+  const diagAnswerSummaries = createMemo<readonly DiagnosticAnswerSummary[]>(() =>
+    diagAnswers().map(({ id, correct }) => ({ id, correct }))
+  );
+
   const handleSubViewChange = (next: 'home' | 'plan' | 'diagnostic') => {
+    if (next !== 'diagnostic') {
+      clearDiagTimer();
+      setDiagFeedback(null);
+    }
     if (next === 'plan') {
       openStudyRoadmap();
       return;
@@ -589,12 +654,15 @@ export function DashboardModule() {
                   <Show when={subView() === 'diagnostic'}>
                     <LazyLevelCheckView
                       loading={loadingDiag()}
+                      submitting={diagSubmitting()}
                       questions={diagQuestions()}
                       index={diagIndex()}
+                      feedback={diagFeedback()}
+                      answers={diagAnswerSummaries()}
                       result={diagResult()}
                       onStart={() => void startDiagnostic()}
-                      onMove={(f, t, p) => void handleDiagnosticMove(f, t, p)}
-                      onBack={() => setSubView('home')}
+                      onMove={(f, t, p) => handleDiagnosticMove(f, t, p)}
+                      onBack={() => handleSubViewChange('home')}
                     />
                   </Show>
                 </Suspense>
@@ -669,7 +737,7 @@ export function DashboardModule() {
                                       class="font-semibold text-[var(--text-primary)]"
                                       style={{ 'font-family': 'var(--app-mono-font)' }}
                                     >
-                                      {san()}
+                                      {formatSan(san(), notationStyle())}
                                     </strong>
                                   </span>
                                 </>
@@ -765,6 +833,7 @@ export function DashboardModule() {
                           <button
                             type="button"
                             onPointerEnter={() => prefetchDestination('analyze')}
+                            onFocus={() => prefetchDestination('analyze')}
                             onClick={() =>
                               openInAnalysis({
                                 pgn: item.pgn,
@@ -773,17 +842,22 @@ export function DashboardModule() {
                                 newTab: true,
                               })
                             }
-                            class="dc-list-row group w-full cursor-pointer border-0 bg-transparent text-left"
+                            class="dc-list-row group w-full cursor-pointer border-0 bg-transparent text-left transition-colors duration-150 hover:bg-[color-mix(in_oklab,var(--md-sys-color-on-surface)_6%,transparent)] focus-visible:bg-[color-mix(in_oklab,var(--md-sys-color-on-surface)_6%,transparent)] focus-visible:-outline-offset-2"
                           >
                             <div class="flex min-w-0 flex-1 items-center gap-3">
-                              <DuTag tone="neutral" size="xs" mono class="shrink-0">
+                              <DuTag
+                                tone="neutral"
+                                size="xs"
+                                mono
+                                class="shrink-0 transition-transform duration-150 ease-[var(--ease-crisp)] group-hover:scale-[1.03] group-active:scale-[0.97] motion-reduce:transform-none"
+                              >
                                 {item.eco}
                               </DuTag>
                               <div class="min-w-0 flex-1">
                                 <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
                                   {item.title}
                                 </div>
-                                <div class="truncate text-[11.5px] text-[var(--text-muted)]">
+                                <div class="truncate text-[11.5px] text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--text-secondary)]">
                                   {item.subtitle}
                                 </div>
                               </div>
@@ -791,13 +865,13 @@ export function DashboardModule() {
 
                             <div class="flex shrink-0 items-center gap-2.5">
                               <span
-                                class="text-[12px] font-medium tabular-nums text-[var(--text-secondary)]"
+                                class="text-[12px] font-medium tabular-nums text-[var(--text-secondary)] transition-colors duration-150 group-hover:text-[var(--text-primary)]"
                                 style={{ 'font-family': 'var(--app-mono-font)' }}
                               >
                                 {item.result}
                               </span>
                               <ChevronRight
-                                class="h-3.5 w-3.5 text-[var(--text-muted)] opacity-60 transition-transform group-hover:translate-x-0.5"
+                                class="h-3.5 w-3.5 text-[var(--text-muted)] opacity-50 transition-[transform,opacity,color] duration-150 ease-[var(--ease-crisp)] group-hover:translate-x-0.5 group-hover:opacity-100 group-hover:text-[var(--text-primary)] group-focus-visible:translate-x-0.5 group-focus-visible:opacity-100 group-focus-visible:text-[var(--text-primary)] motion-reduce:transform-none"
                                 aria-hidden="true"
                               />
                             </div>
@@ -815,7 +889,10 @@ export function DashboardModule() {
                       const pct = () =>
                         Math.min(100, Math.round((focus().progress / Math.max(1, focus().target)) * 100));
                       return (
-                        <DuTiltCard onClick={() => setModule(focus().module)} class="cursor-pointer p-4">
+                        <DuTiltCard
+                          onClick={() => setModule(focus().module)}
+                          class="group cursor-pointer p-4"
+                        >
                           <div class="flex items-start justify-between gap-3">
                             <div class="min-w-0 space-y-1.5">
                               <div class="flex items-center gap-2">
@@ -826,6 +903,10 @@ export function DashboardModule() {
                                 </DuBadge>
                                 <span class="text-[11px] text-[var(--text-muted)] tabular-nums">
                                   {focus().minutes}m
+                                  <Show when={!focus().done && focus().target > 1}>
+                                    {' '}
+                                    · {Math.min(focus().progress, focus().target)}/{focus().target}
+                                  </Show>
                                 </span>
                               </div>
                               <div class="text-[14.5px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] truncate">
@@ -835,8 +916,11 @@ export function DashboardModule() {
                                 {routineDescription(focus())}
                               </p>
                             </div>
-                            <span class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0">
-                              <Play class="h-3 w-3" aria-hidden="true" />
+                            <span class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0 transition-colors duration-150 group-hover:bg-[var(--bg-hover)]">
+                              <Play
+                                class="h-3 w-3 transition-transform duration-150 ease-[var(--ease-crisp)] group-hover:translate-x-0.5 motion-reduce:transform-none"
+                                aria-hidden="true"
+                              />
                               <span>{tr('Go', 'Ir')}</span>
                             </span>
                           </div>
@@ -913,7 +997,12 @@ export function DashboardModule() {
 
                               <button
                                 type="button"
+                                onPointerEnter={() =>
+                                  prefetchDestination(item.module === 'play' ? 'play' : 'train')
+                                }
+                                onFocus={() => prefetchDestination(item.module === 'play' ? 'play' : 'train')}
                                 onClick={() => setModule(item.module)}
+                                aria-label={`${tr('Start', 'Iniciar')}: ${routineTitle(item)}`}
                                 class="dc-tool-btn dc-tool-btn--compact shrink-0"
                               >
                                 <Play class="h-3 w-3" aria-hidden="true" />
@@ -952,16 +1041,22 @@ export function DashboardModule() {
                       <button
                         type="button"
                         onPointerEnter={() => prefetchDestination('train')}
+                        onFocus={() => prefetchDestination('train')}
                         onClick={() => setModule('tactics')}
-                        class="dc-list-row group w-full cursor-pointer border-0 bg-transparent text-left"
+                        class="dc-list-row group w-full cursor-pointer border-0 bg-transparent text-left transition-colors duration-150 hover:bg-[color-mix(in_oklab,var(--md-sys-color-on-surface)_6%,transparent)] focus-visible:bg-[color-mix(in_oklab,var(--md-sys-color-on-surface)_6%,transparent)] focus-visible:-outline-offset-2"
                       >
                         <div class="flex min-w-0 items-center gap-3">
-                          <Target class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                          <span
+                            class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-[var(--bg-elevated)] primary-text transition-[background-color,transform] duration-150 ease-[var(--ease-crisp)] group-hover:bg-[var(--dc-active-soft)] group-hover:scale-[1.04] group-active:scale-[0.96] motion-reduce:transform-none"
+                            aria-hidden="true"
+                          >
+                            <Target class="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
                           <div class="min-w-0">
                             <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
                               {tr('Daily Puzzles · 50k', 'Puzzles diarios · 50k')}
                             </div>
-                            <div class="truncate text-[11.5px] text-[var(--text-muted)]">
+                            <div class="truncate text-[11.5px] text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--text-secondary)]">
                               {tr(
                                 'Offline tactics, Woodpecker & Storm',
                                 'Táctica offline, Woodpecker y Storm'
@@ -970,7 +1065,7 @@ export function DashboardModule() {
                           </div>
                         </div>
                         <ChevronRight
-                          class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-60 transition-transform group-hover:translate-x-0.5"
+                          class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-50 transition-[transform,opacity,color] duration-150 ease-[var(--ease-crisp)] group-hover:translate-x-0.5 group-hover:opacity-100 group-hover:text-[var(--text-primary)] group-focus-visible:translate-x-0.5 group-focus-visible:opacity-100 group-focus-visible:text-[var(--text-primary)] motion-reduce:transform-none"
                           aria-hidden="true"
                         />
                       </button>
@@ -978,16 +1073,22 @@ export function DashboardModule() {
                       <button
                         type="button"
                         onPointerEnter={() => prefetchDestination('library')}
+                        onFocus={() => prefetchDestination('library')}
                         onClick={() => setModule('broadcasts')}
-                        class="dc-list-row group w-full cursor-pointer border-0 bg-transparent text-left"
+                        class="dc-list-row group w-full cursor-pointer border-0 bg-transparent text-left transition-colors duration-150 hover:bg-[color-mix(in_oklab,var(--md-sys-color-on-surface)_6%,transparent)] focus-visible:bg-[color-mix(in_oklab,var(--md-sys-color-on-surface)_6%,transparent)] focus-visible:-outline-offset-2"
                       >
                         <div class="flex min-w-0 items-center gap-3">
-                          <Radio class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                          <span
+                            class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-[var(--bg-elevated)] primary-text transition-[background-color,transform] duration-150 ease-[var(--ease-crisp)] group-hover:bg-[var(--dc-active-soft)] group-hover:scale-[1.04] group-active:scale-[0.96] motion-reduce:transform-none"
+                            aria-hidden="true"
+                          >
+                            <Radio class="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
                           <div class="min-w-0">
                             <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
                               {tr('Live GM Broadcasts', 'Torneos GM en vivo')}
                             </div>
-                            <div class="truncate text-[11.5px] text-[var(--text-muted)]">
+                            <div class="truncate text-[11.5px] text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--text-secondary)]">
                               {tr(
                                 'Follow elite rounds & open in Analyze',
                                 'Sigue rondas y ábrelas en Analizar'
@@ -996,7 +1097,7 @@ export function DashboardModule() {
                           </div>
                         </div>
                         <ChevronRight
-                          class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-60 transition-transform group-hover:translate-x-0.5"
+                          class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-50 transition-[transform,opacity,color] duration-150 ease-[var(--ease-crisp)] group-hover:translate-x-0.5 group-hover:opacity-100 group-hover:text-[var(--text-primary)] group-focus-visible:translate-x-0.5 group-focus-visible:opacity-100 group-focus-visible:text-[var(--text-primary)] motion-reduce:transform-none"
                           aria-hidden="true"
                         />
                       </button>
@@ -1004,22 +1105,28 @@ export function DashboardModule() {
                       <button
                         type="button"
                         onPointerEnter={() => prefetchDestination('train')}
+                        onFocus={() => prefetchDestination('train')}
                         onClick={() => setModule('openings')}
-                        class="dc-list-row group w-full cursor-pointer border-0 bg-transparent text-left"
+                        class="dc-list-row group w-full cursor-pointer border-0 bg-transparent text-left transition-colors duration-150 hover:bg-[color-mix(in_oklab,var(--md-sys-color-on-surface)_6%,transparent)] focus-visible:bg-[color-mix(in_oklab,var(--md-sys-color-on-surface)_6%,transparent)] focus-visible:-outline-offset-2"
                       >
                         <div class="flex min-w-0 items-center gap-3">
-                          <Compass class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                          <span
+                            class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-[var(--bg-elevated)] primary-text transition-[background-color,transform] duration-150 ease-[var(--ease-crisp)] group-hover:bg-[var(--dc-active-soft)] group-hover:scale-[1.04] group-active:scale-[0.96] motion-reduce:transform-none"
+                            aria-hidden="true"
+                          >
+                            <Compass class="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
                           <div class="min-w-0">
                             <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
                               {tr('Opening Repertoire', 'Repertorio de aperturas')}
                             </div>
-                            <div class="truncate text-[11.5px] text-[var(--text-muted)]">
+                            <div class="truncate text-[11.5px] text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--text-secondary)]">
                               {tr('3,865 ECO lines & FSRS drills', '3,865 líneas ECO y práctica FSRS')}
                             </div>
                           </div>
                         </div>
                         <ChevronRight
-                          class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-60 transition-transform group-hover:translate-x-0.5"
+                          class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-50 transition-[transform,opacity,color] duration-150 ease-[var(--ease-crisp)] group-hover:translate-x-0.5 group-hover:opacity-100 group-hover:text-[var(--text-primary)] group-focus-visible:translate-x-0.5 group-focus-visible:opacity-100 group-focus-visible:text-[var(--text-primary)] motion-reduce:transform-none"
                           aria-hidden="true"
                         />
                       </button>
@@ -1027,15 +1134,20 @@ export function DashboardModule() {
                       <button
                         type="button"
                         onClick={() => void startDiagnostic()}
-                        class="dc-list-row group w-full cursor-pointer border-0 bg-transparent text-left"
+                        class="dc-list-row group w-full cursor-pointer border-0 bg-transparent text-left transition-colors duration-150 hover:bg-[color-mix(in_oklab,var(--md-sys-color-on-surface)_6%,transparent)] focus-visible:bg-[color-mix(in_oklab,var(--md-sys-color-on-surface)_6%,transparent)] focus-visible:-outline-offset-2"
                       >
                         <div class="flex min-w-0 items-center gap-3">
-                          <Gauge class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+                          <span
+                            class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-[var(--bg-elevated)] primary-text transition-[background-color,transform] duration-150 ease-[var(--ease-crisp)] group-hover:bg-[var(--dc-active-soft)] group-hover:scale-[1.04] group-active:scale-[0.96] motion-reduce:transform-none"
+                            aria-hidden="true"
+                          >
+                            <Gauge class="h-3.5 w-3.5" aria-hidden="true" />
+                          </span>
                           <div class="min-w-0">
                             <div class="truncate text-[13px] font-medium text-[var(--text-primary)]">
                               {tr('Level Check', 'Evaluación de nivel')}
                             </div>
-                            <div class="truncate text-[11.5px] text-[var(--text-muted)]">
+                            <div class="truncate text-[11.5px] text-[var(--text-muted)] transition-colors duration-150 group-hover:text-[var(--text-secondary)]">
                               {tr(
                                 '12 positions · calibrate rating & plan',
                                 '12 posiciones · calibrar nivel y plan'
@@ -1044,7 +1156,7 @@ export function DashboardModule() {
                           </div>
                         </div>
                         <ChevronRight
-                          class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-60 transition-transform group-hover:translate-x-0.5"
+                          class="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-50 transition-[transform,opacity,color] duration-150 ease-[var(--ease-crisp)] group-hover:translate-x-0.5 group-hover:opacity-100 group-hover:text-[var(--text-primary)] group-focus-visible:translate-x-0.5 group-focus-visible:opacity-100 group-focus-visible:text-[var(--text-primary)] motion-reduce:transform-none"
                           aria-hidden="true"
                         />
                       </button>

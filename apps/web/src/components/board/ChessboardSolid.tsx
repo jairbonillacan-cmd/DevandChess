@@ -1,6 +1,7 @@
 import type { BoardAnimMs, BoardCoords, BoardRadius, BoardTheme, PieceSet, PieceSlot } from '@escaque/shared';
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
+import type { Config } from 'chessground/config';
 import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
@@ -46,48 +47,93 @@ export interface ChessboardSolidProps {
 }
 
 const PROMO_PIECES = [
-  { code: 'q' as const, svgKey: 'Q', labelEn: 'Queen', labelEs: 'Dama' },
-  { code: 'r' as const, svgKey: 'R', labelEn: 'Rook', labelEs: 'Torre' },
-  { code: 'b' as const, svgKey: 'B', labelEn: 'Bishop', labelEs: 'Alfil' },
-  { code: 'n' as const, svgKey: 'N', labelEn: 'Knight', labelEs: 'Caballo' },
-];
+  { code: 'q' as const, svgKey: 'Q', shortcut: '1', labelEn: 'Queen', labelEs: 'Dama' },
+  { code: 'r' as const, svgKey: 'R', shortcut: '2', labelEn: 'Rook', labelEs: 'Torre' },
+  { code: 'b' as const, svgKey: 'B', shortcut: '3', labelEn: 'Bishop', labelEs: 'Alfil' },
+  { code: 'n' as const, svgKey: 'N', shortcut: '4', labelEn: 'Knight', labelEs: 'Caballo' },
+] as const;
+
+const PROMO_KEY_TO_CODE: Record<string, 'q' | 'r' | 'b' | 'n'> = {
+  '1': 'q',
+  q: 'q',
+  d: 'q',
+  '2': 'r',
+  r: 'r',
+  t: 'r',
+  '3': 'b',
+  b: 'b',
+  a: 'b',
+  '4': 'n',
+  n: 'n',
+  c: 'n',
+};
+
+const START_PLACEMENT = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
+
+interface PosSnapshot {
+  fen: string;
+  interactive: boolean;
+  showDests: boolean;
+  movableColor: 'white' | 'black' | 'both' | undefined;
+  lastMoveFrom: string;
+  lastMoveTo: string;
+  manipulable: boolean;
+}
+
+interface VisualSnapshot {
+  orientation: 'white' | 'black';
+  coordinates: boolean;
+  animMs: number;
+  showLastMove: boolean;
+}
+
+function buildShapesSignature(arrows: readonly BoardArrow[], highlights: readonly BoardHighlight[]): string {
+  if (arrows.length === 0 && highlights.length === 0) return '';
+  let sig = '';
+  for (let i = 0; i < arrows.length; i++) {
+    const a = arrows[i];
+    sig += `A:${a.from}>${a.to}:${a.brush};`;
+  }
+  for (let i = 0; i < highlights.length; i++) {
+    const h = highlights[i];
+    sig += `H:${h.square}:${h.brush};`;
+  }
+  return sig;
+}
+
+function extractFenPlacement(fen: string): string {
+  const trimmed = fen.trim();
+  if (trimmed === 'start') return START_PLACEMENT;
+  const spaceIdx = trimmed.indexOf(' ');
+  return spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx);
+}
+
+function promotionOriginForSquare(square: string, orient: 'white' | 'black'): string {
+  const fileCode = square.charCodeAt(0) - 97; // 'a'..'h' -> 0..7
+  const rankNum = Number.parseInt(square[1] ?? '8', 10);
+  if (fileCode < 0 || fileCode > 7 || !Number.isFinite(rankNum)) return '50% 50%';
+  const col = orient === 'white' ? fileCode : 7 - fileCode;
+  const row = orient === 'white' ? 8 - rankNum : rankNum - 1;
+  const xPct = Math.max(12, Math.min(88, Math.round((col + 0.5) * 12.5)));
+  const yPct = Math.max(12, Math.min(88, Math.round((row + 0.5) * 12.5)));
+  return `${xPct}% ${yPct}%`;
+}
 
 export function ChessboardSolid(props: ChessboardSolidProps) {
   let containerEl: HTMLDivElement | undefined;
+  let promoGroupEl: HTMLDivElement | undefined;
   let cgApi: Api | null = null;
   let canEverInteractFlag = false;
   let latestShapes: DrawShape[] = [];
   let boundsReady = false;
+  let lastWidth = 0;
+  let lastHeight = 0;
+  let resizeRafId = 0;
   let drawSyncRafId = 0;
-
-  // Guard against Chessground rendering NaN SVG coordinates when mounted inside a 0x0 or scale(0) <dialog>.
-  // Chessground's internal state.dom.bounds() reads cg-board.getBoundingClientRect() and computes width/height.
-  const hasNonZeroBounds = (): boolean => {
-    if (!containerEl?.isConnected) return false;
-    if (containerEl.clientWidth < 16 || containerEl.clientHeight < 16) return false;
-    const boardEl = containerEl.querySelector('cg-board') ?? containerEl;
-    const rect = boardEl.getBoundingClientRect();
-    return (
-      Number.isFinite(rect.width) && Number.isFinite(rect.height) && rect.width >= 16 && rect.height >= 16
-    );
-  };
-
-  const syncDrawShapesSafely = (retriesLeft = 0) => {
-    const api = cgApi;
-    if (!api) return;
-    if (!hasNonZeroBounds()) {
-      boundsReady = false;
-      api.set({ drawable: { autoShapes: [] } });
-      if (retriesLeft > 0) {
-        cancelAnimationFrame(drawSyncRafId);
-        drawSyncRafId = requestAnimationFrame(() => syncDrawShapesSafely(retriesLeft - 1));
-      }
-      return;
-    }
-    api.redrawAll();
-    boundsReady = true;
-    api.set({ drawable: { autoShapes: latestShapes } });
-  };
+  let promoFocusRafId = 0;
+  let prevPos: PosSnapshot | null = null;
+  let prevVisual: VisualSnapshot | null = null;
+  let prevShapesSig = '';
 
   const [pendingPromo, setPendingPromo] = createSignal<{
     from: string;
@@ -111,30 +157,154 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
   const movableColor = () => (props.movableColor === undefined ? 'both' : props.movableColor);
   const maxWidth = () => props.maxWidth ?? 580;
 
+  const syncManipulableClass = (manipulable: boolean) => {
+    const wrap = containerEl?.classList.contains('cg-wrap')
+      ? containerEl
+      : containerEl?.querySelector<HTMLElement>('.cg-wrap');
+    wrap?.classList.toggle('manipulable', manipulable);
+  };
+
+  // Guard against Chessground rendering NaN SVG coordinates when mounted inside a 0x0 or scale(0) <dialog>.
+  const measureNonZeroBounds = (): { w: number; h: number; rawW: number; rawH: number } | null => {
+    if (!containerEl?.isConnected) return null;
+    if (containerEl.clientWidth < 16 || containerEl.clientHeight < 16) return null;
+    const rect = containerEl.getBoundingClientRect();
+    if (
+      !Number.isFinite(rect.width) ||
+      !Number.isFinite(rect.height) ||
+      rect.width < 16 ||
+      rect.height < 16
+    ) {
+      return null;
+    }
+    return { w: Math.round(rect.width), h: Math.round(rect.height), rawW: rect.width, rawH: rect.height };
+  };
+
+  const syncBoundsAndShapes = (retriesLeft = 0) => {
+    const api = cgApi;
+    if (!api) return;
+    const measured = measureNonZeroBounds();
+    if (!measured) {
+      boundsReady = false;
+      lastWidth = 0;
+      lastHeight = 0;
+      if (api.state.drawable.autoShapes.length > 0) {
+        api.setAutoShapes([]);
+      }
+      if (retriesLeft > 0) {
+        cancelAnimationFrame(drawSyncRafId);
+        drawSyncRafId = requestAnimationFrame(() => syncBoundsAndShapes(retriesLeft - 1));
+      }
+      return;
+    }
+
+    if (!boundsReady) {
+      // First valid layout after mounting inside a hidden/0x0 container (e.g. <dialog>):
+      // run redrawAll ONCE to initialize container dimensions and SVG viewBox cleanly.
+      lastWidth = measured.w;
+      lastHeight = measured.h;
+      api.redrawAll();
+      syncManipulableClass(isInteractive() || Boolean(props.onSquareClick));
+      boundsReady = true;
+      if (latestShapes.length > 0) {
+        api.setAutoShapes(latestShapes);
+      }
+      return;
+    }
+
+    if (measured.w !== lastWidth || measured.h !== lastHeight) {
+      lastWidth = measured.w;
+      lastHeight = measured.h;
+      // Fast 120Hz resize path: snap cg-container bounds and schedule lightweight redraw
+      // without rebuilding DOM or leaking Chessground's internal ResizeObserver.
+      const dpr = window.devicePixelRatio || 1;
+      const snappedW = (Math.floor((measured.rawW * dpr) / 8) * 8) / dpr;
+      const snappedH = snappedW * (measured.rawH / measured.rawW);
+      const cgContainer = api.state.dom.elements.container;
+      if (Number.isFinite(snappedW) && Number.isFinite(snappedH) && snappedW >= 16 && snappedH >= 16) {
+        cgContainer.style.width = `${snappedW}px`;
+        cgContainer.style.height = `${snappedH}px`;
+      }
+      api.state.dom.bounds.clear();
+      api.state.dom.redraw();
+      return;
+    }
+
+    if (latestShapes.length > 0 && api.state.drawable.autoShapes.length === 0) {
+      api.setAutoShapes(latestShapes);
+    }
+  };
+
   const restoreBoardPosition = () => {
     const api = cgApi;
     if (!api) return;
     const fen = props.fen;
     const interactive = isInteractive();
+    const showDests = activeShowDests();
+    const movColor = interactive ? (movableColor() ?? undefined) : undefined;
+    const last = props.lastMove ?? null;
+    const manipulable = interactive || Boolean(props.onSquareClick);
     const info = getCachedPositionInfo(fen);
     api.set({
       fen,
       turnColor: info.turnColor,
       check: info.inCheck,
+      viewOnly: !canEverInteractFlag,
+      lastMove: last ? [last[0] as Key, last[1] as Key] : undefined,
+      draggable: { enabled: interactive, showGhost: true },
+      selectable: { enabled: manipulable },
       movable: {
         free: false,
-        color: interactive ? (movableColor() ?? undefined) : undefined,
+        color: movColor,
         dests: interactive ? computeLegalDests(fen) : new Map(),
-        showDests: interactive && activeShowDests(),
+        showDests: interactive && showDests,
       },
     });
+    syncManipulableClass(manipulable);
+  };
+
+  const reconcileRejectedMove = () => {
+    queueMicrotask(() => {
+      const api = cgApi;
+      if (!api || pendingPromo()) return;
+      const expectedPlacement = extractFenPlacement(props.fen);
+      if (!expectedPlacement) return;
+      const actualPlacement = api.getFen().replace(/~/g, '');
+      if (actualPlacement !== expectedPlacement) {
+        restoreBoardPosition();
+      }
+    });
+  };
+
+  const cancelPromotion = () => {
+    if (!pendingPromo()) return;
+    setPendingPromo(null);
+    restoreBoardPosition();
+  };
+
+  const choosePromotion = (piece: 'q' | 'r' | 'b' | 'n') => {
+    const p = pendingPromo();
+    if (!p) return;
+    setPendingPromo(null);
+    props.onMove?.(p.from, p.to, piece);
+    reconcileRejectedMove();
   };
 
   onMount(() => {
     if (!containerEl) return;
 
-    const initialInfo = getCachedPositionInfo(props.fen);
+    const initialFen = props.fen;
+    const initialInfo = getCachedPositionInfo(initialFen);
     const interactive = isInteractive();
+    const showDests = activeShowDests();
+    const movColor = interactive ? (movableColor() ?? undefined) : undefined;
+    const last = props.lastMove ?? null;
+    const manipulable = interactive || Boolean(props.onSquareClick);
+    const orient = orientation();
+    const coords = activeBoardCoords() !== 'hidden';
+    const animMs = activeAnimMs();
+    const showLast = activeShowLastMove();
+
     // CRITICAL Chessground invariant: `bindBoard`/`bindDocument` (and `toggleOrientation` -> `redrawAll`)
     // skip attaching pointer/drag listeners whenever `state.viewOnly === true`.
     // Keep `viewOnly: false` permanently on any board that can interact, and gate moves via
@@ -142,16 +312,17 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     canEverInteractFlag = interactive || Boolean(props.onMove) || Boolean(props.onSquareClick);
 
     const api = Chessground(containerEl, {
-      fen: props.fen,
-      orientation: orientation(),
-      coordinates: activeBoardCoords() !== 'hidden',
+      fen: initialFen,
+      orientation: orient,
+      coordinates: coords,
       turnColor: initialInfo.turnColor,
       check: initialInfo.inCheck,
       viewOnly: !canEverInteractFlag,
-      highlight: { lastMove: activeShowLastMove(), check: true },
-      animation: { enabled: activeAnimMs() > 0, duration: activeAnimMs() },
+      lastMove: last ? [last[0] as Key, last[1] as Key] : undefined,
+      highlight: { lastMove: showLast, check: true },
+      animation: { enabled: animMs > 0, duration: animMs },
       draggable: { enabled: interactive, showGhost: true },
-      selectable: { enabled: interactive || Boolean(props.onSquareClick) },
+      selectable: { enabled: manipulable },
       drawable: {
         enabled: true,
         visible: true,
@@ -171,9 +342,9 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       },
       movable: {
         free: false,
-        color: interactive ? (movableColor() ?? undefined) : undefined,
-        dests: interactive ? computeLegalDests(props.fen) : new Map(),
-        showDests: interactive && activeShowDests(),
+        color: movColor,
+        dests: interactive ? computeLegalDests(initialFen) : new Map(),
+        showDests: interactive && showDests,
         events: {
           after: (orig, dest) => {
             const currentFen = props.fen;
@@ -182,6 +353,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
               setPendingPromo({ from: orig, to: dest, color: turn });
             } else {
               props.onMove?.(orig, dest);
+              reconcileRejectedMove();
             }
           },
         },
@@ -189,47 +361,100 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     });
 
     cgApi = api;
-    containerEl
-      .querySelector('.cg-wrap')
-      ?.classList.toggle('manipulable', interactive || Boolean(props.onSquareClick));
+    prevPos = {
+      fen: initialFen,
+      interactive,
+      showDests,
+      movableColor: movColor,
+      lastMoveFrom: last?.[0] ?? '',
+      lastMoveTo: last?.[1] ?? '',
+      manipulable,
+    };
+    prevVisual = {
+      orientation: orient,
+      coordinates: coords,
+      animMs,
+      showLastMove: showLast,
+    };
+    prevShapesSig = '';
 
-    let rafId = 0;
-    const scheduleRedraw = () => {
-      cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => syncDrawShapesSafely(6));
+    syncManipulableClass(manipulable);
+
+    const initialBounds = measureNonZeroBounds();
+    if (initialBounds) {
+      boundsReady = true;
+      lastWidth = initialBounds.w;
+      lastHeight = initialBounds.h;
+    } else {
+      boundsReady = false;
+      lastWidth = 0;
+      lastHeight = 0;
+    }
+
+    const scheduleResizeSync = (retries = 0) => {
+      cancelAnimationFrame(resizeRafId);
+      resizeRafId = requestAnimationFrame(() => syncBoundsAndShapes(retries));
     };
 
-    const ro = new ResizeObserver(scheduleRedraw);
+    const ro = new ResizeObserver(() => scheduleResizeSync(0));
     ro.observe(containerEl);
 
-    // If mounted inside a modal <dialog> (e.g. #liquidModalGoo), re-sync after open transition settles
+    // If mounted inside a modal <dialog> (e.g. #liquidModalGoo), re-sync once open transition settles
     const hostDialog = containerEl.closest('dialog');
-    hostDialog?.addEventListener('animationend', scheduleRedraw);
-    hostDialog?.addEventListener('transitionend', scheduleRedraw);
-    scheduleRedraw();
+    const onDialogSettled = () => scheduleResizeSync(6);
+    hostDialog?.addEventListener('animationend', onDialogSettled);
+    hostDialog?.addEventListener('transitionend', onDialogSettled);
+    if (!boundsReady) {
+      scheduleResizeSync(6);
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && pendingPromo()) {
-        setPendingPromo(null);
-        restoreBoardPosition();
+      if (!pendingPromo()) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelPromotion();
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const mapped = PROMO_KEY_TO_CODE[e.key.toLowerCase()];
+        if (mapped) {
+          e.preventDefault();
+          e.stopPropagation();
+          choosePromotion(mapped);
+        }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
 
     onCleanup(() => {
-      window.removeEventListener('keydown', onKeyDown);
-      hostDialog?.removeEventListener('animationend', scheduleRedraw);
-      hostDialog?.removeEventListener('transitionend', scheduleRedraw);
-      cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', onKeyDown, true);
+      hostDialog?.removeEventListener('animationend', onDialogSettled);
+      hostDialog?.removeEventListener('transitionend', onDialogSettled);
+      cancelAnimationFrame(resizeRafId);
       cancelAnimationFrame(drawSyncRafId);
+      cancelAnimationFrame(promoFocusRafId);
       ro.disconnect();
       boundsReady = false;
+      prevPos = null;
+      prevVisual = null;
+      prevShapesSig = '';
       api.destroy();
       cgApi = null;
     });
   });
 
-  // Effect 1: Position & legal destinations — NEVER runs on engine arrow/highlight streams
+  // Auto-focus first promotion piece option when promotion popover opens
+  createEffect(() => {
+    const promo = pendingPromo();
+    cancelAnimationFrame(promoFocusRafId);
+    if (!promo) return;
+    promoFocusRafId = requestAnimationFrame(() => {
+      promoGroupEl?.querySelector<HTMLButtonElement>('button[data-promo]')?.focus({ preventScroll: true });
+    });
+  });
+
+  // Effect 1: Position, lastMove & movable gating — strictly diffed so unrelated re-renders skip cg.set()
   createEffect(() => {
     const api = cgApi;
     if (!api) return;
@@ -237,33 +462,82 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     const fen = props.fen;
     const interactive = isInteractive();
     const showDests = activeShowDests();
-    const movColor = movableColor();
+    const movColor = interactive ? (movableColor() ?? undefined) : undefined;
     const last = props.lastMove ?? null;
-    const hasSquareClick = Boolean(props.onSquareClick);
+    const lastFrom = last?.[0] ?? '';
+    const lastTo = last?.[1] ?? '';
+    const manipulable = interactive || Boolean(props.onSquareClick);
 
-    const info = getCachedPositionInfo(fen);
-    const manipulable = interactive || hasSquareClick;
+    const prev = prevPos;
+    const fenChanged = !prev || prev.fen !== fen;
+    const interactiveChanged = !prev || prev.interactive !== interactive;
+    const manipulableChanged = !prev || prev.manipulable !== manipulable;
+    const lastMoveChanged = !prev || prev.lastMoveFrom !== lastFrom || prev.lastMoveTo !== lastTo;
+    const movableChanged =
+      fenChanged ||
+      interactiveChanged ||
+      !prev ||
+      prev.movableColor !== movColor ||
+      prev.showDests !== showDests;
 
-    api.set({
-      fen,
-      turnColor: info.turnColor,
-      check: info.inCheck,
+    if (!fenChanged && !interactiveChanged && !manipulableChanged && !lastMoveChanged && !movableChanged) {
+      return;
+    }
+
+    const patch: Config = {
       viewOnly: !canEverInteractFlag,
-      lastMove: last ? [last[0] as Key, last[1] as Key] : undefined,
-      draggable: { enabled: interactive, showGhost: true },
-      selectable: { enabled: manipulable },
-      movable: {
+    };
+
+    if (fenChanged) {
+      if (pendingPromo()) setPendingPromo(null);
+      const info = getCachedPositionInfo(fen);
+      patch.fen = fen;
+      patch.turnColor = info.turnColor;
+      patch.check = info.inCheck;
+    }
+
+    if (lastMoveChanged) {
+      patch.lastMove = last ? [last[0] as Key, last[1] as Key] : undefined;
+    }
+
+    if (interactiveChanged) {
+      patch.draggable = { enabled: interactive, showGhost: true };
+    }
+
+    if (manipulableChanged) {
+      patch.selectable = { enabled: manipulable };
+    }
+
+    if (movableChanged) {
+      patch.movable = {
         free: false,
-        color: interactive ? (movColor ?? undefined) : undefined,
+        color: movColor,
         dests: interactive ? computeLegalDests(fen) : new Map(),
         showDests: interactive && showDests,
-      },
-      ...(!hasNonZeroBounds() ? { drawable: { autoShapes: [] } } : {}),
-    });
-    containerEl?.querySelector('.cg-wrap')?.classList.toggle('manipulable', manipulable);
+      };
+    }
+
+    if (!measureNonZeroBounds()) {
+      patch.drawable = { autoShapes: [] };
+    }
+
+    prevPos = {
+      fen,
+      interactive,
+      showDests,
+      movableColor: movColor,
+      lastMoveFrom: lastFrom,
+      lastMoveTo: lastTo,
+      manipulable,
+    };
+
+    api.set(patch);
+    if (manipulableChanged) {
+      syncManipulableClass(manipulable);
+    }
   });
 
-  // Effect 2: Board orientation & visual preferences — zero chess.js allocation
+  // Effect 2: Board orientation & visual preferences — diffed, zero chess.js allocation
   createEffect(() => {
     const api = cgApi;
     if (!api) return;
@@ -273,24 +547,49 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     const animMs = activeAnimMs();
     const showLast = activeShowLastMove();
 
-    api.set({
+    const prev = prevVisual;
+    const orientChanged = !prev || prev.orientation !== orient;
+    const coordsChanged = !prev || prev.coordinates !== coords;
+    const animChanged = !prev || prev.animMs !== animMs;
+    const showLastChanged = !prev || prev.showLastMove !== showLast;
+
+    if (!orientChanged && !coordsChanged && !animChanged && !showLastChanged) {
+      return;
+    }
+
+    const patch: Config = {};
+    if (orientChanged) patch.orientation = orient;
+    if (coordsChanged) patch.coordinates = coords;
+    if (showLastChanged) patch.highlight = { lastMove: showLast, check: true };
+    if (animChanged) patch.animation = { enabled: animMs > 0, duration: animMs };
+
+    prevVisual = {
       orientation: orient,
       coordinates: coords,
-      highlight: { lastMove: showLast, check: true },
-      animation: { enabled: animMs > 0, duration: animMs },
-    });
-    containerEl
-      ?.querySelector('.cg-wrap')
-      ?.classList.toggle('manipulable', isInteractive() || Boolean(props.onSquareClick));
+      animMs,
+      showLastMove: showLast,
+    };
+
+    api.set(patch);
+    if (coordsChanged && !orientChanged && coords && !containerEl?.querySelector('coords')) {
+      api.redrawAll();
+    }
+    if (orientChanged || coordsChanged) {
+      syncManipulableClass(isInteractive() || Boolean(props.onSquareClick));
+    }
   });
 
-  // Effect 3: Engine arrows & square highlights — 60fps updates without recomputing legal dests or NaN SVGs
+  // Effect 3: Engine arrows & square highlights — value-diffed + lightweight setAutoShapes()
   createEffect(() => {
     const api = cgApi;
     if (!api) return;
 
     const arrows = props.arrows ?? [];
     const highlights = props.highlightedSquares ?? [];
+    const sig = buildShapesSignature(arrows, highlights);
+
+    if (sig === prevShapesSig) return;
+    prevShapesSig = sig;
 
     const shapes: DrawShape[] = [
       ...arrows.map((a) => ({
@@ -306,23 +605,34 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
 
     latestShapes = shapes;
     if (shapes.length === 0) {
-      api.set({ drawable: { autoShapes: [] } });
+      cancelAnimationFrame(drawSyncRafId);
+      api.setAutoShapes([]);
       return;
     }
 
-    if (boundsReady && hasNonZeroBounds()) {
-      api.set({ drawable: { autoShapes: shapes } });
+    if (boundsReady && measureNonZeroBounds()) {
+      api.setAutoShapes(shapes);
     } else {
       cancelAnimationFrame(drawSyncRafId);
-      drawSyncRafId = requestAnimationFrame(() => syncDrawShapesSafely(24));
+      drawSyncRafId = requestAnimationFrame(() => syncBoundsAndShapes(24));
     }
   });
 
-  const choosePromotion = (piece: 'q' | 'r' | 'b' | 'n') => {
-    const p = pendingPromo();
-    if (!p) return;
-    setPendingPromo(null);
-    props.onMove?.(p.from, p.to, piece);
+  const handlePromoGridKeyDown = (e: KeyboardEvent, idx: number) => {
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      nextIdx = (idx + 1) % PROMO_PIECES.length;
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      nextIdx = (idx - 1 + PROMO_PIECES.length) % PROMO_PIECES.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = PROMO_PIECES.length - 1;
+    }
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      promoGroupEl?.querySelectorAll<HTMLButtonElement>('button[data-promo]')[nextIdx]?.focus();
+    }
   };
 
   return (
@@ -337,46 +647,97 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
           props.blindfold ? 'blindfold-board' : ''
         }`}
       >
-        <div ref={containerEl} class="h-full w-full" />
+        <div ref={containerEl} class="cg-wrap h-full w-full" />
 
         <Show when={pendingPromo()}>
           {(promo) => (
-            <div class="absolute inset-0 z-30 flex items-center justify-center bg-black/55 backdrop-blur-[6px]">
-              <div class="modal-window d2-modal--mini animation-spring-pop" style={{ padding: '16px' }}>
-                <p class="title-small on-surface-text text-center" style={{ margin: 0 }}>
-                  {tr('Promote pawn to', 'Pieza de coronación')}
-                </p>
-                <div class="grid grid-cols-4 gap-2">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={tr('Promote pawn to', 'Pieza de coronación')}
+              class="absolute inset-0 z-30 flex items-center justify-center bg-black/52 p-3 backdrop-blur-[6px]"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) cancelPromotion();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  cancelPromotion();
+                }
+              }}
+            >
+              <div
+                ref={promoGroupEl}
+                class="modal-window d2-modal--mini animation-spring-pop space-y-2.5"
+                style={{
+                  padding: '14px 16px',
+                  'transform-origin': promotionOriginForSquare(promo().to, orientation()),
+                }}
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <p class="title-small on-surface-text" style={{ margin: 0 }}>
+                    {tr('Promote pawn to', 'Pieza de coronación')}
+                  </p>
+                  <span class="dc-kbd" aria-hidden="true">
+                    Esc
+                  </span>
+                </div>
+                <fieldset
+                  class="m-0 grid grid-cols-4 gap-2 border-0 p-0"
+                  aria-label={tr('Promotion pieces', 'Piezas de coronación')}
+                >
                   <For each={PROMO_PIECES}>
-                    {(item) => {
+                    {(item, idx) => {
                       const label = () => (lang() === 'es' ? item.labelEs : item.labelEn);
                       const slot = () => `${promo().color}${item.svgKey}` as PieceSlot;
                       const visual = () => resolvePieceVisual(boardPrefs(), slot(), props.pieceSet);
                       return (
                         <button
                           type="button"
+                          data-promo={item.code}
+                          aria-label={`${label()} (${item.shortcut})`}
                           onClick={() => choosePromotion(item.code)}
-                          class="dc-swatch-card items-center justify-center"
-                          style={{ padding: '8px 6px' }}
+                          onKeyDown={(e) => handlePromoGridKeyDown(e, idx())}
+                          class="dc-swatch-card dc-piece-cell relative items-center justify-center"
+                          style={{ padding: '8px 6px 6px', gap: '4px' }}
                         >
+                          <span
+                            aria-hidden="true"
+                            class="dc-kbd pointer-events-none absolute top-1 right-1"
+                            style={{
+                              padding: '1px 4px',
+                              'font-size': '9px',
+                              background:
+                                'color-mix(in oklab, var(--md-sys-color-background) 78%, transparent)',
+                            }}
+                          >
+                            {item.shortcut}
+                          </span>
                           <img
                             src={visual().src}
                             alt={label()}
                             class={`h-9 w-9 object-contain ${visual().isPixel ? '[image-rendering:pixelated]' : ''}`}
                             style={{ filter: visual().filter || undefined }}
                           />
-                          <span class="label-small outline-text">{label()}</span>
+                          <span
+                            class="label-small rounded-[4px] px-1.5 py-0.5 leading-none"
+                            style={{
+                              background:
+                                'color-mix(in oklab, var(--md-sys-color-background) 82%, transparent)',
+                              color: 'var(--md-sys-color-on-surface)',
+                            }}
+                          >
+                            {label()}
+                          </span>
                         </button>
                       );
                     }}
                   </For>
-                </div>
+                </fieldset>
                 <button
                   type="button"
-                  onClick={() => {
-                    setPendingPromo(null);
-                    restoreBoardPosition();
-                  }}
+                  onClick={cancelPromotion}
                   class="dc-tool-btn dc-tool-btn--tonal w-full justify-center"
                 >
                   {tr('Cancel', 'Cancelar')}

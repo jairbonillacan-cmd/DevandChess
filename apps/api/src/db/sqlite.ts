@@ -12,6 +12,7 @@ import {
 import { Chess } from 'chess.js';
 import { DB_PATH, ensureDirectories, findLc0Binary, findLc0Weights, findStockfishBinary } from '../paths.js';
 import {
+  BoundedLruCache,
   invalidateAllApiCaches,
   invalidateProfileCache,
   invalidatePuzzleStatsCache,
@@ -21,6 +22,8 @@ import { INITIAL_REPERTOIRES } from './seeds/repertoires.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const require = createRequire(import.meta.url);
+
+const PREPARED_STATEMENT_CACHE_MAX = 128;
 
 export type SqlValue = string | number | bigint | Uint8Array | null;
 
@@ -47,8 +50,41 @@ function normalizeParams(params: Array<SqlValue | undefined>): SqlValue[] {
   return params.map((p) => (p === undefined ? null : p));
 }
 
+function isCacheableSql(sql: string): boolean {
+  const trimmed = sql.trimStart();
+  if (trimmed.length === 0) return false;
+  const prefix = trimmed.slice(0, 6).toUpperCase();
+  return prefix !== 'PRAGMA';
+}
+
+function isSchemaMutatingSql(sql: string): boolean {
+  return /\b(CREATE|DROP|ALTER|ATTACH|DETACH|VACUUM)\b/i.test(sql);
+}
+
+interface CachedStatementEntry {
+  wrapped: SqlStatement;
+  finalize?: () => void;
+}
+
 function openNativeSqlite(dbPath: string): SqliteAdapter {
   const isBun = typeof (globalThis as Record<string, unknown>).Bun !== 'undefined';
+  const stmtCache = new BoundedLruCache<string, CachedStatementEntry>({
+    maxEntries: PREPARED_STATEMENT_CACHE_MAX,
+  });
+
+  const clearStmtCache = (finalizeHandles: boolean): void => {
+    if (stmtCache.size === 0) return;
+    if (finalizeHandles) {
+      for (const entry of stmtCache.values()) {
+        try {
+          entry.finalize?.();
+        } catch {
+          // ignore already-finalized statement
+        }
+      }
+    }
+    stmtCache.clear();
+  };
 
   if (isBun) {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
@@ -61,6 +97,7 @@ function openNativeSqlite(dbPath: string): SqliteAdapter {
           get(...args: SqlValue[]): unknown;
           all(...args: SqlValue[]): unknown[];
           run(...args: SqlValue[]): { changes: number; lastInsertRowid: number | bigint };
+          finalize?: () => void;
         };
         close(): void;
       };
@@ -69,10 +106,20 @@ function openNativeSqlite(dbPath: string): SqliteAdapter {
     return {
       driver: 'bun:sqlite',
       dbPath,
-      exec: (sql: string) => raw.exec(sql),
+      exec: (sql: string) => {
+        if (isSchemaMutatingSql(sql)) {
+          clearStmtCache(true);
+        }
+        raw.exec(sql);
+      },
       prepare: (sql: string) => {
+        const cacheable = isCacheableSql(sql);
+        if (cacheable) {
+          const cached = stmtCache.get(sql);
+          if (cached) return cached.wrapped;
+        }
         const stmt = raw.prepare(sql);
-        return {
+        const wrapped: SqlStatement = {
           get: (...params) => {
             const res = stmt.get(...normalizeParams(params));
             return (res ?? undefined) as Record<string, unknown> | undefined;
@@ -86,8 +133,23 @@ function openNativeSqlite(dbPath: string): SqliteAdapter {
             };
           },
         };
+        if (cacheable) {
+          stmtCache.set(sql, {
+            wrapped,
+            finalize: typeof stmt.finalize === 'function' ? () => stmt.finalize?.() : undefined,
+          });
+        }
+        return wrapped;
       },
-      close: () => raw.close(),
+      close: () => {
+        clearStmtCache(true);
+        try {
+          raw.exec('PRAGMA optimize;');
+        } catch {
+          // ignore on already-closed or read-only handles
+        }
+        raw.close();
+      },
     };
   }
 
@@ -109,10 +171,20 @@ function openNativeSqlite(dbPath: string): SqliteAdapter {
   return {
     driver: 'node:sqlite',
     dbPath,
-    exec: (sql: string) => raw.exec(sql),
+    exec: (sql: string) => {
+      if (isSchemaMutatingSql(sql)) {
+        clearStmtCache(false);
+      }
+      raw.exec(sql);
+    },
     prepare: (sql: string) => {
+      const cacheable = isCacheableSql(sql);
+      if (cacheable) {
+        const cached = stmtCache.get(sql);
+        if (cached) return cached.wrapped;
+      }
       const stmt = raw.prepare(sql);
-      return {
+      const wrapped: SqlStatement = {
         get: (...params) => stmt.get(...normalizeParams(params)) as Record<string, unknown> | undefined,
         all: (...params) => stmt.all(...normalizeParams(params)) as Array<Record<string, unknown>>,
         run: (...params) => {
@@ -123,8 +195,18 @@ function openNativeSqlite(dbPath: string): SqliteAdapter {
           };
         },
       };
+      if (cacheable) stmtCache.set(sql, { wrapped });
+      return wrapped;
     },
-    close: () => raw.close(),
+    close: () => {
+      clearStmtCache(false);
+      try {
+        raw.exec('PRAGMA optimize;');
+      } catch {
+        // ignore on already-closed or read-only handles
+      }
+      raw.close();
+    },
   };
 }
 
@@ -288,100 +370,107 @@ function seedInitialData(db: SqliteAdapter): void {
     VALUES ('maia3-local', 'Maia-3 Human Neural Radar', 'maia3', '', '', 'onnx-cpu', 2, 0, 5, 0, 0, '5m')
   `).run();
 
-  // 3. Seed 4 curated repertoires + nodes + FSRS cards if empty
+  // 3. Seed 4 curated repertoires + nodes + FSRS cards atomically inside one transaction if empty
   const repCount = db.prepare('SELECT COUNT(*) AS cnt FROM repertoires').get() as { cnt: number };
   if (Number(repCount?.cnt ?? 0) === 0) {
-    const insertRep = db.prepare(
-      'INSERT INTO repertoires (id, name, color, description, stage_min) VALUES (?, ?, ?, ?, ?)'
-    );
-    const insertNode = db.prepare(`
-      INSERT OR IGNORE INTO repertoire_nodes
-        (id, repertoire_id, parent_id, fen, move_uci, move_san, ply, comment, plan_tags, is_mainline)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const insertFsrs = db.prepare(`
-      INSERT OR IGNORE INTO fsrs_cards
-        (id, card_type, ref_id, title, fen, solution_uci, prompt_note, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review)
-      VALUES (?, 'repertoire', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const insertRep = db.prepare(
+        'INSERT INTO repertoires (id, name, color, description, stage_min) VALUES (?, ?, ?, ?, ?)'
+      );
+      const insertNode = db.prepare(`
+        INSERT OR IGNORE INTO repertoire_nodes
+          (id, repertoire_id, parent_id, fen, move_uci, move_san, ply, comment, plan_tags, is_mainline)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const insertFsrs = db.prepare(`
+        INSERT OR IGNORE INTO fsrs_cards
+          (id, card_type, ref_id, title, fen, solution_uci, prompt_note, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review)
+        VALUES (?, 'repertoire', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
 
-    const initFsrs = createInitialFsrsState();
+      const initFsrs = createInitialFsrsState();
 
-    for (const rep of INITIAL_REPERTOIRES) {
-      insertRep.run(rep.id, rep.name, rep.color, rep.description, rep.stageMin);
+      for (const rep of INITIAL_REPERTOIRES) {
+        insertRep.run(rep.id, rep.name, rep.color, rep.description, rep.stageMin);
 
-      const startFen = new Chess().fen();
-      const rootId = `${rep.id}:root`;
-      insertNode.run(rootId, rep.id, null, startFen, null, null, 0, rep.description, '[]', 1);
+        const startFen = new Chess().fen();
+        const rootId = `${rep.id}:root`;
+        insertNode.run(rootId, rep.id, null, startFen, null, null, 0, rep.description, '[]', 1);
 
-      const nodeMap = new Map<string, string>();
-      nodeMap.set('root', rootId);
+        const nodeMap = new Map<string, string>();
+        nodeMap.set('root', rootId);
 
-      for (const line of rep.lines) {
-        const chess = new Chess();
-        let parentKey = 'root';
-        let parentId = rootId;
+        for (const line of rep.lines) {
+          const chess = new Chess();
+          let parentKey = 'root';
+          let parentId = rootId;
 
-        for (let i = 0; i < line.movesSan.length; i++) {
-          const san = line.movesSan[i];
-          const fenBefore = chess.fen();
-          const move = chess.move(san);
-          if (!move) break;
+          for (let i = 0; i < line.movesSan.length; i++) {
+            const san = line.movesSan[i];
+            const fenBefore = chess.fen();
+            const move = chess.move(san);
+            if (!move) break;
 
-          const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
-          const ply = i + 1;
-          const nodeKey = `${parentKey}>${uci}`;
-          const existingId = nodeMap.get(nodeKey);
-          const comment = line.comments?.[ply] ?? '';
-          const tagsJson = JSON.stringify(line.planTags ?? []);
+            const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
+            const ply = i + 1;
+            const nodeKey = `${parentKey}>${uci}`;
+            const existingId = nodeMap.get(nodeKey);
+            const comment = line.comments?.[ply] ?? '';
+            const tagsJson = JSON.stringify(line.planTags ?? []);
 
-          if (existingId) {
-            parentKey = nodeKey;
-            parentId = existingId;
-            continue;
-          }
+            if (existingId) {
+              parentKey = nodeKey;
+              parentId = existingId;
+              continue;
+            }
 
-          const nodeId = `${rep.id}:p${ply}:${nodeMap.size}`;
-          insertNode.run(
-            nodeId,
-            rep.id,
-            parentId,
-            chess.fen(),
-            uci,
-            move.san,
-            ply,
-            comment,
-            tagsJson,
-            line.isMainline ? 1 : 0
-          );
-          nodeMap.set(nodeKey, nodeId);
-
-          const isPlayerMove =
-            (rep.color === 'white' && move.color === 'w') || (rep.color === 'black' && move.color === 'b');
-          if (isPlayerMove && ply <= 10) {
-            insertFsrs.run(
-              `fsrs-rep-${nodeId}`,
+            const nodeId = `${rep.id}:p${ply}:${nodeMap.size}`;
+            insertNode.run(
+              nodeId,
               rep.id,
-              `${rep.name} · Jugada ${Math.ceil(ply / 2)}`,
-              fenBefore,
-              JSON.stringify([uci]),
-              comment || `Recuerda la respuesta principal en ${rep.name}`,
-              initFsrs.due,
-              initFsrs.stability,
-              initFsrs.difficulty,
-              initFsrs.elapsedDays,
-              initFsrs.scheduledDays,
-              initFsrs.reps,
-              initFsrs.lapses,
-              initFsrs.state,
-              initFsrs.lastReview
+              parentId,
+              chess.fen(),
+              uci,
+              move.san,
+              ply,
+              comment,
+              tagsJson,
+              line.isMainline ? 1 : 0
             );
-          }
+            nodeMap.set(nodeKey, nodeId);
 
-          parentKey = nodeKey;
-          parentId = nodeId;
+            const isPlayerMove =
+              (rep.color === 'white' && move.color === 'w') || (rep.color === 'black' && move.color === 'b');
+            if (isPlayerMove && ply <= 10) {
+              insertFsrs.run(
+                `fsrs-rep-${nodeId}`,
+                rep.id,
+                `${rep.name} · Jugada ${Math.ceil(ply / 2)}`,
+                fenBefore,
+                JSON.stringify([uci]),
+                comment || `Recuerda la respuesta principal en ${rep.name}`,
+                initFsrs.due,
+                initFsrs.stability,
+                initFsrs.difficulty,
+                initFsrs.elapsedDays,
+                initFsrs.scheduledDays,
+                initFsrs.reps,
+                initFsrs.lapses,
+                initFsrs.state,
+                initFsrs.lastReview
+              );
+            }
+
+            parentKey = nodeKey;
+            parentId = nodeId;
+          }
         }
       }
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
     }
   }
 }
@@ -394,6 +483,7 @@ function applySqlitePragmas(db: SqliteAdapter): void {
   db.exec('PRAGMA cache_size = -16000;');
   db.exec('PRAGMA temp_store = MEMORY;');
   db.exec('PRAGMA mmap_size = 67108864;');
+  db.exec('PRAGMA wal_autocheckpoint = 1000;');
 }
 
 export function getDb(overridePath?: string): SqliteAdapter {

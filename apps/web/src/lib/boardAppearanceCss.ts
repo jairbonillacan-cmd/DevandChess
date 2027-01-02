@@ -222,13 +222,13 @@ const ARTISAN_SHADOW_THEMES = new Set([
 ]);
 
 function mixHex(hexA: string, hexB: string, weightB: number): string {
-  const parse = (h: string) => {
-    const clean = h.replace('#', '');
-    return [
-      Number.parseInt(clean.slice(0, 2), 16),
-      Number.parseInt(clean.slice(2, 4), 16),
-      Number.parseInt(clean.slice(4, 6), 16),
-    ];
+  const parse = (h: string): readonly [number, number, number] => {
+    const clean = h.startsWith('#') ? h.slice(1) : h;
+    if (clean.length < 6) return [128, 128, 128];
+    const r = Number.parseInt(clean.slice(0, 2), 16);
+    const g = Number.parseInt(clean.slice(2, 4), 16);
+    const b = Number.parseInt(clean.slice(4, 6), 16);
+    return [Number.isFinite(r) ? r : 128, Number.isFinite(g) ? g : 128, Number.isFinite(b) ? b : 128];
   };
   const [r1, g1, b1] = parse(hexA);
   const [r2, g2, b2] = parse(hexB);
@@ -243,59 +243,70 @@ function encSvg(svg: string): string {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
+export interface BoardTextureTile {
+  backgroundImage: string;
+  pixelated: boolean;
+}
+
+const MAX_TEXTURE_TILE_CACHE = 64;
+const textureTileCache = new Map<string, BoardTextureTile>();
+
 export function buildBoardTextureTile(
   texture: BoardTexture,
   lightHex: string,
   darkHex: string
-): { backgroundImage: string; pixelated: boolean } | null {
+): BoardTextureTile | null {
   if (texture === 'theme') return null;
 
+  const cacheKey = `${texture}\u001f${lightHex}\u001f${darkHex}`;
+  const cached = textureTileCache.get(cacheKey);
+  if (cached) return cached;
+
+  let result: BoardTextureTile;
+
   if (texture === 'flat') {
-    return {
+    result = {
       backgroundImage: `repeating-conic-gradient(${darkHex} 0% 25%, ${lightHex} 0% 50%)`,
       pixelated: false,
     };
-  }
-
-  if (texture === 'dither') {
+  } else if (texture === 'dither') {
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'><defs><pattern id='d' width='2' height='2' patternUnits='userSpaceOnUse'><rect width='2' height='2' fill='${lightHex}'/><rect width='1' height='1' fill='${darkHex}'/><rect x='1' y='1' width='1' height='1' fill='${darkHex}'/></pattern></defs><rect width='32' height='32' fill='${lightHex}'/><rect x='16' y='0' width='16' height='16' fill='url(#d)'/><rect x='0' y='16' width='16' height='16' fill='url(#d)'/></svg>`;
-    return { backgroundImage: encSvg(svg), pixelated: true };
-  }
-
-  if (texture === 'grain') {
+    result = { backgroundImage: encSvg(svg), pixelated: true };
+  } else if (texture === 'grain') {
     const lightDot = mixHex(lightHex, darkHex, 0.16);
     const darkBase = mixHex(darkHex, lightHex, 0.18);
     const darkDot = mixHex(darkHex, '#000000', 0.18);
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'><defs><pattern id='gl' width='2' height='2' patternUnits='userSpaceOnUse'><rect width='2' height='2' fill='${lightHex}'/><rect width='1' height='1' fill='${lightDot}'/></pattern><pattern id='gd' width='2' height='2' patternUnits='userSpaceOnUse'><rect width='2' height='2' fill='${darkBase}'/><rect width='1' height='1' fill='${darkDot}'/><rect x='1' y='1' width='1' height='1' fill='${darkDot}'/></pattern></defs><rect width='32' height='32' fill='url(#gl)'/><rect x='16' y='0' width='16' height='16' fill='url(#gd)'/><rect x='0' y='16' width='16' height='16' fill='url(#gd)'/></svg>`;
-    return { backgroundImage: encSvg(svg), pixelated: true };
-  }
-
-  if (texture === 'hatch') {
+    result = { backgroundImage: encSvg(svg), pixelated: true };
+  } else if (texture === 'hatch') {
     const hatchBg = mixHex(lightHex, darkHex, 0.14);
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><pattern id='eh' width='6' height='6' patternUnits='userSpaceOnUse' patternTransform='rotate(45)'><rect width='6' height='6' fill='${hatchBg}'/><line x1='0' y1='0' x2='0' y2='6' stroke='${darkHex}' stroke-width='1.55'/></pattern></defs><rect width='64' height='64' fill='${lightHex}'/><rect x='32' y='0' width='32' height='32' fill='url(#eh)'/><rect x='0' y='32' width='32' height='32' fill='url(#eh)'/></svg>`;
-    return { backgroundImage: encSvg(svg), pixelated: false };
-  }
-
-  if (texture === 'blueprint') {
+    result = { backgroundImage: encSvg(svg), pixelated: false };
+  } else if (texture === 'blueprint') {
     const lLine = mixHex(lightHex, darkHex, 0.2);
     const dLine = mixHex(darkHex, lightHex, 0.24);
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' shape-rendering='crispEdges'><defs><pattern id='bl' width='8' height='8' patternUnits='userSpaceOnUse'><rect width='8' height='8' fill='${lightHex}'/><path d='M8 0H0V8' fill='none' stroke='${lLine}' stroke-width='0.7'/></pattern><pattern id='bd' width='8' height='8' patternUnits='userSpaceOnUse'><rect width='8' height='8' fill='${darkHex}'/><path d='M8 0H0V8' fill='none' stroke='${dLine}' stroke-width='0.85'/></pattern></defs><rect width='64' height='64' fill='url(#bl)'/><rect x='32' y='0' width='32' height='32' fill='url(#bd)'/><rect x='0' y='32' width='32' height='32' fill='url(#bd)'/></svg>`;
-    return { backgroundImage: encSvg(svg), pixelated: false };
-  }
-
-  if (texture === 'linen') {
+    result = { backgroundImage: encSvg(svg), pixelated: false };
+  } else if (texture === 'linen') {
     const lWeave = mixHex(lightHex, darkHex, 0.09);
     const dWeaveA = mixHex(darkHex, '#000000', 0.12);
     const dWeaveB = mixHex(darkHex, lightHex, 0.12);
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' shape-rendering='crispEdges'><defs><pattern id='ll' width='8' height='4' patternUnits='userSpaceOnUse'><rect width='8' height='4' fill='${lightHex}'/><rect y='2' width='8' height='1' fill='${lWeave}'/></pattern><pattern id='ld' width='4' height='8' patternUnits='userSpaceOnUse'><rect width='4' height='8' fill='${darkHex}'/><rect x='2' width='1' height='8' fill='${dWeaveA}'/><rect y='4' width='4' height='1' fill='${dWeaveB}'/></pattern></defs><rect width='64' height='64' fill='url(#ll)'/><rect x='32' y='0' width='32' height='32' fill='url(#ld)'/><rect x='0' y='32' width='32' height='32' fill='url(#ld)'/></svg>`;
-    return { backgroundImage: encSvg(svg), pixelated: false };
+    result = { backgroundImage: encSvg(svg), pixelated: false };
+  } else {
+    // wood
+    const lGrain = mixHex(lightHex, darkHex, 0.14);
+    const dGrain = mixHex(darkHex, '#000000', 0.18);
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><pattern id='wl' width='32' height='12' patternUnits='userSpaceOnUse'><rect width='32' height='12' fill='${lightHex}'/><path d='M0 3 Q8 1 16 3 T32 3 M0 9 Q10 11 20 8 T32 9' fill='none' stroke='${lGrain}' stroke-width='0.9' opacity='0.75'/></pattern><pattern id='wd' width='32' height='12' patternUnits='userSpaceOnUse'><rect width='32' height='12' fill='${darkHex}'/><path d='M0 4 Q9 2 18 4 T32 4 M0 10 Q11 8 22 10 T32 10' fill='none' stroke='${dGrain}' stroke-width='1.05' opacity='0.65'/></pattern></defs><rect width='64' height='64' fill='url(#wl)'/><rect x='32' y='0' width='32' height='32' fill='url(#wd)'/><rect x='0' y='32' width='32' height='32' fill='url(#wd)'/></svg>`;
+    result = { backgroundImage: encSvg(svg), pixelated: false };
   }
 
-  // wood
-  const lGrain = mixHex(lightHex, darkHex, 0.14);
-  const dGrain = mixHex(darkHex, '#000000', 0.18);
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><pattern id='wl' width='32' height='12' patternUnits='userSpaceOnUse'><rect width='32' height='12' fill='${lightHex}'/><path d='M0 3 Q8 1 16 3 T32 3 M0 9 Q10 11 20 8 T32 9' fill='none' stroke='${lGrain}' stroke-width='0.9' opacity='0.75'/></pattern><pattern id='wd' width='32' height='12' patternUnits='userSpaceOnUse'><rect width='32' height='12' fill='${darkHex}'/><path d='M0 4 Q9 2 18 4 T32 4 M0 10 Q11 8 22 10 T32 10' fill='none' stroke='${dGrain}' stroke-width='1.05' opacity='0.65'/></pattern></defs><rect width='64' height='64' fill='url(#wl)'/><rect x='32' y='0' width='32' height='32' fill='url(#wd)'/><rect x='0' y='32' width='32' height='32' fill='url(#wd)'/></svg>`;
-  return { backgroundImage: encSvg(svg), pixelated: false };
+  if (textureTileCache.size >= MAX_TEXTURE_TILE_CACHE) {
+    const oldestKey = textureTileCache.keys().next().value;
+    if (oldestKey !== undefined) textureTileCache.delete(oldestKey);
+  }
+  textureTileCache.set(cacheKey, result);
+  return result;
 }
 
 function shadowFilterFor(shadow: PieceShadow, boardTheme: string): string {
@@ -394,7 +405,46 @@ export function collectActivePieceSets(prefs: BoardPreferences): PieceSet[] {
   return [...sets];
 }
 
-export function buildBoardAppearanceCss(prefs: BoardPreferences): string {
+const MAX_APPEARANCE_CSS_CACHE = 64;
+const appearanceCssCache = new Map<string, string>();
+
+/**
+ * Deterministic, canonical hash key covering only the `BoardPreferences` fields
+ * that influence generated appearance CSS (ignoring sound, language, coords, animMs, etc.).
+ */
+function serializeAppearanceKey(prefs: BoardPreferences): string {
+  const overrides = prefs.pieceOverrides;
+  let overrideKey = '';
+  if (overrides) {
+    for (const slot of PIECE_SLOTS) {
+      const ov = overrides[slot];
+      if (ov && (ov.set || ov.tint || ov.scale !== undefined)) {
+        overrideKey += `|${slot}:${ov.set ?? ''},${ov.tint ?? ''},${ov.scale ?? ''}`;
+      }
+    }
+  }
+  return [
+    prefs.boardTheme,
+    prefs.customLightSquare ?? '',
+    prefs.customDarkSquare ?? '',
+    prefs.boardTexture,
+    prefs.boardFrame,
+    prefs.highlightStyle,
+    prefs.pieceSet,
+    prefs.whitePieceSet ?? '',
+    prefs.blackPieceSet ?? '',
+    prefs.pieceScale || 100,
+    prefs.pieceShadow,
+    prefs.whitePieceTint,
+    prefs.blackPieceTint,
+    overrideKey,
+  ].join('\u001f');
+}
+
+function buildBoardAppearanceCssWithKey(prefs: BoardPreferences, key: string): string {
+  const cached = appearanceCssCache.get(key);
+  if (cached !== undefined) return cached;
+
   const rules: string[] = [];
   const scope = '.escaque-board-outer:not([data-isolated-preview="true"])';
   const { light, dark } = resolveBoardColors(prefs);
@@ -434,11 +484,11 @@ export function buildBoardAppearanceCss(prefs: BoardPreferences): string {
     rules.push(`${scope} .escaque-board-frame { box-shadow: none; }`);
   } else if (prefs.boardFrame === 'classic') {
     rules.push(
-      `${scope} .escaque-board-frame { box-shadow: 0 0 0 3px color-mix(in oklab, ${dark} 72%, #111), 0 0 0 4px color-mix(in oklab, var(--md-sys-color-on-surface) 14%, transparent), 0 14px 34px -10px rgba(0, 0, 0, 0.5); }`
+      `${scope} .escaque-board-frame { box-shadow: 0 0 0 3px color-mix(in oklab, ${dark} 72%, #111), 0 0 0 4px color-mix(in oklab, var(--md-sys-color-on-surface) 14%, transparent), 0 14px 34px -10px light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.52)); }`
     );
   } else if (prefs.boardFrame === 'ink') {
     rules.push(
-      `${scope} .escaque-board-frame { box-shadow: 0 0 0 2.5px #0b0c0e, 4px 4px 0 rgba(0, 0, 0, 0.36); }`
+      `${scope} .escaque-board-frame { box-shadow: 0 0 0 2.5px #0b0c0e, 4px 4px 0 light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.42)); }`
     );
   }
 
@@ -504,28 +554,74 @@ export function buildBoardAppearanceCss(prefs: BoardPreferences): string {
     }
   }
 
-  if (rules.length === 0) return '';
-  return `@layer components {\n${rules.join('\n')}\n}`;
+  const css = rules.length === 0 ? '' : `@layer components {\n${rules.join('\n')}\n}`;
+  if (appearanceCssCache.size >= MAX_APPEARANCE_CSS_CACHE) {
+    const oldestKey = appearanceCssCache.keys().next().value;
+    if (oldestKey !== undefined) appearanceCssCache.delete(oldestKey);
+  }
+  appearanceCssCache.set(key, css);
+  return css;
+}
+
+export function buildBoardAppearanceCss(prefs: BoardPreferences): string {
+  return buildBoardAppearanceCssWithKey(prefs, serializeAppearanceKey(prefs));
 }
 
 const STYLE_ELEMENT_ID = 'dc-board-appearance-style';
-let lastAppliedCss = '';
+let lastAppliedKey: string | null = null;
+let lastAppliedCss: string | null = null;
+let cachedStyleEl: HTMLStyleElement | null = null;
 
 export function applyBoardAppearanceCss(prefs: BoardPreferences): void {
   if (typeof document === 'undefined') return;
-  const css = buildBoardAppearanceCss(prefs);
-  if (css === lastAppliedCss) return;
+  const key = serializeAppearanceKey(prefs);
+
+  // O(1) fast path: skip rebuild & DOM mutation when serialized prefs hash matches live <style>
+  if (key === lastAppliedKey) {
+    if (!lastAppliedCss) {
+      if (cachedStyleEl?.isConnected && cachedStyleEl.firstChild !== null) {
+        cachedStyleEl.textContent = '';
+      }
+      return;
+    }
+    if (cachedStyleEl?.isConnected && cachedStyleEl.firstChild !== null) {
+      return;
+    }
+  }
+
+  const css = buildBoardAppearanceCssWithKey(prefs, key);
+  lastAppliedKey = key;
+
+  let el = cachedStyleEl?.isConnected
+    ? cachedStyleEl
+    : (document.getElementById(STYLE_ELEMENT_ID) as HTMLStyleElement | null);
+
+  if (css === lastAppliedCss) {
+    if (!css) {
+      if (el && el.firstChild !== null) el.textContent = '';
+      cachedStyleEl = el;
+      return;
+    }
+    if (el && el.firstChild?.nodeValue === css) {
+      cachedStyleEl = el;
+      return;
+    }
+  }
   lastAppliedCss = css;
 
-  let el = document.getElementById(STYLE_ELEMENT_ID) as HTMLStyleElement | null;
   if (!css) {
-    if (el) el.textContent = '';
+    if (el && el.firstChild !== null) el.textContent = '';
+    cachedStyleEl = el;
     return;
   }
+
   if (!el) {
     el = document.createElement('style');
     el.id = STYLE_ELEMENT_ID;
     document.head.appendChild(el);
   }
-  el.textContent = css;
+  if (el.firstChild?.nodeValue !== css) {
+    el.textContent = css;
+  }
+  cachedStyleEl = el;
 }

@@ -14,16 +14,20 @@ const WINDOW_TITLE = 'DevandChess';
 const WINDOW_WIDTH = 1480;
 const WINDOW_HEIGHT = 920;
 const HEALTH_TIMEOUT_MS = 20_000;
-const HEALTH_POLL_INITIAL_MS = 40;
-const HEALTH_POLL_STEP_MS = 15;
-const HEALTH_POLL_MAX_MS = 100;
-const FAST_PATH_PROBE_MS = 250;
-const MIN_SPLASH_MS = 180;
+const HEALTH_POLL_INITIAL_MS = 50;
+const HEALTH_POLL_BACKOFF_FACTOR = 1.25;
+const HEALTH_POLL_MAX_MS = 120;
+const HEALTH_PROBE_TIMEOUT_MS = 300;
+const FAST_PATH_PROBE_MS = 150;
+const MIN_SPLASH_MS = 120;
 const MAX_STDERR_CHARS = 3500;
 
 let apiProcess: Bun.Subprocess | null = null;
 let ownsApiProcess = false;
 let cleanupExecuted = false;
+let windowClosed = false;
+let shutdownHooksRegistered = false;
+let startupAbortController: AbortController | null = null;
 let apiStderrTail = '';
 
 function isWorkspaceRoot(dir: string): boolean {
@@ -183,17 +187,49 @@ function detectApiCommand(repoRoot: string): string[] {
   );
 }
 
-async function isApiHealthy(timeoutMs = 1200): Promise<boolean> {
+async function isApiHealthy(
+  timeoutMs = HEALTH_PROBE_TIMEOUT_MS,
+  abortSignal?: AbortSignal
+): Promise<boolean> {
+  if (abortSignal?.aborted) return false;
   try {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal = abortSignal ? AbortSignal.any([timeoutSignal, abortSignal]) : timeoutSignal;
     const response = await fetch(HEALTH_URL, {
       method: 'GET',
       cache: 'no-store',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
     });
     return response.ok;
   } catch {
     return false;
   }
+}
+
+function waitForDelayOrInterrupt(
+  ms: number,
+  child: Bun.Subprocess,
+  abortSignal?: AbortSignal
+): Promise<'timeout' | 'exited' | 'aborted'> {
+  if (abortSignal?.aborted) return Promise.resolve('aborted');
+  if (child.exitCode !== null) return Promise.resolve('exited');
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (reason: 'timeout' | 'exited' | 'aborted') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      abortSignal?.removeEventListener('abort', onAbort);
+      resolve(reason);
+    };
+
+    const onAbort = () => finish('aborted');
+    const timer = setTimeout(() => finish('timeout'), ms);
+
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+    void child.exited.then(() => finish('exited'));
+  });
 }
 
 async function drainStderr(stream: ReadableStream<Uint8Array> | number | null | undefined): Promise<void> {
@@ -224,22 +260,37 @@ function formatStartupFailure(reason: string): string {
   return `${reason}\n\nServer output:\n${stderr}`;
 }
 
-async function waitForApiHealth(child: Bun.Subprocess): Promise<void> {
+async function waitForApiHealth(child: Bun.Subprocess, abortSignal?: AbortSignal): Promise<void> {
   const deadline = Date.now() + HEALTH_TIMEOUT_MS;
   let pollDelayMs = HEALTH_POLL_INITIAL_MS;
 
   while (Date.now() < deadline) {
+    if (windowClosed || abortSignal?.aborted) {
+      return;
+    }
     if (child.exitCode !== null) {
-      await Bun.sleep(60);
+      await Bun.sleep(30);
       throw new Error(
         formatStartupFailure(`Local DevandChess server exited unexpectedly (exit code ${child.exitCode}).`)
       );
     }
-    if (await isApiHealthy(600)) {
+    if (await isApiHealthy(HEALTH_PROBE_TIMEOUT_MS, abortSignal)) {
       return;
     }
-    await Bun.sleep(pollDelayMs);
-    pollDelayMs = Math.min(HEALTH_POLL_MAX_MS, pollDelayMs + HEALTH_POLL_STEP_MS);
+    if (windowClosed || abortSignal?.aborted) {
+      return;
+    }
+    const reason = await waitForDelayOrInterrupt(pollDelayMs, child, abortSignal);
+    if (reason === 'aborted') {
+      return;
+    }
+    if (reason === 'exited') {
+      await Bun.sleep(30);
+      throw new Error(
+        formatStartupFailure(`Local DevandChess server exited unexpectedly (exit code ${child.exitCode}).`)
+      );
+    }
+    pollDelayMs = Math.min(HEALTH_POLL_MAX_MS, Math.round(pollDelayMs * HEALTH_POLL_BACKOFF_FACTOR));
   }
 
   throw new Error(
@@ -248,6 +299,9 @@ async function waitForApiHealth(child: Bun.Subprocess): Promise<void> {
 }
 
 function stopApiServer(): void {
+  startupAbortController?.abort();
+  startupAbortController = null;
+
   if (cleanupExecuted || !ownsApiProcess || !apiProcess) {
     return;
   }
@@ -256,18 +310,14 @@ function stopApiServer(): void {
   const child = apiProcess;
   const pid = child.pid;
   apiProcess = null;
+  ownsApiProcess = false;
 
-  try {
-    if (child.exitCode === null) {
-      child.kill();
-    }
-  } catch {
-    // Process may have already exited.
-  }
-
+  // Terminate the entire process tree (/T) first on Windows while the parent PID is live
+  // so spawned engine / Blood child processes are never orphaned when the window closes.
   if (process.platform === 'win32' && typeof pid === 'number' && pid > 0) {
     try {
       Bun.spawnSync(['taskkill', '/PID', String(pid), '/T', '/F'], {
+        stdin: 'ignore',
         stdout: 'ignore',
         stderr: 'ignore',
         windowsHide: true,
@@ -275,6 +325,14 @@ function stopApiServer(): void {
     } catch {
       // Ignore if taskkill finds the process already terminated.
     }
+  }
+
+  try {
+    if (child.exitCode === null) {
+      child.kill();
+    }
+  } catch {
+    // Process may have already exited.
   }
 }
 
@@ -643,6 +701,8 @@ function renderStartupErrorHtml(errorMessage: string, repoRoot: string, webDistP
 }
 
 async function ensureApiServer(repoRoot: string, skipInitialProbe = false): Promise<void> {
+  if (windowClosed) return;
+
   if (!skipInitialProbe && (await isApiHealthy(FAST_PATH_PROBE_MS))) {
     ownsApiProcess = false;
     return;
@@ -653,7 +713,12 @@ async function ensureApiServer(repoRoot: string, skipInitialProbe = false): Prom
   apiStderrTail = '';
   cleanupExecuted = false;
 
-  apiProcess = Bun.spawn(cmd, {
+  if (windowClosed) return;
+
+  const controller = new AbortController();
+  startupAbortController = controller;
+
+  const child = Bun.spawn(cmd, {
     cwd: repoRoot,
     env,
     stdin: 'ignore',
@@ -661,40 +726,58 @@ async function ensureApiServer(repoRoot: string, skipInitialProbe = false): Prom
     stderr: 'pipe',
     windowsHide: true,
   });
+  apiProcess = child;
   ownsApiProcess = true;
-  void drainStderr(apiProcess.stderr);
+  void drainStderr(child.stderr);
+
+  if (windowClosed) {
+    stopApiServer();
+    return;
+  }
 
   try {
-    await waitForApiHealth(apiProcess);
+    await waitForApiHealth(child, controller.signal);
   } catch (error) {
     stopApiServer();
     throw error;
+  } finally {
+    if (startupAbortController === controller) {
+      startupAbortController = null;
+    }
   }
 }
 
+function handleWindowClose(): void {
+  windowClosed = true;
+  stopApiServer();
+}
+
 function registerShutdownHooks(windowId: number): void {
+  if (shutdownHooksRegistered) return;
+  shutdownHooksRegistered = true;
+
   Electrobun.events.on('close', (event: { data?: { id?: number } }) => {
     if (event?.data?.id === windowId) {
-      stopApiServer();
+      handleWindowClose();
     }
   });
 
   Electrobun.events.on('before-quit', () => {
-    stopApiServer();
+    handleWindowClose();
   });
 
   process.on('SIGINT', () => {
-    stopApiServer();
+    handleWindowClose();
     Utils.quit(0);
   });
 
   process.on('SIGTERM', () => {
-    stopApiServer();
+    handleWindowClose();
     Utils.quit(0);
   });
 
   process.on('exit', () => {
-    stopApiServer();
+    handleWindowClose();
   });
 }
 
@@ -716,9 +799,7 @@ async function main(): Promise<void> {
       activate: true,
     });
 
-    mainWindow.on('close', () => {
-      stopApiServer();
-    });
+    mainWindow.on('close', handleWindowClose);
     registerShutdownHooks(mainWindow.id);
     return;
   }
@@ -740,9 +821,7 @@ async function main(): Promise<void> {
     activate: true,
   });
 
-  mainWindow.on('close', () => {
-    stopApiServer();
-  });
+  mainWindow.on('close', handleWindowClose);
   registerShutdownHooks(mainWindow.id);
 
   try {
@@ -753,23 +832,28 @@ async function main(): Promise<void> {
     }
 
     await apiReadyPromise;
+    if (windowClosed) return;
 
     // Ensure Electrobun's initial 100ms loadHTML constructor timer has settled before navigating
     const elapsed = Date.now() - splashShownAt;
     if (elapsed < MIN_SPLASH_MS) {
       await Bun.sleep(MIN_SPLASH_MS - elapsed);
     }
+    if (windowClosed) return;
 
     mainWindow.webview.loadURL(API_URL);
   } catch (error) {
     stopApiServer();
+    if (windowClosed) return;
+
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[DevandChess Desktop] ${message}`);
 
     const elapsed = Date.now() - splashShownAt;
-    if (elapsed < 220) {
-      await Bun.sleep(220 - elapsed);
+    if (elapsed < MIN_SPLASH_MS) {
+      await Bun.sleep(MIN_SPLASH_MS - elapsed);
     }
+    if (windowClosed) return;
 
     mainWindow.setTitle('DevandChess · Startup Recovery');
     mainWindow.webview.loadHTML(renderStartupErrorHtml(message, repoRoot, webDistPresent));

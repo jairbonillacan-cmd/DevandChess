@@ -12,12 +12,28 @@ import type { FastifyInstance } from 'fastify';
 import { duckdb } from '../db/duckdb.js';
 import { getDb, touchDailyActivity } from '../db/sqlite.js';
 import {
+  getCachedProfile,
   getCachedPuzzleStats,
   invalidateProfileCache,
   invalidatePuzzleStatsCache,
   setCachedPuzzleStats,
 } from '../utils/cache.js';
-import { sendApiError } from '../utils/http.js';
+import { computeWeakEtag, isIfNoneMatchHit, sendApiError } from '../utils/http.js';
+
+const PUZZLE_MODES = new Set(['adaptive', 'theme', 'storm', 'blindfold']);
+const FSRS_CARD_TYPES = new Set<FsrsCardType>(['puzzle', 'repertoire', 'endgame', 'blunder']);
+const FSRS_COLUMNS =
+  'id, card_type, ref_id, title, fen, solution_uci, prompt_note, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review';
+const WOODPECKER_CYCLE_COLUMNS =
+  'id, set_id, cycle_number, solved_count, correct_count, total_puzzles, elapsed_seconds, status, current_index, started_at, completed_at';
+
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(n)));
+}
+
+let cachedThemesPayload: { serialized: string; etag: string } | null = null;
 
 function mapFsrsCard(row: Record<string, unknown>): FsrsCardRecord {
   return {
@@ -73,9 +89,16 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
         'SELECT COUNT(*) AS total, COALESCE(SUM(solved), 0) AS ok FROM puzzle_attempts WHERE created_at >= ?'
       )
       .get(sevenDaysAgo) as { total: number; ok: number };
-    const profile = db.prepare('SELECT tactical_rating FROM user_profile WHERE id = 1').get() as {
-      tactical_rating: number;
-    };
+    const cachedProfile = getCachedProfile(db.dbPath);
+    const tacticalRating =
+      cachedProfile?.tacticalRating ??
+      Number(
+        (
+          db.prepare('SELECT tactical_rating FROM user_profile WHERE id = 1').get() as
+            | { tactical_rating: number }
+            | undefined
+        )?.tactical_rating ?? 1000
+      );
 
     const accuracy7d =
       Number(accRow.total) > 0 ? Math.round((Number(accRow.ok) / Number(accRow.total)) * 100) : 0;
@@ -86,17 +109,31 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       maxRating: meta.maxRating,
       solvedToday: Number(todayRow?.puzzles_solved ?? 0),
       accuracy7d,
-      tacticalRating: Number(profile?.tactical_rating ?? 1000),
+      tacticalRating,
       ratingBuckets: meta.ratingBuckets,
     };
     setCachedPuzzleStats(db.dbPath, today, snapshot);
     return snapshot;
   });
 
-  app.get('/api/puzzles/themes', async (_req, reply) => {
+  app.get('/api/puzzles/themes', async (req, reply) => {
     reply.header('Cache-Control', 'public, max-age=3600');
-    const themes = await duckdb.getPuzzleThemes();
-    return { themes };
+    if (!cachedThemesPayload) {
+      const themes = await duckdb.getPuzzleThemes();
+      const serialized = JSON.stringify({ themes });
+      const etag = computeWeakEtag(serialized);
+      if (themes.length > 0) {
+        cachedThemesPayload = { serialized, etag };
+      } else {
+        reply.header('ETag', etag);
+        return reply.type('application/json; charset=utf-8').send(serialized);
+      }
+    }
+    reply.header('ETag', cachedThemesPayload.etag);
+    if (isIfNoneMatchHit(req.headers['if-none-match'], cachedThemesPayload.etag)) {
+      return reply.code(304).send();
+    }
+    return reply.type('application/json; charset=utf-8').send(cachedThemesPayload.serialized);
   });
 
   app.get('/api/puzzles/next', async (req) => {
@@ -107,38 +144,61 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       maxRating?: string;
       theme?: string;
       excludeIds?: string;
+      exclude?: string;
       limit?: string;
     };
 
-    const profile = db.prepare('SELECT tactical_rating FROM user_profile WHERE id = 1').get() as {
-      tactical_rating: number;
-    };
-    const baseRating = Number(profile?.tactical_rating ?? 1000);
-    const mode = q.mode || 'adaptive';
+    const cachedProfile = getCachedProfile(db.dbPath);
+    const baseRating =
+      cachedProfile?.tacticalRating ??
+      Number(
+        (
+          db.prepare('SELECT tactical_rating FROM user_profile WHERE id = 1').get() as
+            | { tactical_rating: number }
+            | undefined
+        )?.tactical_rating ?? 1000
+      );
+    const mode = q.mode && PUZZLE_MODES.has(q.mode) ? q.mode : 'adaptive';
 
-    let minRating = q.minRating ? Number(q.minRating) : baseRating - 140;
-    let maxRating = q.maxRating ? Number(q.maxRating) : baseRating + 140;
+    let minRating =
+      q.minRating !== undefined ? clampInt(q.minRating, baseRating - 140, 400, 3000) : baseRating - 140;
+    let maxRating =
+      q.maxRating !== undefined ? clampInt(q.maxRating, baseRating + 140, 400, 3000) : baseRating + 140;
 
-    if (mode === 'storm' && !q.minRating && !q.maxRating) {
+    if (mode === 'storm' && q.minRating === undefined && q.maxRating === undefined) {
       minRating = 500;
       maxRating = 1600;
-    } else if (mode === 'blindfold' && !q.minRating && !q.maxRating) {
+    } else if (mode === 'blindfold' && q.minRating === undefined && q.maxRating === undefined) {
       minRating = Math.max(500, baseRating - 300);
       maxRating = Math.max(950, baseRating - 50);
     }
 
-    const excludeIds = (q.excludeIds ?? '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    if (minRating > maxRating) {
+      const tmp = minRating;
+      minRating = maxRating;
+      maxRating = tmp;
+    }
 
-    const limit = Math.max(1, Math.min(50, Number(q.limit ?? (mode === 'storm' ? 20 : 1))));
+    const rawExclude = q.excludeIds ?? q.exclude ?? '';
+    const excludeIds = rawExclude
+      ? [
+          ...new Set(
+            rawExclude
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          ),
+        ].slice(0, 100)
+      : [];
+
+    const limit = clampInt(q.limit, mode === 'storm' ? 20 : 1, 1, 50);
+    const theme = typeof q.theme === 'string' && q.theme.trim() ? q.theme.trim().slice(0, 48) : undefined;
 
     const result = await duckdb.queryNextPuzzles({
       mode,
       minRating,
       maxRating,
-      theme: q.theme,
+      theme,
       excludeIds,
       limit,
     });
@@ -159,7 +219,8 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       timeMs?: number;
       puzzleRating?: number;
     };
-    if (!body.puzzleId) {
+    const puzzleId = typeof body.puzzleId === 'string' ? body.puzzleId.trim() : '';
+    if (!puzzleId || puzzleId.length > 64) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'puzzleId es obligatorio.');
     }
 
@@ -167,7 +228,9 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       tactical_rating: number;
     };
     const ratingBefore = Number(profile?.tactical_rating ?? 1000);
-    const puzzleRating = Number(body.puzzleRating ?? ratingBefore);
+    const puzzleRating = clampInt(body.puzzleRating, ratingBefore, 400, 3000);
+    const timeMs = clampInt(body.timeMs, 0, 0, 3_600_000);
+    const mode = body.mode && PUZZLE_MODES.has(body.mode) ? body.mode : 'adaptive';
     const expected = 1 / (1 + 10 ** ((puzzleRating - ratingBefore) / 400));
     const score = body.solved ? 1 : 0;
     const kFactor = 28;
@@ -177,14 +240,7 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
     db.prepare(`
       INSERT INTO puzzle_attempts (puzzle_id, mode, solved, time_ms, rating_before, rating_after)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(
-      body.puzzleId,
-      body.mode || 'adaptive',
-      score,
-      Math.round(body.timeMs ?? 0),
-      ratingBefore,
-      ratingAfter
-    );
+    `).run(puzzleId, mode, score, timeMs, ratingBefore, ratingAfter);
 
     db.prepare('UPDATE user_profile SET tactical_rating = ? WHERE id = 1').run(ratingAfter);
     invalidateProfileCache();
@@ -197,7 +253,7 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
 
     let addedToFsrs = false;
     if (!body.solved) {
-      const [puzzle] = await duckdb.getPuzzlesByIds([body.puzzleId]);
+      const [puzzle] = await duckdb.getPuzzlesByIds([puzzleId]);
       if (puzzle) {
         const init = createInitialFsrsState();
         const res = db
@@ -239,15 +295,27 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
 
   app.get('/api/puzzles/woodpecker', async () => {
     const db = getDb();
-    const setsRows = db.prepare('SELECT * FROM woodpecker_sets ORDER BY created_at DESC').all();
-    const cyclesStmt = db.prepare(
-      'SELECT * FROM woodpecker_cycles WHERE set_id = ? ORDER BY cycle_number ASC'
-    );
+    const setsRows = db
+      .prepare(
+        'SELECT id, name, description, min_rating, max_rating, themes, puzzle_ids, created_at FROM woodpecker_sets ORDER BY created_at DESC'
+      )
+      .all();
+    // Single bulk query eliminates N+1 cycle fetches across Woodpecker sets
+    const allCycles = db
+      .prepare(`SELECT ${WOODPECKER_CYCLE_COLUMNS} FROM woodpecker_cycles ORDER BY cycle_number ASC`)
+      .all();
+    const cyclesBySet = new Map<string, WoodpeckerCycle[]>();
+    for (const row of allCycles) {
+      const mapped = mapCycle(row);
+      const bucket = cyclesBySet.get(mapped.setId);
+      if (bucket) bucket.push(mapped);
+      else cyclesBySet.set(mapped.setId, [mapped]);
+    }
 
     const sets: WoodpeckerSet[] = setsRows.map((s) => {
-      const cycles = cyclesStmt.all(String(s.id)).map(mapCycle);
+      const setId = String(s.id);
       return {
-        id: String(s.id),
+        id: setId,
         name: String(s.name),
         description: String(s.description ?? ''),
         minRating: Number(s.min_rating),
@@ -255,7 +323,7 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
         themes: JSON.parse(String(s.themes || '[]')) as string[],
         puzzleIds: JSON.parse(String(s.puzzle_ids || '[]')) as string[],
         createdAt: String(s.created_at),
-        cycles,
+        cycles: cyclesBySet.get(setId) ?? [],
       };
     });
 
@@ -273,10 +341,20 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       themes?: string[];
     };
 
-    const count = Math.max(5, Math.min(250, Number(body.count ?? 50)));
-    const minRating = Number(body.minRating ?? 900);
-    const maxRating = Number(body.maxRating ?? 1400);
-    const themes = Array.isArray(body.themes) ? body.themes : [];
+    const count = clampInt(body.count, 50, 5, 250);
+    let minRating = clampInt(body.minRating, 900, 400, 3000);
+    let maxRating = clampInt(body.maxRating, 1400, 400, 3000);
+    if (minRating > maxRating) {
+      const tmp = minRating;
+      minRating = maxRating;
+      maxRating = tmp;
+    }
+    const themes = Array.isArray(body.themes)
+      ? body.themes
+          .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          .map((t) => t.trim().slice(0, 48))
+          .slice(0, 12)
+      : [];
 
     const sampled = await duckdb.sampleWoodpeckerPuzzles({ count, minRating, maxRating, themes });
     if (sampled.length === 0) {
@@ -291,28 +369,29 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
     const setId = `wp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const cycleId = `wpc-${Date.now()}-1`;
     const puzzleIds = sampled.map((p) => p.id);
-    const name = body.name?.trim() || `Set Woodpecker ${minRating}-${maxRating} (${puzzleIds.length})`;
+    const name =
+      (typeof body.name === 'string' ? body.name.trim().slice(0, 120) : '') ||
+      `Set Woodpecker ${minRating}-${maxRating} (${puzzleIds.length})`;
+    const description = typeof body.description === 'string' ? body.description.trim().slice(0, 500) : '';
 
     db.prepare(`
       INSERT INTO woodpecker_sets (id, name, description, min_rating, max_rating, themes, puzzle_ids)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      setId,
-      name,
-      body.description?.trim() ?? '',
-      minRating,
-      maxRating,
-      JSON.stringify(themes),
-      JSON.stringify(puzzleIds)
-    );
+    `).run(setId, name, description, minRating, maxRating, JSON.stringify(themes), JSON.stringify(puzzleIds));
 
     db.prepare(`
       INSERT INTO woodpecker_cycles (id, set_id, cycle_number, solved_count, correct_count, total_puzzles, elapsed_seconds, status, current_index)
       VALUES (?, ?, 1, 0, 0, ?, 0, 'active', 0)
     `).run(cycleId, setId, puzzleIds.length);
 
-    const setRow = db.prepare('SELECT * FROM woodpecker_sets WHERE id = ?').get(setId)!;
-    const cycleRow = db.prepare('SELECT * FROM woodpecker_cycles WHERE id = ?').get(cycleId)!;
+    const setRow = db
+      .prepare(
+        'SELECT id, name, description, min_rating, max_rating, themes, created_at FROM woodpecker_sets WHERE id = ?'
+      )
+      .get(setId)!;
+    const cycleRow = db
+      .prepare(`SELECT ${WOODPECKER_CYCLE_COLUMNS} FROM woodpecker_cycles WHERE id = ?`)
+      .get(cycleId)!;
 
     const result: WoodpeckerSet = {
       id: String(setRow.id),
@@ -320,7 +399,7 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       description: String(setRow.description ?? ''),
       minRating: Number(setRow.min_rating),
       maxRating: Number(setRow.max_rating),
-      themes: JSON.parse(String(setRow.themes || '[]')) as string[],
+      themes,
       puzzleIds,
       createdAt: String(setRow.created_at),
       cycles: [mapCycle(cycleRow)],
@@ -331,7 +410,11 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
   app.get('/api/puzzles/woodpecker/:setId/puzzles', async (req, reply) => {
     const db = getDb();
     const { setId } = req.params as { setId: string };
-    const row = db.prepare('SELECT * FROM woodpecker_sets WHERE id = ?').get(setId);
+    const row = db
+      .prepare(
+        'SELECT id, name, description, min_rating, max_rating, themes, puzzle_ids, created_at FROM woodpecker_sets WHERE id = ?'
+      )
+      .get(setId);
     if (!row) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Set Woodpecker no encontrado.');
     }
@@ -339,7 +422,9 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
     const puzzleIds = JSON.parse(String(row.puzzle_ids || '[]')) as string[];
     const puzzles = await duckdb.getPuzzlesByIds(puzzleIds);
     const cycles = db
-      .prepare('SELECT * FROM woodpecker_cycles WHERE set_id = ? ORDER BY cycle_number ASC')
+      .prepare(
+        `SELECT ${WOODPECKER_CYCLE_COLUMNS} FROM woodpecker_cycles WHERE set_id = ? ORDER BY cycle_number ASC`
+      )
       .all(setId)
       .map(mapCycle);
 
@@ -362,7 +447,7 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
   app.post('/api/puzzles/woodpecker/:setId/cycles', async (req, reply) => {
     const db = getDb();
     const { setId } = req.params as { setId: string };
-    const row = db.prepare('SELECT * FROM woodpecker_sets WHERE id = ?').get(setId);
+    const row = db.prepare('SELECT puzzle_ids FROM woodpecker_sets WHERE id = ?').get(setId);
     if (!row) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Set Woodpecker no encontrado.');
     }
@@ -379,14 +464,18 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       VALUES (?, ?, ?, 0, 0, ?, 0, 'active', 0)
     `).run(cycleId, setId, nextNum, puzzleIds.length);
 
-    const created = db.prepare('SELECT * FROM woodpecker_cycles WHERE id = ?').get(cycleId)!;
+    const created = db
+      .prepare(`SELECT ${WOODPECKER_CYCLE_COLUMNS} FROM woodpecker_cycles WHERE id = ?`)
+      .get(cycleId)!;
     return mapCycle(created);
   });
 
   app.post('/api/puzzles/woodpecker/cycles/:cycleId/progress', async (req, reply) => {
     const db = getDb();
     const { cycleId } = req.params as { cycleId: string };
-    const existing = db.prepare('SELECT * FROM woodpecker_cycles WHERE id = ?').get(cycleId);
+    const existing = db
+      .prepare(`SELECT ${WOODPECKER_CYCLE_COLUMNS} FROM woodpecker_cycles WHERE id = ?`)
+      .get(cycleId);
     if (!existing) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Ciclo Woodpecker no encontrado.');
     }
@@ -399,10 +488,19 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       completed?: boolean;
     };
 
-    const nextSolved = Number(existing.solved_count) + Number(body.solvedDelta ?? 0);
-    const nextCorrect = Number(existing.correct_count) + Number(body.correctDelta ?? 0);
+    const solvedDelta = clampInt(body.solvedDelta, 0, 0, 250);
+    const correctDelta = clampInt(body.correctDelta, 0, 0, 250);
+    const nextSolved = Number(existing.solved_count) + solvedDelta;
+    const nextCorrect = Number(existing.correct_count) + correctDelta;
     const total = Number(existing.total_puzzles);
-    const nextIndex = body.currentIndex !== undefined ? body.currentIndex : Number(existing.current_index);
+    const nextIndex =
+      body.currentIndex !== undefined
+        ? clampInt(body.currentIndex, Number(existing.current_index), 0, Math.max(0, total))
+        : Number(existing.current_index);
+    const elapsedSeconds =
+      body.elapsedSeconds !== undefined
+        ? clampInt(body.elapsedSeconds, Number(existing.elapsed_seconds), 0, 86_400 * 30)
+        : Number(existing.elapsed_seconds);
     const isCompleted = Boolean(body.completed || nextSolved >= total);
 
     db.prepare(`
@@ -413,22 +511,24 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
     `).run(
       nextSolved,
       nextCorrect,
-      body.elapsedSeconds !== undefined ? Number(body.elapsedSeconds) : Number(existing.elapsed_seconds),
+      elapsedSeconds,
       nextIndex,
       isCompleted ? 'completed' : 'active',
       isCompleted ? 1 : 0,
       cycleId
     );
 
-    if ((body.solvedDelta ?? 0) > 0) {
+    if (solvedDelta > 0) {
       touchDailyActivity(db, {
-        puzzles_solved: body.solvedDelta ?? 0,
-        puzzles_correct: body.correctDelta ?? 0,
+        puzzles_solved: solvedDelta,
+        puzzles_correct: correctDelta,
         study_minutes: 1,
       });
     }
 
-    const updated = db.prepare('SELECT * FROM woodpecker_cycles WHERE id = ?').get(cycleId)!;
+    const updated = db
+      .prepare(`SELECT ${WOODPECKER_CYCLE_COLUMNS} FROM woodpecker_cycles WHERE id = ?`)
+      .get(cycleId)!;
     return mapCycle(updated);
   });
 
@@ -444,7 +544,7 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
   app.get('/api/fsrs/due', async (req) => {
     const db = getDb();
     const q = (req.query ?? {}) as { type?: string; limit?: string; all?: string };
-    const limit = Math.max(1, Math.min(200, Number(q.limit ?? 50)));
+    const limit = clampInt(q.limit, 50, 1, 200);
     const nowIso = new Date().toISOString();
 
     const where: string[] = [];
@@ -454,22 +554,31 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       where.push('due <= ?');
       params.push(nowIso);
     }
-    if (q.type && q.type !== 'all') {
+    if (q.type && q.type !== 'all' && FSRS_CARD_TYPES.has(q.type as FsrsCardType)) {
       where.push('card_type = ?');
       params.push(q.type);
     }
 
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
-    const countRow = db.prepare(`SELECT COUNT(*) AS cnt FROM fsrs_cards ${whereSql}`).get(...params) as {
-      cnt: number;
-    };
     const rows = db
-      .prepare(`SELECT * FROM fsrs_cards ${whereSql} ORDER BY due ASC LIMIT ?`)
+      .prepare(`SELECT ${FSRS_COLUMNS} FROM fsrs_cards ${whereSql} ORDER BY due ASC LIMIT ?`)
       .all(...params, limit);
+
+    // Skip COUNT(*) scan when the page already contains every matching row
+    const totalDue =
+      rows.length < limit
+        ? rows.length
+        : Number(
+            (
+              db.prepare(`SELECT COUNT(*) AS cnt FROM fsrs_cards ${whereSql}`).get(...params) as {
+                cnt: number;
+              }
+            ).cnt
+          );
 
     return {
       cards: rows.map(mapFsrsCard),
-      totalDue: Number(countRow.cnt),
+      totalDue,
     };
   });
 
@@ -483,21 +592,25 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       solutionUci?: string[] | string;
       promptNote?: string;
     };
-    if (!body.fen || !body.title) {
+    const fen = typeof body.fen === 'string' ? body.fen.trim() : '';
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (!fen || fen.length > 128 || !title || title.length > 200) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'fen y title son obligatorios para la tarjeta FSRS.');
     }
 
     const cardType: FsrsCardType =
-      body.cardType && ['puzzle', 'repertoire', 'endgame', 'blunder'].includes(body.cardType)
-        ? body.cardType
-        : 'blunder';
+      body.cardType && FSRS_CARD_TYPES.has(body.cardType) ? body.cardType : 'blunder';
     const solutionList = Array.isArray(body.solutionUci)
       ? body.solutionUci
+          .filter((m): m is string => typeof m === 'string' && m.trim().length >= 4)
+          .map((m) => m.trim())
+          .slice(0, 32)
       : typeof body.solutionUci === 'string'
-        ? body.solutionUci.trim().split(/\s+/).filter(Boolean)
+        ? body.solutionUci.trim().split(/\s+/).filter(Boolean).slice(0, 32)
         : [];
     const id = `fsrs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const init = createInitialFsrsState();
+    const promptNote = typeof body.promptNote === 'string' ? body.promptNote.slice(0, 500) : '';
 
     db.prepare(`
       INSERT INTO fsrs_cards
@@ -506,11 +619,11 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
     `).run(
       id,
       cardType,
-      body.refId || id,
-      body.title.trim(),
-      body.fen.trim(),
+      body.refId?.trim() || id,
+      title,
+      fen,
       JSON.stringify(solutionList),
-      body.promptNote ?? '',
+      promptNote,
       init.due,
       init.stability,
       init.difficulty,
@@ -522,7 +635,7 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       init.lastReview
     );
 
-    const row = db.prepare('SELECT * FROM fsrs_cards WHERE id = ?').get(id)!;
+    const row = db.prepare(`SELECT ${FSRS_COLUMNS} FROM fsrs_cards WHERE id = ?`).get(id)!;
     return mapFsrsCard(row);
   });
 
@@ -531,7 +644,7 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
     const { cardId } = req.params as { cardId: string };
     const body = (req.body ?? {}) as { grade?: number };
     const grade = Number(body.grade ?? 3) as FsrsGrade;
-    if (![1, 2, 3, 4].includes(grade)) {
+    if (!Number.isInteger(grade) || grade < 1 || grade > 4) {
       return sendApiError(
         reply,
         400,
@@ -540,7 +653,7 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
       );
     }
 
-    const row = db.prepare('SELECT * FROM fsrs_cards WHERE id = ?').get(cardId);
+    const row = db.prepare(`SELECT ${FSRS_COLUMNS} FROM fsrs_cards WHERE id = ?`).get(cardId);
     if (!row) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Tarjeta FSRS no encontrada.');
     }
@@ -567,7 +680,9 @@ export async function registerPuzzleRoutes(app: FastifyInstance): Promise<void> 
 
     touchDailyActivity(db, { fsrs_reviews: 1, study_minutes: 1 });
 
-    const updated = mapFsrsCard(db.prepare('SELECT * FROM fsrs_cards WHERE id = ?').get(cardId)!);
+    const updated = mapFsrsCard(
+      db.prepare(`SELECT ${FSRS_COLUMNS} FROM fsrs_cards WHERE id = ?`).get(cardId)!
+    );
     return {
       card: updated,
       nextIntervalEs: describeIntervalEs(updated.scheduledDays),

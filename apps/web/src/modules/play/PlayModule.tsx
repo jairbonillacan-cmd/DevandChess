@@ -2,8 +2,12 @@ import { formatSan, type TournamentMatch, type TournamentRecord } from '@escaque
 import { Chess } from 'chess.js';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   ChevronUp,
   Copy,
   Flag,
@@ -146,46 +150,59 @@ const TIME_CONTROLS = [
   { id: 'none', code: '∞', tagEn: 'Unlimited', tagEs: 'Sin límite', baseSec: 0, incSec: 0 },
 ] as const;
 
-const START_PIECE_COUNTS: Record<'q' | 'r' | 'b' | 'n' | 'p', number> = {
+type CapturablePiece = 'q' | 'r' | 'b' | 'n' | 'p';
+
+const START_PIECE_COUNTS: Record<CapturablePiece, number> = {
   q: 1,
   r: 2,
   b: 2,
   n: 2,
   p: 8,
 };
-const PIECE_VALUES: Record<'q' | 'r' | 'b' | 'n' | 'p', number> = {
+const PIECE_VALUES: Record<CapturablePiece, number> = {
   q: 9,
   r: 5,
   b: 3,
   n: 3,
   p: 1,
 };
-const PIECE_GLYPHS_BLACK: Record<'q' | 'r' | 'b' | 'n' | 'p', string> = {
-  q: '♛',
-  r: '♜',
-  b: '♝',
-  n: '♞',
-  p: '♟',
+const PIECE_GLYPHS_BLACK: Record<CapturablePiece, string> = {
+  q: '♛\uFE0E',
+  r: '♜\uFE0E',
+  b: '♝\uFE0E',
+  n: '♞\uFE0E',
+  p: '♟\uFE0E',
 };
-const PIECE_GLYPHS_WHITE: Record<'q' | 'r' | 'b' | 'n' | 'p', string> = {
-  q: '♕',
-  r: '♖',
-  b: '♗',
-  n: '♘',
-  p: '♙',
+const PIECE_GLYPHS_WHITE: Record<CapturablePiece, string> = {
+  q: '♕\uFE0E',
+  r: '♖\uFE0E',
+  b: '♗\uFE0E',
+  n: '♘\uFE0E',
+  p: '♙\uFE0E',
 };
-const PIECE_ORDER = ['q', 'r', 'b', 'n', 'p'] as const;
+const PIECE_ORDER: readonly CapturablePiece[] = ['q', 'r', 'b', 'n', 'p'] as const;
+
+interface CapturedGroup {
+  piece: CapturablePiece;
+  glyph: string;
+  count: number;
+}
 
 interface MaterialSummary {
-  capturedByWhite: string;
-  capturedByBlack: string;
+  capturedByWhite: readonly CapturedGroup[];
+  capturedByBlack: readonly CapturedGroup[];
   whiteAdvantage: number;
+}
+
+interface PositionSnapshot {
+  fen: string;
+  lastMove: [string, string] | null;
 }
 
 function computeMaterialSummary(fen: string): MaterialSummary {
   const boardPart = fen.split(' ')[0] ?? '';
-  const whiteCount: Record<'q' | 'r' | 'b' | 'n' | 'p', number> = { q: 0, r: 0, b: 0, n: 0, p: 0 };
-  const blackCount: Record<'q' | 'r' | 'b' | 'n' | 'p', number> = { q: 0, r: 0, b: 0, n: 0, p: 0 };
+  const whiteCount: Record<CapturablePiece, number> = { q: 0, r: 0, b: 0, n: 0, p: 0 };
+  const blackCount: Record<CapturablePiece, number> = { q: 0, r: 0, b: 0, n: 0, p: 0 };
 
   for (const ch of boardPart) {
     const lower = ch.toLowerCase();
@@ -195,8 +212,8 @@ function computeMaterialSummary(fen: string): MaterialSummary {
     }
   }
 
-  let capturedByWhite = '';
-  let capturedByBlack = '';
+  const capturedByWhite: CapturedGroup[] = [];
+  const capturedByBlack: CapturedGroup[] = [];
   let whiteMat = 0;
   let blackMat = 0;
 
@@ -206,8 +223,12 @@ function computeMaterialSummary(fen: string): MaterialSummary {
 
     const missingBlack = Math.max(0, START_PIECE_COUNTS[p] - blackCount[p]);
     const missingWhite = Math.max(0, START_PIECE_COUNTS[p] - whiteCount[p]);
-    if (missingBlack > 0) capturedByWhite += PIECE_GLYPHS_BLACK[p].repeat(missingBlack);
-    if (missingWhite > 0) capturedByBlack += PIECE_GLYPHS_WHITE[p].repeat(missingWhite);
+    if (missingBlack > 0) {
+      capturedByWhite.push({ piece: p, glyph: PIECE_GLYPHS_BLACK[p], count: missingBlack });
+    }
+    if (missingWhite > 0) {
+      capturedByBlack.push({ piece: p, glyph: PIECE_GLYPHS_WHITE[p], count: missingWhite });
+    }
   }
 
   return {
@@ -252,6 +273,106 @@ function formatClock(sec: number): string {
 }
 
 const SIDE_DOT_BORDER = '1.5px solid color-mix(in oklab, var(--md-sys-color-on-surface) 38%, transparent)';
+const LOW_TIME_THRESHOLD_SEC = 30;
+const CRITICAL_TIME_THRESHOLD_SEC = 10;
+
+function CapturedMaterialStrip(props: {
+  groups: readonly CapturedGroup[];
+  advantage: number;
+  tone: 'opponent' | 'player';
+}) {
+  const hasContent = () => props.groups.length > 0 || props.advantage > 0;
+  return (
+    <Show when={hasContent()}>
+      <span
+        data-captured-strip={props.tone}
+        class="inline-flex items-center gap-1 min-w-0 shrink overflow-hidden"
+        title={
+          props.advantage > 0
+            ? tr(
+                `Captured pieces (+${props.advantage} material)`,
+                `Piezas capturadas (+${props.advantage} de material)`
+              )
+            : tr('Captured pieces', 'Piezas capturadas')
+        }
+      >
+        <Show when={props.groups.length > 0}>
+          <span
+            class="inline-flex items-center gap-[2px] text-[13px] leading-none text-[var(--text-secondary)] select-none truncate"
+            aria-hidden="true"
+          >
+            <For each={props.groups}>
+              {(g) => (
+                <span class="inline-flex items-center tracking-[-0.14em] pr-[1px]">
+                  {g.glyph.repeat(g.count)}
+                </span>
+              )}
+            </For>
+          </span>
+        </Show>
+        <Show when={props.advantage > 0}>
+          <DuTag tone={props.tone === 'player' ? 'success' : 'neutral'} size="xs" mono class="shrink-0">
+            <DuRollingNumber value={props.advantage} prefix="+" />
+          </DuTag>
+        </Show>
+      </span>
+    </Show>
+  );
+}
+
+function PlayClock(props: {
+  seconds: number;
+  active: boolean;
+  isLive: boolean;
+  reducedMotion: boolean;
+  sideLabel: string;
+}) {
+  const isLow = () => props.isLive && props.seconds < LOW_TIME_THRESHOLD_SEC;
+  const isCritical = () => isLow() && props.seconds < CRITICAL_TIME_THRESHOLD_SEC && props.seconds > 0;
+  const isPulsing = () => isLow() && props.active && props.seconds > 0;
+
+  return (
+    <span
+      role="timer"
+      aria-live="off"
+      data-low-time={isLow() ? 'true' : 'false'}
+      data-clock-active={props.active ? 'true' : 'false'}
+      aria-label={`${props.sideLabel}: ${formatClock(props.seconds)}${
+        isLow() ? ` — ${tr('Low time', 'Poco tiempo')}` : ''
+      }`}
+      class={`inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors duration-150 ${
+        isLow()
+          ? ''
+          : props.active
+            ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)]'
+            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+      }`}
+      style={{
+        'font-family': 'var(--app-mono-font)',
+        background: isLow()
+          ? props.active
+            ? 'color-mix(in oklab, var(--state-danger) 18%, var(--bg-surface))'
+            : 'color-mix(in oklab, var(--state-danger) 10%, var(--bg-elevated))'
+          : undefined,
+        color: isLow() ? 'var(--state-danger)' : undefined,
+        'box-shadow': isLow()
+          ? `0 0 0 1px color-mix(in oklab, var(--state-danger) ${props.active ? '48%' : '28%'}, transparent) inset`
+          : props.active
+            ? '0 0 0 1px var(--dc-active-border) inset'
+            : undefined,
+        animation:
+          isPulsing() && !props.reducedMotion
+            ? `recording-pulse calc(${isCritical() ? '0.9s' : '1.2s'} * var(--motion-scale, 1)) ease-in-out infinite`
+            : undefined,
+      }}
+    >
+      <Show when={isPulsing()}>
+        <span class="dc-badge__dot is-pulsing" aria-hidden="true" />
+      </Show>
+      <span>{formatClock(props.seconds)}</span>
+    </span>
+  );
+}
 
 export function PlayModule() {
   const notation = () => profile()?.notation ?? 'en';
@@ -291,6 +412,10 @@ export function PlayModule() {
   const [baseFen, setBaseFen] = createSignal<string>(QUICK_OPENINGS[0].fen);
   const [movesSan, setMovesSan] = createSignal<string[]>([]);
   const [movesUci, setMovesUci] = createSignal<string[]>([]);
+  const [positionHistory, setPositionHistory] = createSignal<PositionSnapshot[]>([
+    { fen: QUICK_OPENINGS[0].fen, lastMove: null },
+  ]);
+  const [reviewPly, setReviewPly] = createSignal<number | null>(null);
   const [lastMove, setLastMove] = createSignal<[string, string] | null>(null);
   const [pendingFen, setPendingFen] = createSignal<string | null>(null);
   const [pendingLastMove, setPendingLastMove] = createSignal<[string, string] | null>(null);
@@ -299,6 +424,7 @@ export function PlayModule() {
   const [result, setResult] = createSignal<'1-0' | '0-1' | '1/2-1/2' | null>(null);
   const [resultReason, setResultReason] = createSignal('');
   const [savedGameId, setSavedGameId] = createSignal<string | null>(null);
+  const [reducedMotion, setReducedMotion] = createSignal(false);
 
   // Post-game summary modal (liquid-goo / radial-origin)
   const [summaryModalOpen, setSummaryModalOpen] = createSignal(false);
@@ -329,6 +455,48 @@ export function PlayModule() {
   } | null>(null);
 
   onMount(() => {
+    const listenerAc = new AbortController();
+    const { signal } = listenerAc;
+
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      const mql = window.matchMedia('(prefers-reduced-motion: reduce)');
+      setReducedMotion(mql.matches);
+      mql.addEventListener('change', (ev) => setReducedMotion(ev.matches), { signal });
+    }
+
+    // Keyboard ←/→/Home/End review of completed game moves (instant, zero lag)
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (tab() !== 'sparring' || !canReviewMoves() || summaryModalOpen()) return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const target = e.target as HTMLElement | null;
+        if (
+          target instanceof HTMLInputElement ||
+          target instanceof HTMLTextAreaElement ||
+          target instanceof HTMLSelectElement ||
+          target?.isContentEditable ||
+          target?.closest('dialog[open], [role="listbox"], [role="slider"]')
+        ) {
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          stepReviewBack();
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          stepReviewForward();
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          stepReviewStart();
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          stepReviewEnd();
+        }
+      },
+      { signal }
+    );
+
     const transfer = consumePlayTransfer();
     if (transfer?.fen) {
       const fenTurn = transfer.fen.split(' ')[1] === 'b' ? 'black' : 'white';
@@ -339,6 +507,8 @@ export function PlayModule() {
       setFen(transfer.fen);
       setMovesSan([]);
       setMovesUci([]);
+      setPositionHistory([{ fen: transfer.fen, lastMove: null }]);
+      setReviewPly(null);
       setLastMove(null);
       setPendingFen(null);
       setPendingLastMove(null);
@@ -369,16 +539,37 @@ export function PlayModule() {
     onCleanup(() => {
       disposed = true;
       gameSessionId++;
+      listenerAc.abort();
       cancelMoveRequest();
     });
   });
 
-  // Auto-scroll live move list when new moves arrive
+  // Smooth auto-scroll live move list to the newest move
   createEffect(() => {
     const count = movesSan().length;
     if (count === 0) return;
     const raf = requestAnimationFrame(() => {
-      if (movesScrollEl) movesScrollEl.scrollTop = movesScrollEl.scrollHeight;
+      if (!movesScrollEl) return;
+      movesScrollEl.scrollTo({
+        top: movesScrollEl.scrollHeight,
+        behavior: reducedMotion() ? 'auto' : 'smooth',
+      });
+    });
+    onCleanup(() => cancelAnimationFrame(raf));
+  });
+
+  // Keep reviewed move in view during completed-game keyboard/click scrubbing (instant per keyboard UX rule)
+  createEffect(() => {
+    const ply = activeReviewPly();
+    if (ply === null) return;
+    const raf = requestAnimationFrame(() => {
+      if (!movesScrollEl) return;
+      if (ply === 0) {
+        movesScrollEl.scrollTop = 0;
+        return;
+      }
+      const activeMoveEl = movesScrollEl.querySelector<HTMLElement>(`[data-ply-idx="${ply - 1}"]`);
+      activeMoveEl?.scrollIntoView({ block: 'nearest', behavior: 'auto' });
     });
     onCleanup(() => cancelAnimationFrame(raf));
   });
@@ -422,6 +613,8 @@ export function PlayModule() {
     if (chosen && !hasLiveSession()) {
       setBaseFen(chosen.fen);
       setFen(chosen.fen);
+      setPositionHistory([{ fen: chosen.fen, lastMove: null }]);
+      setReviewPly(null);
       setLastMove(null);
       setCustomPositionTitle(null);
     }
@@ -438,6 +631,7 @@ export function PlayModule() {
     cancelMoveRequest();
     setResult(finalRes);
     setResultReason(reason);
+    setReviewPly(null);
     setActive(false);
     setThinking(false);
     setSummaryOriginEl(originEl ?? boardWrapEl ?? null);
@@ -463,6 +657,7 @@ export function PlayModule() {
       const tMatch = activeTournamentMatch();
       const saved = await api.post<{ id: string }>('/api/games', {
         source: tMatch ? 'tournament' : 'sparring',
+        date: new Date().toISOString().slice(0, 10),
         white: whiteName,
         black: blackName,
         whiteElo: playerColor() === 'white' ? profile()?.estimatedElo : botElo(),
@@ -564,14 +759,26 @@ export function PlayModule() {
         if (mv) {
           const nextSan = [...currentSan, mv.san];
           const nextUci = [...currentUci, `${mv.from}${mv.to}${mv.promotion ?? ''}`];
-          setFen(chess.fen());
+          const nextFen = chess.fen();
+          const movePair: [string, string] = [mv.from, mv.to];
+          setFen(nextFen);
           setMovesSan(nextSan);
           setMovesUci(nextUci);
-          setLastMove([mv.from, mv.to]);
+          setPositionHistory((prev) => [...prev, { fen: nextFen, lastMove: movePair }]);
+          setLastMove(movePair);
           if (mv.color === 'w') setWhiteSec((s) => s + incSeconds);
           else setBlackSec((s) => s + incSeconds);
 
-          playChessSound(chess.inCheck() ? 'check' : mv.captured ? 'capture' : 'move', soundOn());
+          playChessSound(
+            chess.inCheck()
+              ? 'check'
+              : mv.captured
+                ? 'capture'
+                : mv.flags.includes('k') || mv.flags.includes('q')
+                  ? 'castle'
+                  : 'move',
+            soundOn()
+          );
 
           if (chess.isCheckmate()) {
             await finishGame(
@@ -625,6 +832,8 @@ export function PlayModule() {
     setFen(preset.fen);
     setMovesSan([]);
     setMovesUci([]);
+    setPositionHistory([{ fen: preset.fen, lastMove: null }]);
+    setReviewPly(null);
     setLastMove(null);
     setPendingFen(null);
     setPendingLastMove(null);
@@ -649,6 +858,12 @@ export function PlayModule() {
     }
   };
 
+  const startRematchSwapSides = () => {
+    const nextColor: 'white' | 'black' = playerColor() === 'white' ? 'black' : 'white';
+    setSummaryModalOpen(false);
+    startSparring({ color: nextColor });
+  };
+
   const commitPlayerMove = async (from: string, to: string, promotion?: string) => {
     const sessionId = gameSessionId;
     const chess = new Chess(fen());
@@ -663,19 +878,30 @@ export function PlayModule() {
     const nextSan = [...movesSan(), mv.san];
     const nextUci = [...movesUci(), uci];
     const nextFen = chess.fen();
+    const movePair: [string, string] = [mv.from, mv.to];
 
     setPendingFen(null);
     setPendingLastMove(null);
     setFen(nextFen);
     setMovesSan(nextSan);
     setMovesUci(nextUci);
-    setLastMove([mv.from, mv.to]);
+    setPositionHistory((prev) => [...prev, { fen: nextFen, lastMove: movePair }]);
+    setLastMove(movePair);
     setCoachAlert(null);
     setHintArrows([]);
     if (mv.color === 'w') setWhiteSec((s) => s + incSeconds);
     else setBlackSec((s) => s + incSeconds);
 
-    playChessSound(chess.inCheck() ? 'check' : mv.captured ? 'capture' : 'move', soundOn());
+    playChessSound(
+      chess.inCheck()
+        ? 'check'
+        : mv.captured
+          ? 'capture'
+          : mv.flags.includes('k') || mv.flags.includes('q')
+            ? 'castle'
+            : 'move',
+      soundOn()
+    );
 
     if (chess.isCheckmate()) {
       await finishGame(mv.color === 'w' ? '1-0' : '0-1', tr('Checkmate', 'Jaque mate'), nextSan, baseFen());
@@ -705,6 +931,8 @@ export function PlayModule() {
       setFen(preset.fen);
       setMovesSan([]);
       setMovesUci([]);
+      setPositionHistory([{ fen: preset.fen, lastMove: null }]);
+      setReviewPly(null);
       setLastMove(null);
       setResult(null);
       setResultReason('');
@@ -816,14 +1044,20 @@ export function PlayModule() {
 
     const chess = new Chess(baseFen());
     let lastPair: [string, string] | null = null;
+    const nextHistory: PositionSnapshot[] = [{ fen: chess.fen(), lastMove: null }];
     for (const san of nextSan) {
       const mv = chess.move(san);
-      if (mv) lastPair = [mv.from, mv.to];
+      if (mv) {
+        lastPair = [mv.from, mv.to];
+        nextHistory.push({ fen: chess.fen(), lastMove: lastPair });
+      }
     }
 
     setFen(chess.fen());
     setMovesSan(nextSan);
     setMovesUci(nextUci);
+    setPositionHistory(nextHistory);
+    setReviewPly(null);
     setLastMove(lastPair);
     showToast(tr('Move taken back.', 'Jugada deshecha.'), 'info', { duration: 1400 });
   };
@@ -895,13 +1129,51 @@ export function PlayModule() {
     return c.pgn();
   });
 
-  const material = createMemo(() => computeMaterialSummary(pendingFen() ?? fen()));
+  const activeReviewPly = createMemo(() => {
+    if (!result()) return null;
+    const p = reviewPly();
+    if (p === null) return null;
+    return Math.max(0, Math.min(movesSan().length, p));
+  });
+  const canReviewMoves = () => Boolean(result()) && movesSan().length > 0;
+  const currentViewedPly = () => activeReviewPly() ?? movesSan().length;
+  const isReviewingHistory = createMemo(() => {
+    const p = activeReviewPly();
+    return p !== null && p < movesSan().length;
+  });
+
+  const stepReviewTo = (targetPly: number) => {
+    if (!canReviewMoves()) return;
+    const total = movesSan().length;
+    const clamped = Math.max(0, Math.min(total, targetPly));
+    if (clamped === currentViewedPly()) return;
+    setReviewPly(clamped === total ? null : clamped);
+  };
+  const stepReviewBack = () => stepReviewTo(currentViewedPly() - 1);
+  const stepReviewForward = () => stepReviewTo(currentViewedPly() + 1);
+  const stepReviewStart = () => stepReviewTo(0);
+  const stepReviewEnd = () => stepReviewTo(movesSan().length);
+
+  const displayFen = createMemo(() => {
+    const p = activeReviewPly();
+    if (p !== null) return positionHistory()[p]?.fen ?? fen();
+    return pendingFen() ?? fen();
+  });
+  const displayLastMove = createMemo<[string, string] | null>(() => {
+    const p = activeReviewPly();
+    if (p !== null) return positionHistory()[p]?.lastMove ?? null;
+    return pendingLastMove() ?? lastMove();
+  });
+
+  const material = createMemo(() => computeMaterialSummary(displayFen()));
   const movePairs = createMemo(() => buildMovePairs(movesSan(), baseFen()));
   const fullMoveCount = () => Math.ceil(movesSan().length / 2);
   const moveCountSuffix = () => ` ${fullMoveCount() === 1 ? tr('move', 'jugada') : tr('moves', 'jugadas')}`;
-  const latestPlyIdx = () => movesSan().length - 1;
-  const displayFen = () => pendingFen() ?? fen();
-  const displayLastMove = () => pendingLastMove() ?? lastMove();
+  const activePlyIdx = () => {
+    const p = activeReviewPly();
+    if (p !== null) return p - 1;
+    return movesSan().length - 1;
+  };
   const turnChar = () => displayFen().split(' ')[1];
   const hasLiveSession = () => active() || movesSan().length > 0 || Boolean(result());
   const isPlayerTurnOnBoard = () =>
@@ -932,6 +1204,12 @@ export function PlayModule() {
   );
 
   const statusSlotText = createMemo(() => {
+    if (isReviewingHistory()) {
+      const ply = currentViewedPly();
+      return ply === 0
+        ? tr('Start position', 'Posición inicial')
+        : tr(`Review ${ply}/${movesSan().length}`, `Revisión ${ply}/${movesSan().length}`);
+    }
     if (result()) return `${result()} · ${resultReason()}`;
     if (coachAlert()) return tr('Coach alert', 'Aviso del Coach');
     if (!active()) {
@@ -1084,7 +1362,7 @@ export function PlayModule() {
                   gap: '8px',
                 }}
               >
-                <div class="flex min-w-0 items-center gap-2">
+                <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span
                     class="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
                     style={{
@@ -1099,39 +1377,19 @@ export function PlayModule() {
                   <DuTag tone={engineBadgeTone()} size="xs" mono class="shrink-0">
                     {engineKind() === 'lc0' ? `${lc0Nodes()} ${tr('nodes', 'nodos')}` : `${botElo()} Elo`}
                   </DuTag>
-                  <Show when={topCaptured()}>
-                    <span
-                      class="hidden sm:inline-flex items-center gap-1 text-[13px] leading-none tracking-[-0.08em] text-[var(--text-secondary)]"
-                      title={tr('Captured pieces', 'Piezas capturadas')}
-                    >
-                      <span>{topCaptured()}</span>
-                      <Show when={topAdv() > 0}>
-                        <DuRollingNumber
-                          value={topAdv()}
-                          prefix="+"
-                          class="ml-0.5 text-[11px] font-semibold tracking-normal text-[var(--text-muted)]"
-                        />
-                      </Show>
-                    </span>
-                  </Show>
+                  <CapturedMaterialStrip groups={topCaptured()} advantage={topAdv()} tone="opponent" />
                   <Show when={thinking()}>
                     <DuMatrixThinking label={tr('Thinking…', 'Pensando…')} />
                   </Show>
                 </div>
                 <Show when={timeControlId() !== 'none'}>
-                  <span
-                    class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
-                      topTurn()
-                        ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)]'
-                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                    }`}
-                    style={{
-                      'font-family': 'var(--app-mono-font)',
-                      'box-shadow': topTurn() ? '0 0 0 1px var(--dc-active-border) inset' : undefined,
-                    }}
-                  >
-                    {formatClock(topClock())}
-                  </span>
+                  <PlayClock
+                    seconds={topClock()}
+                    active={topTurn()}
+                    isLive={hasLiveSession()}
+                    reducedMotion={reducedMotion()}
+                    sideLabel={botLabel()}
+                  />
                 </Show>
               </div>
 
@@ -1142,7 +1400,7 @@ export function PlayModule() {
                   interactive={boardInteractive()}
                   movableColor={playerColor()}
                   lastMove={displayLastMove()}
-                  arrows={hintArrows()}
+                  arrows={isReviewingHistory() ? [] : hintArrows()}
                   onMove={(f, t, p) => void handleBoardMove(f, t, p)}
                   maxWidth={600}
                 />
@@ -1159,7 +1417,7 @@ export function PlayModule() {
                   gap: '8px',
                 }}
               >
-                <div class="flex min-w-0 items-center gap-2">
+                <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span
                     class="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
                     style={{
@@ -1181,47 +1439,29 @@ export function PlayModule() {
                       {tr('Coach', 'Coach')}
                     </DuBadge>
                   </Show>
-                  <Show when={bottomCaptured()}>
-                    <span
-                      class="hidden sm:inline-flex items-center gap-1 text-[13px] leading-none tracking-[-0.08em] text-[var(--text-secondary)]"
-                      title={tr('Captured pieces', 'Piezas capturadas')}
-                    >
-                      <span>{bottomCaptured()}</span>
-                      <Show when={bottomAdv() > 0}>
-                        <DuRollingNumber
-                          value={bottomAdv()}
-                          prefix="+"
-                          class="ml-0.5 text-[11px] font-semibold tracking-normal text-[var(--text-muted)]"
-                        />
-                      </Show>
-                    </span>
-                  </Show>
+                  <CapturedMaterialStrip groups={bottomCaptured()} advantage={bottomAdv()} tone="player" />
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
                   <DuSlotText
                     text={statusSlotText()}
-                    class={`text-[11px] font-medium ${
+                    class={`text-[11px] font-medium truncate max-w-[132px] sm:max-w-none ${
                       coachAlert()
                         ? 'text-[var(--state-warn)]'
-                        : bottomTurn()
-                          ? 'text-[var(--text-primary)]'
-                          : 'text-[var(--text-muted)]'
+                        : isReviewingHistory()
+                          ? 'text-[var(--accent)]'
+                          : bottomTurn()
+                            ? 'text-[var(--text-primary)]'
+                            : 'text-[var(--text-muted)]'
                     }`}
                   />
                   <Show when={timeControlId() !== 'none'}>
-                    <span
-                      class={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-semibold tabular-nums shrink-0 transition-colors ${
-                        bottomTurn()
-                          ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)]'
-                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                      }`}
-                      style={{
-                        'font-family': 'var(--app-mono-font)',
-                        'box-shadow': bottomTurn() ? '0 0 0 1px var(--dc-active-border) inset' : undefined,
-                      }}
-                    >
-                      {formatClock(bottomClock())}
-                    </span>
+                    <PlayClock
+                      seconds={bottomClock()}
+                      active={bottomTurn()}
+                      isLive={hasLiveSession()}
+                      reducedMotion={reducedMotion()}
+                      sideLabel={formatPlayerDisplayName(profile()?.displayName, lang())}
+                    />
                   </Show>
                 </div>
               </div>
@@ -1719,9 +1959,13 @@ export function PlayModule() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => startSparring()}
+                        onClick={startRematchSwapSides}
                         class="dc-tool-btn dc-tool-btn--tonal"
                       >
+                        <ArrowLeftRight class="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{tr('Swap Sides', 'Cambiar color')}</span>
+                      </button>
+                      <button type="button" onClick={() => startSparring()} class="dc-tool-btn">
                         <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{tr('Rematch', 'Revancha')}</span>
                       </button>
@@ -1794,45 +2038,6 @@ export function PlayModule() {
                   </Show>
                 </div>
 
-                {/* Captured Material Summary Bar */}
-                <Show when={material().capturedByWhite || material().capturedByBlack}>
-                  <div
-                    class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-[var(--bg-elevated)]/40 text-[12px] text-[var(--text-secondary)] shrink-0"
-                    style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
-                  >
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <span
-                        class="inline-block h-2 w-2 rounded-full shrink-0"
-                        style={{ background: '#f4f2ec', border: SIDE_DOT_BORDER }}
-                        aria-hidden="true"
-                      />
-                      <span class="tracking-[-0.06em] truncate">{material().capturedByWhite || '—'}</span>
-                      <Show when={material().whiteAdvantage > 0}>
-                        <DuRollingNumber
-                          value={material().whiteAdvantage}
-                          prefix="+"
-                          class="text-[11px] font-semibold text-[var(--text-primary)]"
-                        />
-                      </Show>
-                    </div>
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <span
-                        class="inline-block h-2 w-2 rounded-full shrink-0"
-                        style={{ background: '#1e2127', border: SIDE_DOT_BORDER }}
-                        aria-hidden="true"
-                      />
-                      <span class="tracking-[-0.06em] truncate">{material().capturedByBlack || '—'}</span>
-                      <Show when={material().whiteAdvantage < 0}>
-                        <DuRollingNumber
-                          value={Math.abs(material().whiteAdvantage)}
-                          prefix="+"
-                          class="text-[11px] font-semibold text-[var(--text-primary)]"
-                        />
-                      </Show>
-                    </div>
-                  </div>
-                </Show>
-
                 <div ref={movesScrollEl} class="flex-1 min-h-0 overflow-y-auto px-2 py-2">
                   <Show
                     when={movePairs().length > 0}
@@ -1859,32 +2064,139 @@ export function PlayModule() {
                             >
                               {row.moveNumber}.
                             </span>
-                            <span
-                              class={`rounded-[5px] px-1.5 py-0.5 ${
-                                row.white?.idx === latestPlyIdx()
-                                  ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] font-semibold'
-                                  : 'text-[var(--text-primary)]'
-                              }`}
-                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                            <Show
+                              when={canReviewMoves() && row.white}
+                              fallback={
+                                <span
+                                  data-ply-idx={row.white?.idx}
+                                  class={`rounded-[5px] px-1.5 py-0.5 ${
+                                    row.white?.idx === activePlyIdx()
+                                      ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] font-semibold'
+                                      : 'text-[var(--text-primary)]'
+                                  }`}
+                                  style={{ 'font-family': 'var(--app-mono-font)' }}
+                                >
+                                  {row.white ? formatSan(row.white.san, notation()) : '…'}
+                                </span>
+                              }
                             >
-                              {row.white ? formatSan(row.white.san, notation()) : '…'}
-                            </span>
-                            <span
-                              class={`rounded-[5px] px-1.5 py-0.5 ${
-                                row.black?.idx === latestPlyIdx()
-                                  ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] font-semibold'
-                                  : 'text-[var(--text-primary)]'
-                              }`}
-                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                              {(w) => (
+                                <button
+                                  type="button"
+                                  data-ply-idx={w().idx}
+                                  aria-current={w().idx === activePlyIdx() ? 'step' : undefined}
+                                  onClick={() => stepReviewTo(w().idx + 1)}
+                                  class={`rounded-[5px] px-1.5 py-0.5 text-left border-0 cursor-pointer transition-colors duration-100 ${
+                                    w().idx === activePlyIdx()
+                                      ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] font-semibold'
+                                      : 'bg-transparent text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                                  }`}
+                                  style={{ 'font-family': 'var(--app-mono-font)' }}
+                                >
+                                  {formatSan(w().san, notation())}
+                                </button>
+                              )}
+                            </Show>
+                            <Show
+                              when={canReviewMoves() && row.black}
+                              fallback={
+                                <span
+                                  data-ply-idx={row.black?.idx}
+                                  class={`rounded-[5px] px-1.5 py-0.5 ${
+                                    row.black?.idx === activePlyIdx()
+                                      ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] font-semibold'
+                                      : 'text-[var(--text-primary)]'
+                                  }`}
+                                  style={{ 'font-family': 'var(--app-mono-font)' }}
+                                >
+                                  {row.black ? formatSan(row.black.san, notation()) : ''}
+                                </span>
+                              }
                             >
-                              {row.black ? formatSan(row.black.san, notation()) : ''}
-                            </span>
+                              {(b) => (
+                                <button
+                                  type="button"
+                                  data-ply-idx={b().idx}
+                                  aria-current={b().idx === activePlyIdx() ? 'step' : undefined}
+                                  onClick={() => stepReviewTo(b().idx + 1)}
+                                  class={`rounded-[5px] px-1.5 py-0.5 text-left border-0 cursor-pointer transition-colors duration-100 ${
+                                    b().idx === activePlyIdx()
+                                      ? 'bg-[var(--dc-active-bg)] text-[var(--text-primary)] font-semibold'
+                                      : 'bg-transparent text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                                  }`}
+                                  style={{ 'font-family': 'var(--app-mono-font)' }}
+                                >
+                                  {formatSan(b().san, notation())}
+                                </button>
+                              )}
+                            </Show>
                           </div>
                         )}
                       </For>
                     </div>
                   </Show>
                 </div>
+
+                {/* Completed Game Review Transport Bar (← / → keyboard & click scrubbing) */}
+                <Show when={canReviewMoves()}>
+                  <div
+                    class="flex items-center justify-between gap-2 px-3 py-1.5 shrink-0"
+                    style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+                  >
+                    <div class="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        disabled={currentViewedPly() <= 0}
+                        onClick={stepReviewStart}
+                        class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                        aria-label={tr('Start position', 'Posición inicial')}
+                        title={tr('Start (Home)', 'Inicio (Inicio)')}
+                      >
+                        <ChevronsLeft class="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={currentViewedPly() <= 0}
+                        onClick={stepReviewBack}
+                        class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                        aria-label={tr('Previous move', 'Jugada anterior')}
+                        title={tr('Previous move (←)', 'Jugada anterior (←)')}
+                      >
+                        <ChevronLeft class="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={currentViewedPly() >= movesSan().length}
+                        onClick={stepReviewForward}
+                        class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                        aria-label={tr('Next move', 'Jugada siguiente')}
+                        title={tr('Next move (→)', 'Jugada siguiente (→)')}
+                      >
+                        <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={currentViewedPly() >= movesSan().length}
+                        onClick={stepReviewEnd}
+                        class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
+                        aria-label={tr('Final position', 'Posición final')}
+                        title={tr('End (End)', 'Final (Fin)')}
+                      >
+                        <ChevronsRight class="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] tabular-nums">
+                      <span style={{ 'font-family': 'var(--app-mono-font)' }}>
+                        {currentViewedPly()}/{movesSan().length}
+                      </span>
+                      <span class="hidden sm:inline-flex items-center gap-0.5" aria-hidden="true">
+                        <kbd class="dc-kbd">←</kbd>
+                        <kbd class="dc-kbd">→</kbd>
+                      </span>
+                    </div>
+                  </div>
+                </Show>
 
                 {/* Quiet Coach Status Footer */}
                 <Show when={coachMode() && !result()}>
@@ -1922,7 +2234,7 @@ export function PlayModule() {
         onClose={() => setSummaryModalOpen(false)}
         originEl={summaryOriginEl()}
         variant={summaryVariant()}
-        size="mini"
+        size="slim"
         title={tr('Match summary', 'Resumen de partida')}
       >
         <div class="d2-confirm-dialog">
@@ -1960,17 +2272,31 @@ export function PlayModule() {
               {tr('Saved locally for full engine review.', 'Guardada localmente para análisis completo.')}
             </p>
           </div>
-          <div class="d2-confirm-actions">
+          <div class="d2-confirm-actions flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
                 setSummaryModalOpen(false);
                 startSparring();
               }}
-              class="style-7 slim rounded surface-container"
+              class="dc-tool-btn whitespace-nowrap"
+              title={tr('Play again with the same color', 'Jugar de nuevo con el mismo color')}
             >
-              <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{tr('Rematch', 'Revancha')}</span>
+              <RotateCcw class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{tr('Same side', 'Mismo color')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={startRematchSwapSides}
+              class="style-7 slim rounded surface-container whitespace-nowrap"
+              title={
+                playerColor() === 'white'
+                  ? tr('Start rematch playing as Black', 'Iniciar revancha con Negras')
+                  : tr('Start rematch playing as White', 'Iniciar revancha con Blancas')
+              }
+            >
+              <ArrowLeftRight class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{tr('Swap sides', 'Cambiar color')}</span>
             </button>
             <button
               type="button"
@@ -1983,10 +2309,10 @@ export function PlayModule() {
                   autoReview: true,
                 });
               }}
-              class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
+              class="style-7 slim rounded primary-container on-primary-container-text anim-ripple whitespace-nowrap"
             >
-              <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{tr('Analyze Game', 'Analizar partida')}</span>
+              <Microscope class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{tr('Analyze', 'Analizar')}</span>
             </button>
           </div>
         </div>

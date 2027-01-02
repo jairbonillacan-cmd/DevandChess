@@ -7,6 +7,7 @@ import type {
   ToastHost,
   ToastOptions,
 } from 'devand-ui';
+import type { DevandModalHelpers } from './devandUiLazy';
 
 export interface DevandThemeMeta {
   readonly id: ThemeId;
@@ -51,6 +52,10 @@ export const THEME_META_LIST: readonly DevandThemeMeta[] = [
   { id: 'forest', label: 'Forest', swatch: '#002605', order: 19, lightBg: '#f9faf3', darkBg: '#111410' },
 ] as const;
 
+const THEME_META_MAP: Readonly<Record<ThemeId, DevandThemeMeta>> = Object.freeze(
+  Object.fromEntries(THEME_META_LIST.map((t) => [t.id, t])) as Record<ThemeId, DevandThemeMeta>
+);
+
 /** Tiny 19-theme ID -> representative swatch hex map for the top-bar swatch dot. */
 export const THEME_SWATCH_MAP: Readonly<Record<ThemeId, string>> = Object.freeze(
   Object.fromEntries(THEME_META_LIST.map((t) => [t.id, t.swatch])) as Record<ThemeId, string>
@@ -71,7 +76,7 @@ export const VALID_NAV_STYLE_IDS: ReadonlySet<string> = new Set(NAV_STYLE_IDS);
 const VALID_SCHEMES: ReadonlySet<string> = new Set(['light', 'dark', 'system']);
 
 export function getThemeMeta(themeId: ThemeId): DevandThemeMeta {
-  return THEME_META_LIST.find((t) => t.id === themeId) ?? THEME_META_LIST[1];
+  return THEME_META_MAP[themeId] ?? THEME_META_LIST[1];
 }
 
 export function getThemeSwatch(themeId: ThemeId): string {
@@ -333,14 +338,21 @@ export function createLightThemeController(options: LightThemeControllerOptions 
   };
 }
 
+let cachedLiquidGooFilter: SVGFilterElement | null = null;
+
 /**
  * Injects the exact 1:1 `#liquidModalGoo` SVG filter into `document.body` without pulling
- * `motion-engine.js` into the cold initial bundle.
+ * `motion-engine.js` into the cold initial bundle. Caches the connected filter node for O(1) lookups.
  */
 export function ensureLiquidGooFilterDom(): SVGFilterElement | null {
   if (typeof document === 'undefined' || !document.body) return null;
+  if (cachedLiquidGooFilter?.isConnected) return cachedLiquidGooFilter;
+
   const existing = document.getElementById('liquidModalGoo');
-  if (existing instanceof SVGFilterElement) return existing;
+  if (existing instanceof SVGFilterElement) {
+    cachedLiquidGooFilter = existing;
+    return existing;
+  }
 
   const svgNs = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNs, 'svg');
@@ -371,27 +383,83 @@ export function ensureLiquidGooFilterDom(): SVGFilterElement | null {
   defs.appendChild(filter);
   svg.appendChild(defs);
   document.body.appendChild(svg);
+  cachedLiquidGooFilter = filter;
   return filter;
 }
 
-/* ---------- Lazy devand-ui dynamic loaders (zero cold Home load cost) ---------- */
+/* ---------- Lazy devand-ui dynamic loaders (singleton deduplication + cached helpers) ---------- */
 
 type DevandUiLazyModule = typeof import('./devandUiLazy');
 
 let devandUiLazyPromise: Promise<DevandUiLazyModule> | null = null;
+let devandUiLazyResolved: DevandUiLazyModule | null = null;
+let cachedModalHelpers: DevandModalHelpers | null = null;
+let modalHelpersPromise: Promise<DevandModalHelpers> | null = null;
+const fullDialogCleanups = new WeakMap<HTMLDialogElement, () => void>();
 
 /**
- * Shared dynamic loader over the tree-shakable `devandUiLazy` surface.
- * Never pulls `themes-data.js` (84 KB) or `modals.js` (76 KB) into the bundle.
+ * Shared singleton dynamic loader over the tree-shakable `devandUiLazy` surface.
+ * Deduplicates concurrent calls, caches the resolved module + modal helpers synchronously,
+ * and clears cached promises on transient load failure so callers can retry cleanly.
  */
 export function loadDevandUiLazy(): Promise<DevandUiLazyModule> {
   if (!devandUiLazyPromise) {
-    devandUiLazyPromise = import('./devandUiLazy').catch((err) => {
-      devandUiLazyPromise = null;
-      throw err;
-    });
+    devandUiLazyPromise = import('./devandUiLazy')
+      .then((mod) => {
+        devandUiLazyResolved = mod;
+        cachedModalHelpers = mod.MODAL_HELPERS;
+        return mod;
+      })
+      .catch((err) => {
+        devandUiLazyPromise = null;
+        devandUiLazyResolved = null;
+        cachedModalHelpers = null;
+        modalHelpersPromise = null;
+        throw err;
+      });
   }
   return devandUiLazyPromise;
+}
+
+/** Synchronous accessor for the lazy `devand-ui` module once loaded (zero microtask overhead). */
+export function getDevandUiLazySync(): DevandUiLazyModule | null {
+  return devandUiLazyResolved;
+}
+
+/** Speculatively warms the lazy `devand-ui` chunk using the shared singleton promise. */
+export function preloadDevandUiLazy(): void {
+  if (devandUiLazyResolved || devandUiLazyPromise) return;
+  void loadDevandUiLazy().catch(() => {
+    // Speculative warmup errors are ignored; interactive callers retry cleanly.
+  });
+}
+
+/**
+ * Returns the cached modal helper bundle (`openModal`, `closeModal`, `wireAccessibleDialog`),
+ * sharing the singleton `loadDevandUiLazy()` promise to avoid redundant module resolutions.
+ */
+export function loadModalHelpersLazy(): Promise<DevandModalHelpers> {
+  if (cachedModalHelpers) return Promise.resolve(cachedModalHelpers);
+  if (!modalHelpersPromise) {
+    modalHelpersPromise = loadDevandUiLazy()
+      .then((mod) => {
+        cachedModalHelpers = mod.MODAL_HELPERS;
+        return mod.MODAL_HELPERS;
+      })
+      .catch((err) => {
+        modalHelpersPromise = null;
+        throw err;
+      });
+  }
+  return modalHelpersPromise;
+}
+
+function ensureDialogWiredWithHelpers(dialogEl: HTMLDialogElement, helpers: DevandModalHelpers): void {
+  if (fullDialogCleanups.has(dialogEl)) return;
+  const cleanup = helpers.wireAccessibleDialog(dialogEl);
+  if (typeof cleanup === 'function') {
+    fullDialogCleanups.set(dialogEl, cleanup);
+  }
 }
 
 let lazyToastHost: ToastHost | null = null;
@@ -401,14 +469,25 @@ let toastDisposed = false;
 async function ensureLazyToastHost(): Promise<ToastHost | null> {
   if (typeof document === 'undefined') return null;
   if (lazyToastHost) return lazyToastHost;
+  if (devandUiLazyResolved) {
+    if (toastDisposed) return null;
+    lazyToastHost = devandUiLazyResolved.createToastHost({ maxToasts: 3 });
+    return lazyToastHost;
+  }
   if (!lazyToastHostPromise) {
     lazyToastHostPromise = loadDevandUiLazy()
       .then(({ createToastHost }) => {
-        if (toastDisposed) return null;
+        if (toastDisposed) {
+          lazyToastHostPromise = null;
+          return null;
+        }
         lazyToastHost = createToastHost({ maxToasts: 3 });
         return lazyToastHost;
       })
-      .catch(() => null);
+      .catch(() => {
+        lazyToastHostPromise = null;
+        return null;
+      });
   }
   return lazyToastHostPromise;
 }
@@ -434,24 +513,40 @@ export function cleanupToastHostLazy(): void {
   lazyToastHostPromise = null;
 }
 
-/** Lazily loads `openModal` + `wireAccessibleDialog` from `devand-ui` on first modal interaction. */
+/**
+ * Lazily loads & caches `openModal` + `wireAccessibleDialog` from `devand-ui` on first modal
+ * interaction, executing synchronously on subsequent opens with zero duplicate dialog wiring.
+ */
 export async function openModalLazy(dialogEl: HTMLDialogElement, opts?: OpenModalOptions): Promise<void> {
   ensureLiquidGooFilterDom();
+  if (cachedModalHelpers) {
+    if (!dialogEl.isConnected) return;
+    ensureDialogWiredWithHelpers(dialogEl, cachedModalHelpers);
+    cachedModalHelpers.openModal(dialogEl, opts);
+    return;
+  }
   try {
-    const { openModal, wireAccessibleDialog } = await loadDevandUiLazy();
-    wireAccessibleDialog(dialogEl);
-    openModal(dialogEl, opts);
+    const helpers = await loadModalHelpersLazy();
+    if (!dialogEl.isConnected) return;
+    ensureDialogWiredWithHelpers(dialogEl, helpers);
+    helpers.openModal(dialogEl, opts);
   } catch {
-    if (!dialogEl.open) dialogEl.showModal();
+    if (dialogEl.isConnected && !dialogEl.open) dialogEl.showModal();
   }
 }
 
-/** Lazily closes a `<dialog>` using `devand-ui`'s animated `closeModal`. */
+/** Lazily closes a `<dialog>` using cached `devand-ui` `closeModal` animation. */
 export async function closeModalLazy(dialogEl: HTMLDialogElement): Promise<void> {
   if (!dialogEl.open) return;
+  if (cachedModalHelpers) {
+    await cachedModalHelpers.closeModal(dialogEl);
+    return;
+  }
   try {
-    const { closeModal } = await loadDevandUiLazy();
-    await closeModal(dialogEl);
+    const helpers = await loadModalHelpersLazy();
+    if (dialogEl.open) {
+      await helpers.closeModal(dialogEl);
+    }
   } catch {
     if (dialogEl.open) dialogEl.close();
   }
@@ -459,7 +554,8 @@ export async function closeModalLazy(dialogEl: HTMLDialogElement): Promise<void>
 
 /**
  * Lightweight accessible dialog wiring before full `devand-ui` modal runtime is loaded.
- * Cleans up deterministically via `AbortController`.
+ * Avoids duplicate backdrop closes once full `wireAccessibleDialog` upgrades the node, and
+ * cleans up both lightweight and full listeners deterministically via `AbortController`.
  */
 export function wireAccessibleDialogLazy(dialogEl: HTMLDialogElement | null): () => void {
   if (!dialogEl) return () => {};
@@ -475,13 +571,25 @@ export function wireAccessibleDialogLazy(dialogEl: HTMLDialogElement | null): ()
   dialogEl.addEventListener(
     'click',
     (e) => {
+      if (dialogEl.dataset.wired === 'true') return;
       if (e.target === dialogEl && dialogEl.open) {
         void closeModalLazy(dialogEl);
       }
     },
     { signal: ac.signal }
   );
-  return () => ac.abort();
+  return () => {
+    ac.abort();
+    const fullCleanup = fullDialogCleanups.get(dialogEl);
+    if (fullCleanup) {
+      fullDialogCleanups.delete(dialogEl);
+      try {
+        fullCleanup();
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+  };
 }
 
 /**
@@ -496,29 +604,27 @@ export function initShellProgressivesLazy(rootEl: ParentNode | null): () => void
   const cleanups: Array<() => void> = [];
   const ac = new AbortController();
 
+  const applyProgressives = (mod: DevandUiLazyModule) => {
+    if (disposed) return;
+    cleanups.push(
+      mod.installInvokerCommandsFallback(rootEl),
+      mod.initDetailsNameFallback(rootEl),
+      mod.initFocusgroupMenuFallback(rootEl),
+      mod.initScrollProgressFallback(rootEl),
+      mod.initTooltipsAndToggletips(rootEl)
+    );
+  };
+
   const hydrate = () => {
     if (hydrated || disposed) return;
     hydrated = true;
     ac.abort();
+    if (devandUiLazyResolved) {
+      applyProgressives(devandUiLazyResolved);
+      return;
+    }
     void loadDevandUiLazy()
-      .then(
-        ({
-          initDetailsNameFallback,
-          initFocusgroupMenuFallback,
-          initScrollProgressFallback,
-          initTooltipsAndToggletips,
-          installInvokerCommandsFallback,
-        }) => {
-          if (disposed) return;
-          cleanups.push(
-            installInvokerCommandsFallback(rootEl),
-            initDetailsNameFallback(rootEl),
-            initFocusgroupMenuFallback(rootEl),
-            initScrollProgressFallback(rootEl),
-            initTooltipsAndToggletips(rootEl)
-          );
-        }
-      )
+      .then(applyProgressives)
       .catch(() => {
         // ignore dynamic import errors
       });

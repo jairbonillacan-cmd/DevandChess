@@ -1,11 +1,60 @@
+import { Chess } from 'chess.js';
 import { FileUp, X } from 'lucide-solid';
-import { createEffect, lazy, onCleanup, Show, Suspense } from 'solid-js';
-import { DuModal, DuSkeletonReveal, triggerErrorShake } from '../../components/devand/DevandPrimitives';
+import { createEffect, createMemo, createUniqueId, lazy, onCleanup, Show, Suspense } from 'solid-js';
+import {
+  DuBadge,
+  DuModal,
+  DuSkeletonReveal,
+  triggerErrorShake,
+} from '../../components/devand/DevandPrimitives';
 import { t, tr } from '../../lib/i18n';
 
 const LazyBoardStudio = lazy(() =>
   import('../../components/board/BoardStudio').then((m) => ({ default: m.BoardStudio }))
 );
+
+type ImportDetection =
+  | { kind: 'empty' }
+  | { kind: 'fen'; turn: 'w' | 'b' }
+  | { kind: 'pgn'; fullMoves: number; hasCustomFen: boolean; meta: string }
+  | { kind: 'invalid'; looksLikeFen: boolean };
+
+function detectPgnOrFen(raw: string): ImportDetection {
+  const trimmed = raw.trim();
+  if (!trimmed) return { kind: 'empty' };
+
+  const looksLikeFen = trimmed.split('/').length === 8 && !trimmed.includes('1.');
+  if (looksLikeFen && trimmed.split(/\s+/).length >= 4) {
+    try {
+      const board = new Chess(trimmed);
+      return { kind: 'fen', turn: board.turn() };
+    } catch {
+      // Fall through to PGN parser in case input is not a valid FEN
+    }
+  }
+
+  try {
+    const loader = new Chess();
+    loader.loadPgn(trimmed);
+    const hdr = loader.header();
+    const hasCustomFen = Boolean(hdr.FEN);
+    if (hdr.FEN) {
+      // Validate header FEN so live status matches parsePgnOrFenToTabData 1:1
+      new Chess(hdr.FEN);
+    }
+    const plies = loader.history().length;
+    const fullMoves = Math.ceil(plies / 2);
+    const white = hdr.White && hdr.White !== '?' ? hdr.White : '';
+    const black = hdr.Black && hdr.Black !== '?' ? hdr.Black : '';
+    const meta = white && black ? `${white} – ${black}` : hdr.Event && hdr.Event !== '?' ? hdr.Event : '';
+    return { kind: 'pgn', fullMoves, hasCustomFen, meta };
+  } catch {
+    return { kind: 'invalid', looksLikeFen };
+  }
+}
+
+const isMacPlatform =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 
 export interface AnalysisImportModalProps {
   open: boolean;
@@ -19,6 +68,7 @@ export interface AnalysisImportModalProps {
 
 export function AnalysisImportModal(props: AnalysisImportModalProps) {
   let textareaEl: HTMLTextAreaElement | undefined;
+  const statusId = `dc-import-status-${createUniqueId()}`;
 
   createEffect(() => {
     if (!props.open) return;
@@ -34,15 +84,69 @@ export function AnalysisImportModal(props: AnalysisImportModalProps) {
     });
   });
 
+  const detection = createMemo<ImportDetection>(() => {
+    if (!props.open) return { kind: 'empty' };
+    return detectPgnOrFen(props.value);
+  });
+
+  const detectionBadge = createMemo(() => {
+    const det = detection();
+    if (det.kind === 'fen') {
+      const turnText =
+        det.turn === 'w' ? tr('White to move', 'Juegan blancas') : tr('Black to move', 'Juegan negras');
+      return {
+        tone: 'success' as const,
+        label: tr(`Valid FEN · ${turnText}`, `FEN válido · ${turnText}`),
+        meta: '',
+      };
+    }
+    if (det.kind === 'pgn') {
+      if (det.fullMoves > 0) {
+        const movesLabel =
+          det.fullMoves === 1
+            ? tr('1 move', '1 jugada')
+            : tr(`${det.fullMoves} moves`, `${det.fullMoves} jugadas`);
+        return {
+          tone: 'success' as const,
+          label: tr(`Valid PGN · ${movesLabel}`, `PGN válido · ${movesLabel}`),
+          meta: det.meta,
+        };
+      }
+      if (det.hasCustomFen) {
+        return {
+          tone: 'success' as const,
+          label: tr('Valid PGN · Custom FEN', 'PGN válido · FEN inicial'),
+          meta: det.meta,
+        };
+      }
+      return {
+        tone: 'success' as const,
+        label: tr('Valid PGN · 0 moves', 'PGN válido · 0 jugadas'),
+        meta: det.meta,
+      };
+    }
+    if (det.kind === 'invalid') {
+      return {
+        tone: 'danger' as const,
+        label: det.looksLikeFen
+          ? tr('Invalid FEN string', 'Cadena FEN inválida')
+          : tr('Invalid PGN or FEN', 'PGN o FEN inválido'),
+        meta: '',
+      };
+    }
+    return null;
+  });
+
   const handleSubmit = () => {
     if (!props.value.trim()) {
       triggerErrorShake(textareaEl);
-      textareaEl?.focus();
+      textareaEl?.focus({ preventScroll: true });
       return;
     }
     const ok = props.onSubmit();
     if (ok === false) {
       triggerErrorShake(textareaEl);
+      textareaEl?.focus({ preventScroll: true });
     }
   };
 
@@ -92,9 +196,45 @@ export function AnalysisImportModal(props: AnalysisImportModalProps) {
             '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5… o una posición FEN'
           )}
           aria-label={tr('PGN or FEN text', 'Texto PGN o FEN')}
+          aria-describedby={statusId}
+          aria-invalid={detection().kind === 'invalid' ? 'true' : undefined}
           class="style-2 du-autogrow full-width"
           style={{ 'min-block-size': '116px' }}
         />
+        <div
+          id={statusId}
+          role="status"
+          aria-live="polite"
+          class="flex min-h-[22px] items-center justify-between gap-2"
+        >
+          <div class="flex min-w-0 flex-1 items-center gap-2">
+            <Show
+              when={detectionBadge()}
+              fallback={
+                <span class="text-[11px] text-[var(--text-muted)] truncate">
+                  {tr(
+                    'Auto-detects PGN games and FEN positions',
+                    'Detecta partidas PGN y posiciones FEN al instante'
+                  )}
+                </span>
+              }
+            >
+              {(badge) => (
+                <>
+                  <DuBadge tone={badge().tone} size="xs" dot class="shrink-0">
+                    {badge().label}
+                  </DuBadge>
+                  <Show when={badge().meta}>
+                    <span class="truncate text-[11px] text-[var(--text-muted)]">{badge().meta}</span>
+                  </Show>
+                </>
+              )}
+            </Show>
+          </div>
+          <span class="hidden sm:inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] shrink-0">
+            <kbd class="dc-kbd">{isMacPlatform ? '⌘↵' : 'Ctrl+↵'}</kbd>
+          </span>
+        </div>
         <div class="d2-confirm-actions">
           <button type="button" onClick={props.onPickFile} class="dc-tool-btn mr-auto">
             <FileUp class="h-3.5 w-3.5" aria-hidden="true" />
@@ -218,7 +358,10 @@ export function AnalysisRenameModal(props: AnalysisRenameModalProps) {
           value={props.value}
           onInput={(e) => props.onInput(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') props.onSave();
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              props.onSave();
+            }
           }}
           aria-label={tr('Tab name', 'Nombre de la pestaña')}
           class="style-2 full-width"

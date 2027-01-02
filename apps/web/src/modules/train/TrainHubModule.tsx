@@ -36,14 +36,17 @@ function preloadTrainTab(tabId: string | undefined): void {
 
 function TrainLoadingFallback() {
   return (
-    <div class="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      <div class="w-full max-w-[540px] justify-self-center lg:col-span-7">
+    <div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+      <div
+        class="w-full justify-self-center lg:col-span-7"
+        style={{ 'max-width': 'min(calc(100dvh - 196px), 552px)' }}
+      >
         <DuSkeletonReveal
           variant="board"
           ariaLabel={tr('Loading training workspace…', 'Cargando entrenamiento…')}
         />
       </div>
-      <div class="space-y-3 lg:col-span-5">
+      <div class="space-y-2.5 lg:col-span-5">
         <DuSkeletonReveal variant="card" rows={4} />
         <DuSkeletonReveal variant="card" rows={2} />
       </div>
@@ -58,7 +61,7 @@ export function TrainHubModule() {
   };
 
   return (
-    <div class="space-y-3">
+    <div class="space-y-2.5">
       <div
         class="flex flex-wrap items-center justify-between gap-2.5"
         onPointerOver={handleIntent}

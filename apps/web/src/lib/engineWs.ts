@@ -1,9 +1,12 @@
-import type { EngineEvaluation, MaiaPrediction } from '@escaque/shared';
+import type { EngineEvaluation, MaiaPrediction, MultiPVLine } from '@escaque/shared';
 
 export type EngineLane = 'stockfish' | 'lc0';
 export type EngineStatusState = 'starting' | 'running' | 'idle' | 'unavailable';
 
 export const ENGINE_ANALYZE_DEBOUNCE_MS = 45;
+export const ENGINE_RECONNECT_BASE_MS = 500;
+export const ENGINE_RECONNECT_MAX_MS = 15_000;
+export const ENGINE_RECONNECT_JITTER = 0.25;
 
 export interface AnalyzeEnginesRequest {
   fen: string;
@@ -56,6 +59,10 @@ export interface EngineWsSocketLike {
 
 export interface EngineWsClientOptions {
   debounceMs?: number;
+  reconnectBaseMs?: number;
+  reconnectMaxMs?: number;
+  reconnectJitter?: number;
+  random?: () => number;
   createSocket?: (url: string) => EngineWsSocketLike;
 }
 
@@ -67,18 +74,109 @@ type ErrorListener = (msg: EngineErrorMessage) => void;
 const WS_CONNECTING = 0;
 const WS_OPEN = 1;
 
+function scheduleRaf(cb: () => void): number | null {
+  if (typeof globalThis.requestAnimationFrame === 'function') {
+    return globalThis.requestAnimationFrame(cb);
+  }
+  return null;
+}
+
+function cancelRaf(id: number): void {
+  if (typeof globalThis.cancelAnimationFrame === 'function') {
+    globalThis.cancelAnimationFrame(id);
+  }
+}
+
+function isSameWdl(a?: [number, number, number], b?: [number, number, number]): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
+
+function isSameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function isSameMultiPvLine(a: MultiPVLine, b: MultiPVLine): boolean {
+  if (a === b) return true;
+  if (
+    a.multipv !== b.multipv ||
+    a.depth !== b.depth ||
+    a.scoreCp !== b.scoreCp ||
+    a.scoreMate !== b.scoreMate ||
+    a.nodes !== b.nodes ||
+    Math.round((a.nps ?? 0) / 1000) !== Math.round((b.nps ?? 0) / 1000)
+  ) {
+    return false;
+  }
+  return (
+    isSameWdl(a.wdl, b.wdl) && isSameStringArray(a.pvUci, b.pvUci) && isSameStringArray(a.pvSan, b.pvSan)
+  );
+}
+
+function isSameEvalPayload(prev: EngineEvalMessage | undefined, next: EngineEvalMessage): boolean {
+  if (!prev) return false;
+  if (prev.engine !== next.engine || prev.requestId !== next.requestId || prev.done !== next.done) {
+    return false;
+  }
+  const a = prev.data;
+  const b = next.data;
+  if (a === b) return true;
+  if (
+    a.fen !== b.fen ||
+    a.depth !== b.depth ||
+    a.bestMoveUci !== b.bestMoveUci ||
+    a.engineName !== b.engineName ||
+    a.nodes !== b.nodes ||
+    Math.round((a.nps ?? 0) / 1000) !== Math.round((b.nps ?? 0) / 1000) ||
+    a.lines.length !== b.lines.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.lines.length; i++) {
+    if (!isSameMultiPvLine(a.lines[i], b.lines[i])) return false;
+  }
+  return true;
+}
+
+function isSameStatusMessage(prev: EngineStatusMessage | undefined, next: EngineStatusMessage): boolean {
+  return Boolean(
+    prev && prev.engine === next.engine && prev.state === next.state && prev.detail === next.detail
+  );
+}
+
+function makeMaiaKey(reqId: string, pred: MaiaPrediction): string {
+  const top = pred.candidates[0];
+  return `${reqId}|${pred.fen}|${pred.elo}|${pred.variant}|${pred.bestMoveUci}|${pred.winProbability}|${pred.candidates.length}|${top?.uci ?? ''}:${top?.probability ?? 0}`;
+}
+
 export class TripleEngineWsClient {
   private ws: WebSocket | EngineWsSocketLike | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
   private analyzeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private rafId: number | null = null;
   private seq = 0;
   private activeRequestId = '';
   private pendingAnalyzePayload: string | null = null;
   private serverSearchActive = false;
+  private stopped = false;
+  private stoppedLanes = new Set<EngineLane>();
   private pendingEvalByLane = new Map<EngineLane, EngineEvalMessage>();
+  private lastDispatchedEvalByLane = new Map<EngineLane, EngineEvalMessage>();
+  private lastDispatchedStatusByEngine = new Map<EngineStatusMessage['engine'], EngineStatusMessage>();
+  private lastDispatchedMaiaKey = '';
 
   private readonly defaultDebounceMs: number;
+  private readonly reconnectBaseMs: number;
+  private readonly reconnectMaxMs: number;
+  private readonly reconnectJitter: number;
+  private readonly randomFn: () => number;
   private readonly socketFactory?: (url: string) => EngineWsSocketLike;
 
   private evalListeners = new Set<EvalListener>();
@@ -88,7 +186,35 @@ export class TripleEngineWsClient {
 
   constructor(opts?: EngineWsClientOptions) {
     this.defaultDebounceMs = opts?.debounceMs ?? ENGINE_ANALYZE_DEBOUNCE_MS;
+    this.reconnectBaseMs = Math.max(50, opts?.reconnectBaseMs ?? ENGINE_RECONNECT_BASE_MS);
+    this.reconnectMaxMs = Math.max(this.reconnectBaseMs, opts?.reconnectMaxMs ?? ENGINE_RECONNECT_MAX_MS);
+    this.reconnectJitter = Math.max(0, Math.min(0.9, opts?.reconnectJitter ?? ENGINE_RECONNECT_JITTER));
+    this.randomFn = opts?.random ?? Math.random;
     this.socketFactory = opts?.createSocket;
+  }
+
+  private hasActiveListeners(): boolean {
+    return (
+      this.evalListeners.size > 0 ||
+      this.maiaListeners.size > 0 ||
+      this.statusListeners.size > 0 ||
+      this.errorListeners.size > 0
+    );
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private nextReconnectDelayMs(): number {
+    const exp = Math.min(this.reconnectMaxMs, this.reconnectBaseMs * 2 ** this.reconnectAttempt);
+    this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 10);
+    const jitterFactor = 1 + (this.randomFn() * 2 - 1) * this.reconnectJitter;
+    const jittered = Math.round(exp * jitterFactor);
+    return Math.min(this.reconnectMaxMs, Math.max(100, jittered));
   }
 
   private clearAnalyzeDebounce(): void {
@@ -99,29 +225,37 @@ export class TripleEngineWsClient {
   }
 
   private dispatchEval(payload: EngineEvalMessage): void {
+    if (this.stopped || this.stoppedLanes.has(payload.engine)) return;
     if (payload.requestId && this.activeRequestId && payload.requestId !== this.activeRequestId) {
       return;
     }
+    const prev = this.lastDispatchedEvalByLane.get(payload.engine);
+    if (isSameEvalPayload(prev, payload)) {
+      return;
+    }
+    this.lastDispatchedEvalByLane.set(payload.engine, payload);
     for (const cb of this.evalListeners) cb(payload);
   }
 
   private cancelPendingFrames(lane?: EngineLane): void {
     if (lane) {
       this.pendingEvalByLane.delete(lane);
-      if (this.pendingEvalByLane.size === 0 && this.rafId !== null && typeof window !== 'undefined') {
-        window.cancelAnimationFrame(this.rafId);
+      if (this.pendingEvalByLane.size === 0 && this.rafId !== null) {
+        cancelRaf(this.rafId);
         this.rafId = null;
       }
       return;
     }
     this.pendingEvalByLane.clear();
-    if (this.rafId !== null && typeof window !== 'undefined') {
-      window.cancelAnimationFrame(this.rafId);
+    if (this.rafId !== null) {
+      cancelRaf(this.rafId);
       this.rafId = null;
     }
   }
 
   private scheduleEvalFrame(payload: EngineEvalMessage): void {
+    if (this.stopped || this.stoppedLanes.has(payload.engine)) return;
+
     // Final depth / bestmove ALWAYS flushes immediately so status='idle' stays ordered
     // and the final line never lags behind or gets overwritten by an earlier pending frame.
     if (payload.done) {
@@ -130,15 +264,18 @@ export class TripleEngineWsClient {
       return;
     }
 
-    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
-      this.dispatchEval(payload);
+    // Skip scheduling a wasted rAF callback when this lane's payload is identical to last dispatch
+    if (
+      !this.pendingEvalByLane.has(payload.engine) &&
+      isSameEvalPayload(this.lastDispatchedEvalByLane.get(payload.engine), payload)
+    ) {
       return;
     }
 
     this.pendingEvalByLane.set(payload.engine, payload);
     if (this.rafId !== null) return;
 
-    this.rafId = window.requestAnimationFrame(() => {
+    const scheduled = scheduleRaf(() => {
       this.rafId = null;
       if (this.pendingEvalByLane.size === 0) return;
       const batch = [...this.pendingEvalByLane.values()];
@@ -147,6 +284,17 @@ export class TripleEngineWsClient {
         this.dispatchEval(item);
       }
     });
+
+    if (scheduled === null) {
+      // Non-browser environment without rAF: flush synchronously
+      const batch = [...this.pendingEvalByLane.values()];
+      this.pendingEvalByLane.clear();
+      for (const item of batch) {
+        this.dispatchEval(item);
+      }
+      return;
+    }
+    this.rafId = scheduled;
   }
 
   private connect(): void {
@@ -154,6 +302,8 @@ export class TripleEngineWsClient {
     if (this.ws && (this.ws.readyState === WS_OPEN || this.ws.readyState === WS_CONNECTING)) {
       return;
     }
+
+    this.clearReconnectTimer();
 
     const url =
       typeof window !== 'undefined'
@@ -165,21 +315,27 @@ export class TripleEngineWsClient {
     this.ws = socket;
 
     socket.onopen = () => {
-      if (this.pendingAnalyzePayload && this.analyzeDebounceTimer === null) {
+      if (this.ws !== socket) return;
+      this.reconnectAttempt = 0;
+      this.clearReconnectTimer();
+      if (this.pendingAnalyzePayload && this.analyzeDebounceTimer === null && !this.stopped) {
         this.serverSearchActive = true;
         socket.send(this.pendingAnalyzePayload);
       }
     };
 
     socket.onmessage = (event: { data: unknown }) => {
+      if (this.ws !== socket) return;
       try {
         const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
         const type = msg.type;
 
         if (type === 'eval' && msg.data) {
+          if (this.stopped) return;
           const reqId = typeof msg.requestId === 'string' ? msg.requestId : this.activeRequestId;
           if (reqId && this.activeRequestId && reqId !== this.activeRequestId) return;
           const lane: EngineLane = msg.engine === 'lc0' ? 'lc0' : 'stockfish';
+          if (this.stoppedLanes.has(lane)) return;
           const payload: EngineEvalMessage = {
             engine: lane,
             requestId: reqId,
@@ -191,9 +347,14 @@ export class TripleEngineWsClient {
         }
 
         if (type === 'maia' && msg.data) {
+          if (this.stopped) return;
           const reqId = typeof msg.requestId === 'string' ? msg.requestId : this.activeRequestId;
           if (reqId && this.activeRequestId && reqId !== this.activeRequestId) return;
-          for (const cb of this.maiaListeners) cb(msg.data as MaiaPrediction, reqId);
+          const pred = msg.data as MaiaPrediction;
+          const maiaKey = makeMaiaKey(reqId, pred);
+          if (maiaKey === this.lastDispatchedMaiaKey) return;
+          this.lastDispatchedMaiaKey = maiaKey;
+          for (const cb of this.maiaListeners) cb(pred, reqId);
           return;
         }
 
@@ -203,6 +364,10 @@ export class TripleEngineWsClient {
             state: (msg.state as EngineStatusState) ?? 'idle',
             detail: typeof msg.detail === 'string' ? msg.detail : undefined,
           };
+          if (isSameStatusMessage(this.lastDispatchedStatusByEngine.get(statusMsg.engine), statusMsg)) {
+            return;
+          }
+          this.lastDispatchedStatusByEngine.set(statusMsg.engine, statusMsg);
           for (const cb of this.statusListeners) cb(statusMsg);
           return;
         }
@@ -221,20 +386,28 @@ export class TripleEngineWsClient {
     };
 
     socket.onclose = () => {
+      if (this.ws !== socket) return;
       this.ws = null;
       this.serverSearchActive = false;
       this.cancelPendingFrames();
-      if (this.evalListeners.size > 0 || this.maiaListeners.size > 0) {
-        if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer);
+      this.lastDispatchedEvalByLane.clear();
+      this.lastDispatchedStatusByEngine.clear();
+      this.lastDispatchedMaiaKey = '';
+
+      if (this.hasActiveListeners()) {
+        const delayMs = this.nextReconnectDelayMs();
+        this.clearReconnectTimer();
         this.reconnectTimer = setTimeout(() => {
           this.reconnectTimer = null;
-          this.connect();
-        }, 1200);
+          if (this.hasActiveListeners()) {
+            this.connect();
+          }
+        }, delayMs);
       }
     };
 
     socket.onerror = () => {
-      // onclose handles reconnect
+      // onclose handles jittered exponential reconnect
     };
   }
 
@@ -255,7 +428,11 @@ export class TripleEngineWsClient {
   analyze(req: AnalyzeEnginesRequest, opts?: AnalyzeDispatchOptions): string {
     const requestId = `req-${++this.seq}`;
     this.activeRequestId = requestId;
+    this.stopped = false;
+    this.stoppedLanes.clear();
     this.cancelPendingFrames();
+    this.lastDispatchedEvalByLane.clear();
+    this.lastDispatchedMaiaKey = '';
     this.clearAnalyzeDebounce();
 
     const payload = JSON.stringify({
@@ -289,7 +466,7 @@ export class TripleEngineWsClient {
 
     this.analyzeDebounceTimer = setTimeout(() => {
       this.analyzeDebounceTimer = null;
-      if (this.activeRequestId !== requestId || !this.pendingAnalyzePayload) return;
+      if (this.stopped || this.activeRequestId !== requestId || !this.pendingAnalyzePayload) return;
       if (this.sendRaw(this.pendingAnalyzePayload)) {
         this.serverSearchActive = true;
       }
@@ -300,12 +477,18 @@ export class TripleEngineWsClient {
 
   stop(engine: 'stockfish' | 'lc0' | 'all' = 'all'): void {
     if (engine === 'all') {
+      this.stopped = true;
+      this.stoppedLanes.clear();
       this.clearAnalyzeDebounce();
       this.pendingAnalyzePayload = null;
       this.serverSearchActive = false;
       this.cancelPendingFrames();
+      this.lastDispatchedEvalByLane.clear();
+      this.lastDispatchedMaiaKey = '';
     } else {
+      this.stoppedLanes.add(engine);
       this.cancelPendingFrames(engine);
+      this.lastDispatchedEvalByLane.delete(engine);
     }
     this.sendRaw(JSON.stringify({ type: 'stop', engine }));
   }
@@ -318,6 +501,9 @@ export class TripleEngineWsClient {
       if (this.evalListeners.size === 0) {
         this.cancelPendingFrames();
       }
+      if (!this.hasActiveListeners()) {
+        this.clearReconnectTimer();
+      }
     };
   }
 
@@ -326,6 +512,9 @@ export class TripleEngineWsClient {
     this.connect();
     return () => {
       this.maiaListeners.delete(cb);
+      if (!this.hasActiveListeners()) {
+        this.clearReconnectTimer();
+      }
     };
   }
 
@@ -334,6 +523,9 @@ export class TripleEngineWsClient {
     this.connect();
     return () => {
       this.statusListeners.delete(cb);
+      if (!this.hasActiveListeners()) {
+        this.clearReconnectTimer();
+      }
     };
   }
 
@@ -342,6 +534,9 @@ export class TripleEngineWsClient {
     this.connect();
     return () => {
       this.errorListeners.delete(cb);
+      if (!this.hasActiveListeners()) {
+        this.clearReconnectTimer();
+      }
     };
   }
 }

@@ -1,34 +1,101 @@
 <!doctype html>
-<html lang="en" data-theme="obsidian" data-scheme="dark">
+<html lang="en" data-theme="obsidian" data-scheme="dark" data-nav-style="style-4">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="DevandChess — Local-first chess studio with Stockfish 19, Lc0 DirectML, Maia-3, offline puzzles, opening repertoire &amp; live broadcasts."
+    />
     <meta name="color-scheme" content="dark" />
-    <link rel="icon" type="image/png" href="/brand/favicon-64.png" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbf9fc" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/brand/favicon-64.png" />
     <link rel="apple-touch-icon" href="/brand/devandchess-logo.png" />
     <script>
       (function () {
+        var root = document.documentElement;
+        var themes = {
+          graphite: ['#fcf8f8', '#141313'],
+          obsidian: ['#fbf9fc', '#000000'],
+          crimson: ['#fff8f7', '#1e0f0e'],
+          amber: ['#fff8f5', '#1b110a'],
+          mint: ['#f1fded', '#0c160d'],
+          cobalt: ['#faf8ff', '#10131c'],
+          indigo: ['#fbf8ff', '#12131c'],
+          violet: ['#fef7ff', '#15121d'],
+          orchid: ['#fff7fa', '#1a101b'],
+          blush: ['#FFF9FB', '#1D171C'],
+          slate: ['#fbf9fc', '#131316'],
+          emerald: ['#f4fcf0', '#0e150f'],
+          tangerine: ['#FFF9F0', '#1A1A1A'],
+          glacier: ['#f6faff', '#0f1418'],
+          sapphire: ['#faf8ff', '#10131c'],
+          aurora: ['#f8fcff', '#01121a'],
+          mocha: ['#FAF5F0', '#211A15'],
+          clover: ['#F0FAF5', '#0A120D'],
+          forest: ['#f9faf3', '#111410'],
+        };
+        var navs = {
+          'style-1': 1,
+          'style-2': 1,
+          'style-3': 1,
+          'style-4': 1,
+          'style-5': 1,
+          'style-6': 1,
+          'style-7': 1,
+        };
         try {
           var savedLang = localStorage.getItem('devandchess-lang');
           if (savedLang === 'es' || savedLang === 'en') {
-            document.documentElement.lang = savedLang === 'es' ? 'es-MX' : 'en';
+            root.lang = savedLang === 'es' ? 'es-MX' : 'en';
           }
           var raw =
             localStorage.getItem('escaque-devand-theme') ||
             localStorage.getItem('devandchess-theme');
           var parsed = raw && raw[0] === '{' ? JSON.parse(raw) : { theme: raw };
           var legacy = localStorage.getItem('escaque-ui-theme');
-          var theme = (parsed && parsed.theme) || 'obsidian';
+          var rawTheme = parsed && typeof parsed.theme === 'string' ? parsed.theme : '';
+          var theme = Object.prototype.hasOwnProperty.call(themes, rawTheme)
+            ? rawTheme
+            : 'obsidian';
+          var rawScheme = parsed && typeof parsed.scheme === 'string' ? parsed.scheme : '';
           var scheme =
-            (parsed && parsed.scheme) ||
-            (legacy === 'light' || legacy === 'dark' ? legacy : 'dark');
-          document.documentElement.dataset.theme = theme;
-          document.documentElement.dataset.scheme = scheme;
-          var meta = document.querySelector('meta[name="color-scheme"]');
-          if (meta) meta.setAttribute('content', scheme === 'system' ? 'light dark' : scheme);
+            rawScheme === 'light' || rawScheme === 'dark' || rawScheme === 'system'
+              ? rawScheme
+              : legacy === 'light' || legacy === 'dark'
+                ? legacy
+                : 'dark';
+          var rawNav = localStorage.getItem('escaque-devand-nav') || '';
+          var navStyle = Object.prototype.hasOwnProperty.call(navs, rawNav) ? rawNav : 'style-4';
+          var rawScale = Number(localStorage.getItem('escaque-devand-motion-scale'));
+          var motionScale =
+            Number.isFinite(rawScale) && rawScale > 0 && rawScale <= 4
+              ? Math.max(0.5, rawScale)
+              : 1;
+
+          root.dataset.theme = theme;
+          root.dataset.scheme = scheme;
+          root.dataset.navStyle = navStyle;
+          root.style.setProperty('--motion-scale', String(motionScale));
+
+          var csMeta = document.querySelector('meta[name="color-scheme"]');
+          if (csMeta) csMeta.setAttribute('content', scheme === 'system' ? 'light dark' : scheme);
+
+          var bgPair = themes[theme] || themes.obsidian;
+          var lightMeta = document.querySelector(
+            'meta[name="theme-color"][media="(prefers-color-scheme: light)"]'
+          );
+          var darkMeta = document.querySelector(
+            'meta[name="theme-color"][media="(prefers-color-scheme: dark)"]'
+          );
+          if (lightMeta) lightMeta.setAttribute('content', scheme === 'dark' ? bgPair[1] : bgPair[0]);
+          if (darkMeta) darkMeta.setAttribute('content', scheme === 'light' ? bgPair[0] : bgPair[1]);
         } catch (_) {
-          document.documentElement.dataset.theme = 'obsidian';
-          document.documentElement.dataset.scheme = 'dark';
+          root.dataset.theme = 'obsidian';
+          root.dataset.scheme = 'dark';
+          root.dataset.navStyle = 'style-4';
+          root.style.setProperty('--motion-scale', '1');
         }
       })();
     </script>
@@ -39,7 +106,7 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..600&family=Geist+Mono:wght@400;500;600&family=Inter+Tight:wght@400;500;600;700&display=swap"
       media="print"
-      onload="this.media='all'"
+      onload="this.onload=null;this.media='all'"
     />
     <noscript>
       <link

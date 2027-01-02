@@ -1,6 +1,18 @@
 import { formatSan, type GameReviewReport, MOVE_CLASS_META, type MoveClassification } from '@escaque/shared';
-import { CheckCircle2, Eye, Lightbulb, Play, PlusCircle, RotateCcw, SkipForward, X } from 'lucide-solid';
-import { createEffect, createMemo, createSignal, Show } from 'solid-js';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  Lightbulb,
+  Play,
+  PlusCircle,
+  RotateCcw,
+  SkipForward,
+  Trophy,
+  X,
+} from 'lucide-solid';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { EvalGraph } from '../../components/charts/EvalGraph';
 import {
   DuAsyncButton,
@@ -25,6 +37,40 @@ const MOVE_CLASS_LABEL_EN: Record<MoveClassification, string> = {
   mistake: 'Mistake',
   blunder: 'Blunder',
 };
+
+const CLASS_COLOR_VAR: Record<MoveClassification, string> = {
+  book: 'var(--md-sys-color-outline)',
+  brilliant: 'var(--nag-brilliant)',
+  best: 'var(--nag-good)',
+  excellent: 'var(--nag-good)',
+  good: 'var(--nag-good)',
+  inaccuracy: 'var(--nag-dubious)',
+  mistake: 'var(--nag-mistake)',
+  blunder: 'var(--nag-blunder)',
+};
+
+const BREAKDOWN_PILLS: ReadonlyArray<{
+  key: 'brilliant' | 'best' | 'inaccuracy' | 'mistake' | 'blunder';
+  symbol: string;
+  colorVar: string;
+}> = [
+  { key: 'brilliant', symbol: '!!', colorVar: 'var(--nag-brilliant)' },
+  { key: 'best', symbol: '★', colorVar: 'var(--nag-good)' },
+  { key: 'inaccuracy', symbol: '?!', colorVar: 'var(--nag-dubious)' },
+  { key: 'mistake', symbol: '?', colorVar: 'var(--nag-mistake)' },
+  { key: 'blunder', symbol: '??', colorVar: 'var(--nag-blunder)' },
+];
+
+function accuracyBarColor(accuracy: number): string {
+  if (accuracy >= 85) return 'var(--nag-good)';
+  if (accuracy >= 70) return 'var(--nag-interesting)';
+  if (accuracy >= 55) return 'var(--nag-dubious)';
+  return 'var(--nag-blunder)';
+}
+
+function classLabelLocalized(cls: MoveClassification): string {
+  return lang() === 'es' ? MOVE_CLASS_META[cls].labelEs : MOVE_CLASS_LABEL_EN[cls];
+}
 
 export interface MistakeDrillState {
   items: GameReviewReport['moves'];
@@ -97,10 +143,32 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
     });
   });
 
+  const hasDrillableMistakes = createMemo(() => {
+    const rev = props.review;
+    if (!rev) return false;
+    return rev.moves.some(
+      (m) =>
+        (m.isCritical ||
+          m.classification === 'blunder' ||
+          m.classification === 'mistake' ||
+          m.classification === 'inaccuracy') &&
+        Boolean(m.bestMoveUci)
+    );
+  });
+
   const activeDrillMove = () => {
     const drill = props.mistakeDrill;
     if (!drill || drill.status === 'complete') return null;
     return drill.items[drill.index] ?? null;
+  };
+
+  const jumpToClassification = (color: 'w' | 'b', cls: MoveClassification) => {
+    const rev = props.review;
+    if (!rev) return;
+    const matches = rev.moves.filter((m) => m.color === color && m.classification === cls);
+    if (matches.length === 0) return;
+    const next = matches.find((m) => m.ply > props.currentPly) ?? matches[0];
+    props.onSelectPly(next.ply);
   };
 
   const sendErrorToFsrs = async (m: GameReviewReport['moves'][number]): Promise<boolean> => {
@@ -131,6 +199,102 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
     }
   };
 
+  const renderAccuracyCard = (side: 'w' | 'b', rev: () => GameReviewReport) => {
+    const isWhite = side === 'w';
+    const sideLabel = () => (isWhite ? tr('White', 'Blancas') : tr('Black', 'Negras'));
+    const accuracy = () => (isWhite ? rev().accuracyWhite : rev().accuracyBlack);
+    const acpl = () => (isWhite ? rev().acplWhite : rev().acplBlack);
+    const summary = () => (isWhite ? rev().summaryWhite : rev().summaryBlack);
+    const clampedPct = () => Math.max(0, Math.min(100, accuracy()));
+    const visiblePills = () => BREAKDOWN_PILLS.filter((item) => summary()[item.key] > 0);
+
+    return (
+      <div class="dc-row-card space-y-1.5" style={{ padding: '9px 10px' }}>
+        <div class="flex items-center justify-between gap-1.5">
+          <span class="flex min-w-0 items-center gap-1.5">
+            <span
+              class="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+              style={{
+                background: isWhite ? 'light-dark(#ffffff, #eceae2)' : 'light-dark(#242730, #12141a)',
+                'box-shadow': isWhite
+                  ? '0 0 0 1px rgba(0, 0, 0, 0.22) inset'
+                  : '0 0 0 1px rgba(255, 255, 255, 0.22) inset',
+              }}
+              aria-hidden="true"
+            />
+            <span class="truncate text-[11.5px] font-semibold on-surface-variant-text">{sideLabel()}</span>
+          </span>
+          <span class="shrink-0 text-[10.5px] outline-text tabular-nums">
+            <DuRollingNumber value={acpl()} prefix="ACPL " />
+          </span>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="text-[20px] font-semibold leading-none tracking-tight on-surface-text tabular-nums">
+            <DuRollingNumber value={accuracy()} suffix="%" />
+          </div>
+
+          <div
+            role="progressbar"
+            aria-label={tr(`${sideLabel()} accuracy`, `Precisión de ${sideLabel()}`)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(clampedPct())}
+            class="h-[5px] w-full overflow-hidden rounded-full"
+            style={{ background: 'color-mix(in oklab, var(--md-sys-color-on-surface) 11%, transparent)' }}
+          >
+            <div
+              class="h-full w-full origin-left rounded-full"
+              style={{
+                background: accuracyBarColor(clampedPct()),
+                transform: `scaleX(${(clampedPct() / 100).toFixed(4)})`,
+                transition:
+                  'transform calc(260ms * var(--motion-scale, 1)) var(--ease-crisp), background-color 180ms ease',
+              }}
+            />
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1 pt-0.5">
+          <Show
+            when={visiblePills().length > 0}
+            fallback={
+              <span class="text-[10.5px] outline-text">{tr('No mistakes recorded', 'Sin errores')}</span>
+            }
+          >
+            <For each={visiblePills()}>
+              {(item) => {
+                const count = () => summary()[item.key];
+                const label = () => classLabelLocalized(item.key);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => jumpToClassification(side, item.key)}
+                    title={`${count()} ${label()}`}
+                    aria-label={tr(
+                      `${sideLabel()}: ${count()} ${label()} — jump to move`,
+                      `${sideLabel()}: ${count()} ${label()} — ir a jugada`
+                    )}
+                    class="inline-flex h-[19px] cursor-pointer items-center gap-0.5 rounded-[5px] border-0 px-1.5 text-[10.5px] font-semibold leading-none tabular-nums transition-transform duration-150 hover:scale-[1.03] active:scale-[0.96]"
+                    style={{
+                      'font-family': 'var(--app-mono-font)',
+                      color: item.colorVar,
+                      background: `color-mix(in oklab, ${item.colorVar} 13%, var(--bg-surface))`,
+                      'box-shadow': `0 0 0 1px color-mix(in oklab, ${item.colorVar} 28%, transparent) inset`,
+                    }}
+                  >
+                    <span aria-hidden="true">{item.symbol}</span>
+                    <span>{count()}</span>
+                  </button>
+                );
+              }}
+            </For>
+          </Show>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div class="dc-view-enter pt-2" style={{ 'border-block-start': '1px solid var(--border-subtle)' }}>
       <Show
@@ -152,48 +316,12 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
               fallback={
                 <>
                   <div class="grid grid-cols-2 gap-2">
-                    <div class="dc-row-card space-y-1" style={{ padding: '8px 10px' }}>
-                      <span class="label-small outline-text">{tr('White', 'Blancas')}</span>
-                      <div class="title-medium on-surface-text tabular-nums">
-                        <DuRollingNumber value={rev().accuracyWhite} suffix="%" />
-                      </div>
-                      <div class="flex flex-wrap items-center gap-1 body-small outline-text tabular-nums">
-                        <DuRollingNumber value={rev().acplWhite} prefix="ACPL " />
-                        <Show when={rev().summaryWhite.blunder > 0}>
-                          <DuBadge tone="danger" size="xs" mono>
-                            {rev().summaryWhite.blunder}??
-                          </DuBadge>
-                        </Show>
-                        <Show when={rev().summaryWhite.mistake > 0}>
-                          <DuBadge tone="warning" size="xs" mono>
-                            {rev().summaryWhite.mistake}?
-                          </DuBadge>
-                        </Show>
-                      </div>
-                    </div>
-                    <div class="dc-row-card space-y-1" style={{ padding: '8px 10px' }}>
-                      <span class="label-small outline-text">{tr('Black', 'Negras')}</span>
-                      <div class="title-medium on-surface-text tabular-nums">
-                        <DuRollingNumber value={rev().accuracyBlack} suffix="%" />
-                      </div>
-                      <div class="flex flex-wrap items-center gap-1 body-small outline-text tabular-nums">
-                        <DuRollingNumber value={rev().acplBlack} prefix="ACPL " />
-                        <Show when={rev().summaryBlack.blunder > 0}>
-                          <DuBadge tone="danger" size="xs" mono>
-                            {rev().summaryBlack.blunder}??
-                          </DuBadge>
-                        </Show>
-                        <Show when={rev().summaryBlack.mistake > 0}>
-                          <DuBadge tone="warning" size="xs" mono>
-                            {rev().summaryBlack.mistake}?
-                          </DuBadge>
-                        </Show>
-                      </div>
-                    </div>
+                    {renderAccuracyCard('w', rev)}
+                    {renderAccuracyCard('b', rev)}
                   </div>
 
                   {/* 1-Click Learn From Your Mistakes Launch Bar */}
-                  <Show when={rev().moves.some((m) => m.isCritical && m.bestMoveUci)}>
+                  <Show when={hasDrillableMistakes()}>
                     <div
                       class="dc-row-card flex flex-wrap items-center justify-between gap-2"
                       style={{ padding: '8px 10px' }}
@@ -235,241 +363,522 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                   />
 
                   <Show when={currentReviewed()?.isCritical ? currentReviewed() : null}>
-                    {(crit) => (
-                      <div class="du-banner" data-tone="error">
-                        <div class="flex-1 body-small">
-                          <strong>
-                            {lang() === 'es'
-                              ? MOVE_CLASS_META[crit().classification].labelEs
-                              : MOVE_CLASS_LABEL_EN[crit().classification]}
-                            :
-                          </strong>{' '}
-                          {tr('Played', 'Jugado')}{' '}
-                          <span style={{ 'font-family': 'var(--app-mono-font)' }}>
-                            {formatSan(crit().san, props.notation)}
-                          </span>{' '}
-                          · {tr('Best', 'Mejor')}{' '}
-                          <strong style={{ 'font-family': 'var(--app-mono-font)' }}>
-                            {formatSan(crit().bestMoveSan ?? '', props.notation)}
-                          </strong>
+                    {(crit) => {
+                      const toneColor = () => CLASS_COLOR_VAR[crit().classification];
+                      const symbol = () => MOVE_CLASS_META[crit().classification].symbol;
+                      return (
+                        <div
+                          class="flex items-center justify-between gap-2 rounded-[10px] px-2.5 py-2"
+                          style={{
+                            background: `color-mix(in oklab, ${toneColor()} 12%, var(--bg-elevated))`,
+                            'box-shadow': `0 0 0 1px color-mix(in oklab, ${toneColor()} 30%, transparent) inset`,
+                          }}
+                        >
+                          <div class="min-w-0 flex-1 body-small on-surface-text">
+                            <span
+                              class="mr-1.5 inline-flex items-center rounded-[5px] px-1.5 py-[1px] text-[10.5px] font-bold leading-tight"
+                              style={{
+                                'font-family': 'var(--app-mono-font)',
+                                color: toneColor(),
+                                background: `color-mix(in oklab, ${toneColor()} 16%, var(--bg-surface))`,
+                              }}
+                            >
+                              {symbol()}
+                            </span>
+                            <strong>{classLabelLocalized(crit().classification)}:</strong>{' '}
+                            {tr('Played', 'Jugado')}{' '}
+                            <span style={{ 'font-family': 'var(--app-mono-font)' }}>
+                              {formatSan(crit().san, props.notation)}
+                            </span>{' '}
+                            · {tr('Best', 'Mejor')}{' '}
+                            <strong style={{ 'font-family': 'var(--app-mono-font)' }}>
+                              {formatSan(crit().bestMoveSan ?? '', props.notation)}
+                            </strong>
+                          </div>
+                          <DuAsyncButton
+                            compact
+                            label={tr('To FSRS', 'A FSRS')}
+                            loadingLabel={tr('Saving…', 'Guardando…')}
+                            successLabel={tr('Added', 'Añadido')}
+                            icon={() => <PlusCircle class="h-3.5 w-3.5" aria-hidden="true" />}
+                            onAction={() => sendErrorToFsrs(crit())}
+                            class="style-7 slim rounded primary-container on-primary-container-text shrink-0"
+                          />
                         </div>
-                        <DuAsyncButton
-                          compact
-                          label={tr('To FSRS', 'A FSRS')}
-                          loadingLabel={tr('Saving…', 'Guardando…')}
-                          successLabel={tr('Added', 'Añadido')}
-                          icon={() => <PlusCircle class="h-3.5 w-3.5" aria-hidden="true" />}
-                          onAction={() => sendErrorToFsrs(crit())}
-                          class="style-7 slim rounded primary-container on-primary-container-text shrink-0"
-                        />
-                      </div>
-                    )}
+                      );
+                    }}
                   </Show>
                 </>
               }
             >
-              {(drill) => (
-                <div
-                  ref={drillCardEl}
-                  class="dc-row-card dc-view-enter space-y-2.5"
-                  style={{
-                    padding: '10px 12px',
-                    'box-shadow': '0 0 0 1px var(--dc-active-border) inset',
-                  }}
-                >
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-1.5 min-w-0">
-                      <span class="label-large on-surface-text tabular-nums truncate">
-                        <Show
-                          when={drill().status !== 'complete'}
-                          fallback={tr('Mistake Drill Complete', 'Práctica de errores completada')}
-                        >
-                          {tr(
-                            `Mistake ${drill().index + 1}/${drill().items.length}`,
-                            `Error ${drill().index + 1}/${drill().items.length}`
-                          )}
-                        </Show>
-                      </span>
-                      <Show when={drill().status === 'solved'}>
-                        <DuBadge tone="success" size="xs" dot>
-                          {tr('Solved', 'Resuelto')}
-                        </DuBadge>
-                      </Show>
-                      <Show when={drill().status === 'wrong'}>
-                        <DuBadge tone="warning" size="xs" dot>
-                          {tr('Retry', 'Reintenta')}
-                        </DuBadge>
-                      </Show>
-                    </div>
-                    <DuTooltip text={tr('Exit mistake drill', 'Salir de práctica de errores')}>
-                      {(hintId) => (
-                        <button
-                          type="button"
-                          {...({ interestfor: hintId } as Record<string, string>)}
-                          onClick={props.onExitMistakeDrill}
-                          class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
-                          aria-label={tr('Exit mistake drill', 'Salir de práctica de errores')}
-                        >
-                          <X class="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                    </DuTooltip>
-                  </div>
+              {(drill) => {
+                const totalItems = () => Math.max(1, drill().items.length);
+                const currentStep = () =>
+                  drill().status === 'complete' ? totalItems() : Math.min(totalItems(), drill().index + 1);
+                const progressScale = () => Math.max(0, Math.min(1, currentStep() / totalItems()));
+                const solvedRatio = () => Math.max(0, Math.min(1, drill().solvedCount / totalItems()));
+                const solvedPct = () => Math.round(solvedRatio() * 100);
 
-                  <Show
-                    when={drill().status !== 'complete' && activeDrillMove()}
-                    fallback={
-                      <div class="space-y-2">
-                        <div class="flex items-center gap-2 text-[12.5px] font-medium text-[var(--text-primary)]">
-                          <CheckCircle2
-                            class="h-4 w-4 shrink-0"
-                            style={{ color: 'var(--state-good)' }}
-                            aria-hidden="true"
-                          />
-                          <span class="tabular-nums">
-                            {tr('Solved', 'Resolviste')}{' '}
-                            <strong>
-                              <DuRollingNumber value={drill().solvedCount} />/{drill().items.length}
-                            </strong>{' '}
-                            {tr('critical moments.', 'momentos críticos.')}
+                const cardRingShadow = () => {
+                  switch (drill().status) {
+                    case 'wrong':
+                      return '0 0 0 1.5px color-mix(in oklab, var(--state-warn) 52%, transparent) inset';
+                    case 'solved':
+                    case 'complete':
+                      return '0 0 0 1.5px color-mix(in oklab, var(--state-good) 50%, transparent) inset';
+                    case 'revealed':
+                      return '0 0 0 1px var(--border-strong) inset';
+                    default:
+                      return '0 0 0 1px var(--dc-active-border) inset';
+                  }
+                };
+
+                const progressColor = () => {
+                  switch (drill().status) {
+                    case 'wrong':
+                      return 'var(--state-warn)';
+                    case 'solved':
+                    case 'complete':
+                      return 'var(--state-good)';
+                    case 'revealed':
+                      return 'var(--md-sys-color-outline)';
+                    default:
+                      return 'var(--md-sys-color-primary)';
+                  }
+                };
+
+                return (
+                  <div
+                    ref={drillCardEl}
+                    class="dc-row-card dc-view-enter space-y-2.5"
+                    style={{
+                      padding: '10px 12px',
+                      'box-shadow': cardRingShadow(),
+                      transition: 'box-shadow 180ms var(--ease-crisp), background-color 180ms ease',
+                    }}
+                  >
+                    {/* Header + Status Badge + Exit Control */}
+                    <div class="space-y-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <div class="flex min-w-0 items-center gap-1.5">
+                          <Show when={drill().status !== 'complete' && activeDrillMove()}>
+                            {(mv) => (
+                              <span
+                                class="h-2.5 w-2.5 shrink-0 rounded-[3px]"
+                                style={{
+                                  background:
+                                    mv().color === 'w'
+                                      ? 'light-dark(#ffffff, #eceae2)'
+                                      : 'light-dark(#242730, #12141a)',
+                                  'box-shadow':
+                                    mv().color === 'w'
+                                      ? '0 0 0 1px rgba(0, 0, 0, 0.22) inset'
+                                      : '0 0 0 1px rgba(255, 255, 255, 0.22) inset',
+                                }}
+                                aria-hidden="true"
+                              />
+                            )}
+                          </Show>
+                          <span class="label-large on-surface-text tabular-nums truncate">
+                            <Show
+                              when={drill().status !== 'complete'}
+                              fallback={tr('Mistake Drill Complete', 'Práctica de errores completada')}
+                            >
+                              {tr(
+                                `Mistake ${drill().index + 1}/${drill().items.length}`,
+                                `Error ${drill().index + 1}/${drill().items.length}`
+                              )}
+                            </Show>
                           </span>
+                          <Show when={drill().status === 'prompt' && drill().hintShown}>
+                            <DuBadge tone="info" size="xs" dot>
+                              {tr('Hint', 'Pista')}
+                            </DuBadge>
+                          </Show>
+                          <Show when={drill().status === 'solved'}>
+                            <DuBadge tone="success" size="xs" dot>
+                              {tr('Solved', 'Resuelto')}
+                            </DuBadge>
+                          </Show>
+                          <Show when={drill().status === 'wrong'}>
+                            <DuBadge tone="warning" size="xs" dot>
+                              {tr('Retry', 'Reintenta')}
+                            </DuBadge>
+                          </Show>
+                          <Show when={drill().status === 'revealed'}>
+                            <DuBadge tone="neutral" size="xs" dot>
+                              {tr('Revealed', 'Solución')}
+                            </DuBadge>
+                          </Show>
+                          <Show when={drill().status === 'complete'}>
+                            <DuBadge tone={solvedPct() >= 60 ? 'success' : 'primary'} size="xs" mono>
+                              {solvedPct()}%
+                            </DuBadge>
+                          </Show>
                         </div>
-                        <div class="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => props.onStartMistakeDrill(drill().items)}
-                            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-                          >
-                            <RotateCcw class="h-3 w-3" aria-hidden="true" />
-                            <span>{tr('Repeat', 'Repetir')}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={props.onExitMistakeDrill}
-                            class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
-                          >
-                            {tr('Back to Report', 'Volver al reporte')}
-                          </button>
+
+                        <div class="flex shrink-0 items-center gap-1.5">
+                          <Show when={drill().status !== 'complete' && drill().solvedCount > 0}>
+                            <span
+                              class="text-[11px] font-semibold tabular-nums"
+                              style={{ color: 'var(--state-good)' }}
+                              title={tr('Solved so far', 'Resueltos hasta ahora')}
+                            >
+                              ✓ {drill().solvedCount}
+                            </span>
+                          </Show>
+                          <DuTooltip text={tr('Exit mistake drill', 'Salir de práctica de errores')}>
+                            {(hintId) => (
+                              <button
+                                type="button"
+                                {...({ interestfor: hintId } as Record<string, string>)}
+                                onClick={props.onExitMistakeDrill}
+                                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
+                                aria-label={tr('Exit mistake drill', 'Salir de práctica de errores')}
+                              >
+                                <X class="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </DuTooltip>
                         </div>
                       </div>
-                    }
-                  >
-                    {(mv) => (
-                      <div class="space-y-2">
-                        <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
-                          {tr(
-                            `Move ${mv().moveNumber} (${mv().color === 'w' ? 'White' : 'Black'}): played `,
-                            `Jugada ${mv().moveNumber} (${mv().color === 'w' ? 'Blancas' : 'Negras'}): se jugó `
-                          )}
-                          <strong class="on-surface-text" style={{ 'font-family': 'var(--app-mono-font)' }}>
-                            {formatSan(mv().san, props.notation)}
-                          </strong>
-                          {tr(
-                            '. Find the stronger move on the board.',
-                            '. Encuentra la jugada más fuerte en el tablero.'
-                          )}
-                        </p>
 
-                        <Show when={drill().status === 'wrong'}>
-                          <div
-                            class="rounded-[7px] px-2.5 py-1.5 text-[11.5px]"
-                            style={{
-                              background: 'color-mix(in oklab, var(--state-warn) 12%, var(--bg-surface))',
-                              'box-shadow':
-                                '0 0 0 1px color-mix(in oklab, var(--state-warn) 28%, transparent) inset',
-                              color: 'var(--text-primary)',
-                            }}
-                          >
-                            {tr(
-                              `${drill().lastTriedSan ? formatSan(drill().lastTriedSan!, props.notation) : 'That move'} isn’t the strongest — try again or use a hint.`,
-                              `${drill().lastTriedSan ? formatSan(drill().lastTriedSan!, props.notation) : 'Esa jugada'} no es la más precisa — intenta otra vez o pide pista.`
-                            )}
-                          </div>
-                        </Show>
+                      {/* Drill step progress bar (index + 1 / items.length) */}
+                      <div
+                        role="progressbar"
+                        aria-label={tr('Mistake drill progress', 'Progreso de práctica de errores')}
+                        aria-valuemin={0}
+                        aria-valuemax={totalItems()}
+                        aria-valuenow={currentStep()}
+                        class="h-[4px] w-full overflow-hidden rounded-full"
+                        style={{
+                          background: 'color-mix(in oklab, var(--md-sys-color-on-surface) 11%, transparent)',
+                        }}
+                      >
+                        <div
+                          class="h-full w-full origin-left rounded-full"
+                          style={{
+                            background: progressColor(),
+                            transform: `scaleX(${progressScale().toFixed(4)})`,
+                            transition:
+                              'transform calc(240ms * var(--motion-scale, 1)) var(--ease-crisp), background-color 180ms ease',
+                          }}
+                        />
+                      </div>
+                    </div>
 
-                        <Show when={drill().status === 'solved' || drill().status === 'revealed'}>
+                    <Show
+                      when={drill().status !== 'complete' && activeDrillMove()}
+                      fallback={
+                        <div class="space-y-2.5">
                           <div
-                            class="rounded-[7px] px-2.5 py-1.5 text-[11.5px] font-medium"
+                            class="space-y-2 rounded-[9px] px-3 py-2.5"
                             style={{
                               background:
-                                drill().status === 'solved'
-                                  ? 'color-mix(in oklab, var(--state-good) 14%, var(--bg-surface))'
+                                solvedPct() >= 50
+                                  ? 'color-mix(in oklab, var(--state-good) 11%, var(--bg-surface))'
                                   : 'var(--bg-surface)',
                               'box-shadow':
-                                drill().status === 'solved'
-                                  ? '0 0 0 1px color-mix(in oklab, var(--state-good) 32%, transparent) inset'
+                                solvedPct() >= 50
+                                  ? '0 0 0 1px color-mix(in oklab, var(--state-good) 30%, transparent) inset'
                                   : '0 0 0 1px var(--border-subtle) inset',
-                              color: 'var(--text-primary)',
                             }}
                           >
-                            {drill().status === 'solved'
-                              ? tr('Spot on! Best move: ', '¡Exacto! Mejor jugada: ')
-                              : tr('Engine best move: ', 'Mejor jugada del motor: ')}
-                            <strong style={{ 'font-family': 'var(--app-mono-font)' }}>
-                              {formatSan(mv().bestMoveSan ?? mv().bestMoveUci ?? '', props.notation)}
-                            </strong>
-                          </div>
-                        </Show>
+                            <div class="flex items-center justify-between gap-2">
+                              <div class="flex items-center gap-2 text-[13px] font-semibold on-surface-text">
+                                <Show
+                                  when={solvedPct() >= 50}
+                                  fallback={
+                                    <CheckCircle2
+                                      class="h-4 w-4 shrink-0"
+                                      style={{ color: 'var(--md-sys-color-primary)' }}
+                                      aria-hidden="true"
+                                    />
+                                  }
+                                >
+                                  <Trophy
+                                    class="h-4 w-4 shrink-0"
+                                    style={{ color: 'var(--state-good)' }}
+                                    aria-hidden="true"
+                                  />
+                                </Show>
+                                <span class="tabular-nums">
+                                  {tr('Solved', 'Resolviste')} <DuRollingNumber value={drill().solvedCount} />
+                                  /{drill().items.length}
+                                </span>
+                              </div>
+                              <span
+                                class="text-[12px] font-semibold tabular-nums"
+                                style={{
+                                  'font-family': 'var(--app-mono-font)',
+                                  color: solvedPct() >= 60 ? 'var(--state-good)' : 'var(--text-secondary)',
+                                }}
+                              >
+                                {solvedPct()}%
+                              </span>
+                            </div>
 
-                        <div class="flex flex-wrap items-center gap-1.5">
-                          <Show
-                            when={drill().status === 'solved' || drill().status === 'revealed'}
-                            fallback={
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={props.onRequestMistakeHint}
-                                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                            <div
+                              role="progressbar"
+                              aria-label={tr('Solved mistake ratio', 'Proporción de errores resueltos')}
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={solvedPct()}
+                              class="h-[5px] w-full overflow-hidden rounded-full"
+                              style={{
+                                background:
+                                  'color-mix(in oklab, var(--md-sys-color-on-surface) 11%, transparent)',
+                              }}
+                            >
+                              <div
+                                class="h-full w-full origin-left rounded-full"
+                                style={{
+                                  background: solvedPct() >= 60 ? 'var(--state-good)' : 'var(--nag-dubious)',
+                                  transform: `scaleX(${solvedRatio().toFixed(4)})`,
+                                  transition:
+                                    'transform calc(280ms * var(--motion-scale, 1)) var(--ease-crisp)',
+                                }}
+                              />
+                            </div>
+
+                            <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
+                              {solvedPct() === 100
+                                ? tr(
+                                    'Perfect sweep — every critical mistake corrected.',
+                                    '¡Pleno! Corregiste cada error crítico de la partida.'
+                                  )
+                                : solvedPct() >= 60
+                                  ? tr(
+                                      'Strong tactical recovery across key moments.',
+                                      'Sólida recuperación táctica en los momentos clave.'
+                                    )
+                                  : tr(
+                                      'Good review — repeat the drill to lock in these patterns.',
+                                      'Buen repaso — repite la práctica para fijar estos patrones.'
+                                    )}
+                            </p>
+                          </div>
+
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => props.onStartMistakeDrill(drill().items)}
+                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                            >
+                              <RotateCcw class="h-3 w-3" aria-hidden="true" />
+                              <span>{tr('Repeat', 'Repetir')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={props.onExitMistakeDrill}
+                              class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
+                            >
+                              {tr('Back to Report', 'Volver al reporte')}
+                            </button>
+                          </div>
+                        </div>
+                      }
+                    >
+                      {(mv) => {
+                        const clsColor = () => CLASS_COLOR_VAR[mv().classification];
+                        const hintSquare = () => mv().bestMoveUci?.slice(0, 2).toUpperCase() ?? '';
+                        return (
+                          <div class="space-y-2">
+                            <p class="body-small on-surface-variant-text" style={{ margin: 0 }}>
+                              <span
+                                class="mr-1.5 inline-flex items-center rounded-[5px] px-1.5 py-[1px] text-[10.5px] font-bold leading-tight"
+                                style={{
+                                  'font-family': 'var(--app-mono-font)',
+                                  color: clsColor(),
+                                  background: `color-mix(in oklab, ${clsColor()} 14%, var(--bg-surface))`,
+                                }}
+                              >
+                                {MOVE_CLASS_META[mv().classification].symbol}
+                              </span>
+                              {tr(
+                                `Move ${mv().moveNumber} (${mv().color === 'w' ? 'White' : 'Black'}): played `,
+                                `Jugada ${mv().moveNumber} (${mv().color === 'w' ? 'Blancas' : 'Negras'}): se jugó `
+                              )}
+                              <strong
+                                class="on-surface-text"
+                                style={{ 'font-family': 'var(--app-mono-font)' }}
+                              >
+                                {formatSan(mv().san, props.notation)}
+                              </strong>
+                              {tr(
+                                '. Find the stronger move on the board.',
+                                '. Encuentra la jugada más fuerte en el tablero.'
+                              )}
+                            </p>
+
+                            <Show
+                              when={
+                                (drill().status === 'prompt' || drill().status === 'wrong') &&
+                                drill().hintShown &&
+                                hintSquare()
+                              }
+                            >
+                              <div
+                                aria-live="polite"
+                                class="flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-[11.5px]"
+                                style={{
+                                  background:
+                                    'color-mix(in oklab, var(--engine-maia) 12%, var(--bg-surface))',
+                                  'box-shadow':
+                                    '0 0 0 1px color-mix(in oklab, var(--engine-maia) 28%, transparent) inset',
+                                  color: 'var(--text-primary)',
+                                }}
+                              >
+                                <Lightbulb
+                                  class="h-3.5 w-3.5 shrink-0"
+                                  style={{ color: 'var(--engine-maia)' }}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {tr('Move the highlighted piece on ', 'Mueve la pieza resaltada en ')}
+                                  <strong style={{ 'font-family': 'var(--app-mono-font)' }}>
+                                    {hintSquare()}
+                                  </strong>
+                                  .
+                                </span>
+                              </div>
+                            </Show>
+
+                            <Show when={drill().status === 'wrong'}>
+                              <div
+                                aria-live="polite"
+                                class="flex items-start gap-1.5 rounded-[7px] px-2.5 py-1.5 text-[11.5px]"
+                                style={{
+                                  background: 'color-mix(in oklab, var(--state-warn) 12%, var(--bg-surface))',
+                                  'box-shadow':
+                                    '0 0 0 1px color-mix(in oklab, var(--state-warn) 30%, transparent) inset',
+                                  color: 'var(--text-primary)',
+                                }}
+                              >
+                                <AlertCircle
+                                  class="mt-[1px] h-3.5 w-3.5 shrink-0"
+                                  style={{ color: 'var(--state-warn)' }}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  <strong style={{ 'font-family': 'var(--app-mono-font)' }}>
+                                    {drill().lastTriedSan
+                                      ? formatSan(drill().lastTriedSan!, props.notation)
+                                      : tr('That move', 'Esa jugada')}
+                                  </strong>{' '}
+                                  {tr(
+                                    'isn’t the strongest — try again or use a hint.',
+                                    'no es la más precisa — intenta otra vez o pide pista.'
+                                  )}
+                                </span>
+                              </div>
+                            </Show>
+
+                            <Show when={drill().status === 'solved' || drill().status === 'revealed'}>
+                              <div
+                                aria-live="polite"
+                                class="flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-[11.5px] font-medium"
+                                style={{
+                                  background:
+                                    drill().status === 'solved'
+                                      ? 'color-mix(in oklab, var(--state-good) 14%, var(--bg-surface))'
+                                      : 'var(--bg-surface)',
+                                  'box-shadow':
+                                    drill().status === 'solved'
+                                      ? '0 0 0 1px color-mix(in oklab, var(--state-good) 32%, transparent) inset'
+                                      : '0 0 0 1px var(--border-subtle) inset',
+                                  color: 'var(--text-primary)',
+                                }}
+                              >
+                                <Show
+                                  when={drill().status === 'solved'}
+                                  fallback={
+                                    <Eye
+                                      class="h-3.5 w-3.5 shrink-0"
+                                      style={{ color: 'var(--text-secondary)' }}
+                                      aria-hidden="true"
+                                    />
+                                  }
                                 >
-                                  <Lightbulb class="h-3 w-3" aria-hidden="true" />
-                                  <span>{tr('Hint', 'Pista')}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={props.onRevealMistakeAnswer}
-                                  class="dc-tool-btn dc-tool-btn--compact"
-                                >
-                                  <Eye class="h-3 w-3" aria-hidden="true" />
-                                  <span>{tr('Show answer', 'Ver solución')}</span>
-                                </button>
+                                  <CheckCircle2
+                                    class="h-3.5 w-3.5 shrink-0"
+                                    style={{ color: 'var(--state-good)' }}
+                                    aria-hidden="true"
+                                  />
+                                </Show>
+                                <span>
+                                  {drill().status === 'solved'
+                                    ? tr('Spot on! Best move: ', '¡Exacto! Mejor jugada: ')
+                                    : tr('Engine best move: ', 'Mejor jugada del motor: ')}
+                                  <strong style={{ 'font-family': 'var(--app-mono-font)' }}>
+                                    {formatSan(mv().bestMoveSan ?? mv().bestMoveUci ?? '', props.notation)}
+                                  </strong>
+                                </span>
+                              </div>
+                            </Show>
+
+                            <div class="flex flex-wrap items-center gap-1.5">
+                              <Show
+                                when={drill().status === 'solved' || drill().status === 'revealed'}
+                                fallback={
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={props.onRequestMistakeHint}
+                                      class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                                    >
+                                      <Lightbulb class="h-3 w-3" aria-hidden="true" />
+                                      <span>{tr('Hint', 'Pista')}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={props.onRevealMistakeAnswer}
+                                      class="dc-tool-btn dc-tool-btn--compact"
+                                    >
+                                      <Eye class="h-3 w-3" aria-hidden="true" />
+                                      <span>{tr('Show answer', 'Ver solución')}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={props.onNextMistake}
+                                      class="dc-tool-btn dc-tool-btn--compact ml-auto"
+                                    >
+                                      <span>{tr('Skip', 'Saltar')}</span>
+                                      <SkipForward class="h-3 w-3" aria-hidden="true" />
+                                    </button>
+                                  </>
+                                }
+                              >
                                 <button
                                   type="button"
                                   onClick={props.onNextMistake}
-                                  class="dc-tool-btn dc-tool-btn--compact ml-auto"
+                                  class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
                                 >
-                                  <span>{tr('Skip', 'Saltar')}</span>
-                                  <SkipForward class="h-3 w-3" aria-hidden="true" />
+                                  <span>
+                                    {drill().index + 1 < drill().items.length
+                                      ? tr('Next mistake', 'Siguiente error')
+                                      : tr('Finish drill', 'Terminar')}
+                                  </span>
+                                  <ArrowRight class="h-3 w-3" aria-hidden="true" />
                                 </button>
-                              </>
-                            }
-                          >
-                            <button
-                              type="button"
-                              onClick={props.onNextMistake}
-                              class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
-                            >
-                              <span>
-                                {drill().index + 1 < drill().items.length
-                                  ? tr('Next mistake', 'Siguiente error')
-                                  : tr('Finish drill', 'Terminar')}
-                              </span>
-                            </button>
-                            <DuAsyncButton
-                              compact
-                              label={tr('To FSRS', 'A FSRS')}
-                              loadingLabel={tr('Saving…', 'Guardando…')}
-                              successLabel={tr('Added', 'Añadido')}
-                              icon={() => <PlusCircle class="h-3 w-3" aria-hidden="true" />}
-                              onAction={() => sendErrorToFsrs(mv())}
-                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-                            />
-                          </Show>
-                        </div>
-                      </div>
-                    )}
-                  </Show>
-                </div>
-              )}
+                                <DuAsyncButton
+                                  compact
+                                  label={tr('To FSRS', 'A FSRS')}
+                                  loadingLabel={tr('Saving…', 'Guardando…')}
+                                  successLabel={tr('Added', 'Añadido')}
+                                  icon={() => <PlusCircle class="h-3 w-3" aria-hidden="true" />}
+                                  onAction={() => sendErrorToFsrs(mv())}
+                                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                                />
+                              </Show>
+                            </div>
+                          </div>
+                        );
+                      }}
+                    </Show>
+                  </div>
+                );
+              }}
             </Show>
           </div>
         )}

@@ -1,6 +1,18 @@
 import { type ClassicGame, type ClassicGameSummary, formatSan } from '@escaque/shared';
 import { Chess } from 'chess.js';
-import { BookOpen, ChevronLeft, ChevronRight, Copy, FileText, HelpCircle, Microscope } from 'lucide-solid';
+import {
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Copy,
+  Eye,
+  FileText,
+  HelpCircle,
+  Microscope,
+  RotateCcw,
+} from 'lucide-solid';
 import {
   createEffect,
   createMemo,
@@ -50,10 +62,13 @@ export function StudiesModule() {
   const [studiesCount, setStudiesCount] = createSignal<number>(0);
 
   const [loadingClassics, setLoadingClassics] = createSignal(true);
+  const [loadingDetail, setLoadingDetail] = createSignal(false);
+  const [classicsError, setClassicsError] = createSignal('');
   const [classics, setClassics] = createSignal<ClassicGameSummary[]>([]);
   const [activeClassic, setActiveClassic] = createSignal<ClassicGame | null>(null);
   const [classicPly, setClassicPly] = createSignal(0);
-  const [classicFen, setClassicFen] = createSignal(START_FEN);
+  // equals: false lets wrong guesses snap Chessground cleanly back to the current FEN
+  const [classicFen, setClassicFen] = createSignal(START_FEN, { equals: false });
   const [classicLastMove, setClassicLastMove] = createSignal<[string, string] | null>(null);
   const [guessMode, setGuessMode] = createSignal(true);
   const [guessHits, setGuessHits] = createSignal(0);
@@ -65,6 +80,7 @@ export function StudiesModule() {
     classicDetailAbort?.abort();
     const ac = new AbortController();
     classicDetailAbort = ac;
+    if (!preservePly) setLoadingDetail(true);
     try {
       const raw = await apiRequest<{ game?: ClassicGame } & Partial<ClassicGame>>(
         `/api/classics/${id}?lang=${currentLang}`,
@@ -87,9 +103,16 @@ export function StudiesModule() {
         setClassicArrows([]);
       }
     } catch (err) {
-      if (!isAbortError(err)) {
-        // ignore transient error
+      if (!isAbortError(err) && !disposed) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : tr('Could not load classic game.', 'No se pudo cargar la partida clásica.'),
+          'err'
+        );
       }
+    } finally {
+      if (!disposed && !ac.signal.aborted) setLoadingDetail(false);
     }
   };
 
@@ -97,6 +120,7 @@ export function StudiesModule() {
     classicsAbort?.abort();
     const ac = new AbortController();
     classicsAbort = ac;
+    setClassicsError('');
     try {
       const res = await apiRequest<{ classics: ClassicGameSummary[] }>(`/api/classics?lang=${currentLang}`, {
         signal: ac.signal,
@@ -110,8 +134,12 @@ export function StudiesModule() {
         void selectClassic(current.id, currentLang, true);
       }
     } catch (err) {
-      if (!isAbortError(err)) {
-        // ignore transient error
+      if (!isAbortError(err) && !disposed) {
+        setClassicsError(
+          err instanceof Error
+            ? err.message
+            : tr('Could not load classic games.', 'No se pudieron cargar las partidas clásicas.')
+        );
       }
     } finally {
       if (!disposed && !ac.signal.aborted) setLoadingClassics(false);
@@ -125,8 +153,12 @@ export function StudiesModule() {
     const chess = new Chess();
     let last: [string, string] | null = null;
     for (let i = 0; i < clamped; i++) {
-      const mv = chess.move(game.moves[i].san);
-      if (mv) last = [mv.from, mv.to];
+      try {
+        const mv = chess.move(game.moves[i].san);
+        if (mv) last = [mv.from, mv.to];
+      } catch {
+        break;
+      }
     }
     setClassicPly(clamped);
     setClassicFen(chess.fen());
@@ -139,15 +171,26 @@ export function StudiesModule() {
   onMount(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (tab() !== 'classics') return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('dialog[open]')) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+
+      const game = activeClassic();
+      if (!game) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         goClassicPly(classicPly() - 1);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         goClassicPly(classicPly() + 1);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        goClassicPly(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        goClassicPly(game.moves.length);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -186,19 +229,64 @@ export function StudiesModule() {
   const nextExpected = createMemo(() => activeClassic()?.moves[classicPly()]);
   const awaitingGuess = createMemo(() => Boolean(guessMode() && nextExpected()?.isKeyMove));
 
+  const keyMovesTotal = createMemo(() => activeClassic()?.moves.filter((m) => m.isKeyMove).length ?? 0);
+
+  // Never spoil future master moves while Guess Mode is enabled
+  const visibleMoves = createMemo(() => {
+    const game = activeClassic();
+    if (!game) return [];
+    const limit = guessMode() ? classicPly() : game.moves.length;
+    return game.moves.slice(0, limit).map((move, idx) => ({
+      ply: idx + 1,
+      moveNumber: Math.floor(idx / 2) + 1,
+      isWhite: idx % 2 === 0,
+      san: move.san,
+      isKeyMove: Boolean(move.isKeyMove),
+    }));
+  });
+
   const classicPgn = createMemo(() => {
     const game = activeClassic();
     if (!game) return '';
-    return game.moves.map((m, i) => (i % 2 === 0 ? `${Math.floor(i / 2) + 1}. ${m.san}` : m.san)).join(' ');
+    const headers = [
+      `[Event "${game.event}"]`,
+      `[Date "${game.year}.??.??"]`,
+      `[White "${game.white}"]`,
+      `[Black "${game.black}"]`,
+      `[ECO "${game.eco}"]`,
+    ].join('\n');
+    const moves = game.moves
+      .map((m, i) => (i % 2 === 0 ? `${Math.floor(i / 2) + 1}. ${m.san}` : m.san))
+      .join(' ');
+    return `${headers}\n\n${moves}`;
   });
+
+  const copyToClipboard = async (text: string, okMsg: string) => {
+    if (!text) return;
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(text);
+      showToast(okMsg, 'ok');
+    } catch {
+      showToast(tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'), 'info');
+    }
+  };
 
   const handleClassicMove = (from: string, to: string, promotion?: string) => {
     const game = activeClassic();
     const expected = nextExpected();
     if (!game || !expected) return;
 
-    const chess = new Chess(classicFen());
-    const mv = chess.move({ from, to, promotion: promotion ?? 'q' });
+    const currentFen = classicFen();
+    const chess = new Chess(currentFen);
+    let mv: ReturnType<Chess['move']> | null = null;
+    try {
+      mv = chess.move({ from, to, promotion: promotion ?? 'q' });
+    } catch {
+      mv = null;
+    }
     if (!mv) return;
 
     setGuessTries((t) => t + 1);
@@ -218,6 +306,10 @@ export function StudiesModule() {
       playChessSound('wrong', soundOn());
       triggerErrorShake(classicBoardEl);
       triggerErrorShake(classicFeedbackEl);
+      // Snap Chessground back to the pre-guess position so the user can retry immediately
+      queueMicrotask(() => {
+        if (!disposed) setClassicFen(currentFen);
+      });
       setClassicFeedback(
         tr(
           `You played ${formatSan(mv.san, notation())}, but the master found something stronger.${expected.hint ? ` Hint: ${expected.hint}` : ''}`,
@@ -230,13 +322,17 @@ export function StudiesModule() {
   const revealClassicMove = () => {
     const expected = nextExpected();
     if (!activeClassic() || !expected) return;
-    const chess = new Chess(classicFen());
-    const mv = chess.move(expected.san);
-    if (mv) {
-      setClassicArrows([{ from: mv.from, to: mv.to, brush: 'green' }]);
-      setClassicFeedback(
-        `${tr('Master move:', 'Jugada maestra:')} ${formatSan(expected.san, notation())}. ${expected.comment ?? ''}`
-      );
+    try {
+      const chess = new Chess(classicFen());
+      const mv = chess.move(expected.san);
+      if (mv) {
+        setClassicArrows([{ from: mv.from, to: mv.to, brush: 'green' }]);
+        setClassicFeedback(
+          `${tr('Master move:', 'Jugada maestra:')} ${formatSan(expected.san, notation())}. ${expected.comment ?? ''}`
+        );
+      }
+    } catch {
+      // ignore malformed SAN
     }
   };
 
@@ -287,38 +383,78 @@ export function StudiesModule() {
       <Show when={tab() === 'classics'}>
         <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
           <div
-            class="block max-h-[600px] overflow-y-auto space-y-1 rounded-[13px] bg-[var(--bg-surface)] p-2 xl:col-span-3"
+            class="block max-h-[240px] xl:max-h-[600px] overflow-y-auto space-y-1 rounded-[13px] bg-[var(--bg-surface)] p-2 xl:col-span-3"
             style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
           >
-            <DuSkeletonReveal loading={loadingClassics()} variant="list" rows={6}>
-              <div class="space-y-1">
-                <For each={classics()}>
-                  {(c) => {
-                    const isActive = () => activeClassic()?.id === c.id;
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => void selectClassic(c.id)}
-                        data-active={isActive() ? 'true' : 'false'}
-                        aria-pressed={isActive() ? 'true' : 'false'}
-                        class="dc-row-card flex h-auto w-full flex-col items-start gap-0.5 text-left cursor-pointer"
-                        style={{
-                          padding: '8px 10px',
-                          background: isActive() ? undefined : 'transparent',
-                        }}
-                      >
-                        <span class="block w-full truncate text-[13px] font-medium leading-[1.35] text-[var(--text-primary)]">
-                          {c.title}
-                        </span>
-                        <span class="block w-full truncate text-[11px] leading-[1.35] text-[var(--text-muted)] tabular-nums">
-                          {c.year} · {c.event}
-                          {c.keyMovesCount ? ` · ${c.keyMovesCount} ${tr('key moves', 'momentos')}` : ''}
-                        </span>
-                      </button>
-                    );
-                  }}
-                </For>
-              </div>
+            <DuSkeletonReveal
+              loading={loadingClassics()}
+              variant="list"
+              rows={6}
+              ariaLabel={tr('Loading classic games…', 'Cargando partidas clásicas…')}
+            >
+              <Show
+                when={classics().length > 0}
+                fallback={
+                  <div class="flex flex-col items-center justify-center gap-2.5 p-5 text-center">
+                    <p class="m-0 text-[12.5px] text-[var(--text-muted)]">
+                      {classicsError() ||
+                        tr('No classic games available.', 'No hay partidas clásicas disponibles.')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoadingClassics(true);
+                        void loadClassics(lang());
+                      }}
+                      class="dc-tool-btn dc-tool-btn--tonal"
+                    >
+                      <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tr('Retry', 'Reintentar')}</span>
+                    </button>
+                  </div>
+                }
+              >
+                <div class="space-y-1">
+                  <For each={classics()}>
+                    {(c) => {
+                      const isActive = () => activeClassic()?.id === c.id;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => void selectClassic(c.id)}
+                          data-active={isActive() ? 'true' : 'false'}
+                          aria-pressed={isActive() ? 'true' : 'false'}
+                          aria-current={isActive() ? 'true' : undefined}
+                          class="dc-row-card flex h-auto w-full flex-col items-start gap-0.5 text-left cursor-pointer"
+                          style={{
+                            padding: '8px 10px',
+                            background: isActive() ? undefined : 'transparent',
+                          }}
+                        >
+                          <div class="flex w-full items-center justify-between gap-2 min-w-0">
+                            <span class="truncate text-[13px] font-medium leading-[1.35] text-[var(--text-primary)]">
+                              {c.title}
+                            </span>
+                            <DuBadge
+                              tone={isActive() ? 'primary' : 'neutral'}
+                              size="xs"
+                              variant="tag"
+                              mono
+                              class="shrink-0"
+                            >
+                              {c.eco}
+                            </DuBadge>
+                          </div>
+                          <span class="block w-full truncate text-[11px] leading-[1.35] text-[var(--text-muted)] tabular-nums">
+                            {c.year} · {c.event}
+                            {c.keyMovesCount ? ` · ${c.keyMovesCount} ${tr('key moves', 'momentos')}` : ''}
+                          </span>
+                        </button>
+                      );
+                    }}
+                  </For>
+                </div>
+              </Show>
             </DuSkeletonReveal>
           </div>
 
@@ -328,7 +464,11 @@ export function StudiesModule() {
               class="flex w-full flex-col gap-2.5"
               style={{ 'max-width': 'min(calc(100dvh - 210px), 550px)' }}
             >
-              <DuSkeletonReveal loading={loadingClassics() && !activeClassic()} variant="board">
+              <DuSkeletonReveal
+                loading={(loadingClassics() || loadingDetail()) && !activeClassic()}
+                variant="board"
+                ariaLabel={tr('Loading classic board…', 'Cargando tablero de clásica…')}
+              >
                 <Show when={activeClassic()}>
                   {(game) => (
                     <div class="flex w-full flex-col gap-2.5">
@@ -353,11 +493,21 @@ export function StudiesModule() {
                           gap: '8px',
                         }}
                       >
-                        <div class="flex items-center gap-1.5">
+                        <div class="flex items-center gap-1">
                           <button
                             type="button"
+                            disabled={classicPly() <= 0}
+                            onClick={() => goClassicPly(0)}
+                            class="dc-tool-btn dc-tool-btn--icon disabled:opacity-35 disabled:cursor-default"
+                            aria-label={tr('Start position', 'Posición inicial')}
+                          >
+                            <ChevronsLeft class="h-4 w-4" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={classicPly() <= 0}
                             onClick={() => goClassicPly(classicPly() - 1)}
-                            class="dc-tool-btn dc-tool-btn--icon"
+                            class="dc-tool-btn dc-tool-btn--icon disabled:opacity-35 disabled:cursor-default"
                             aria-label={tr('Previous move', 'Jugada anterior')}
                           >
                             <ChevronLeft class="h-4 w-4" aria-hidden="true" />
@@ -368,11 +518,21 @@ export function StudiesModule() {
                           </span>
                           <button
                             type="button"
+                            disabled={classicPly() >= game().moves.length}
                             onClick={() => goClassicPly(classicPly() + 1)}
-                            class="dc-tool-btn dc-tool-btn--icon"
+                            class="dc-tool-btn dc-tool-btn--icon disabled:opacity-35 disabled:cursor-default"
                             aria-label={tr('Next move', 'Jugada siguiente')}
                           >
                             <ChevronRight class="h-4 w-4" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={classicPly() >= game().moves.length}
+                            onClick={() => goClassicPly(game().moves.length)}
+                            class="dc-tool-btn dc-tool-btn--icon disabled:opacity-35 disabled:cursor-default"
+                            aria-label={tr('Final position', 'Posición final')}
+                          >
+                            <ChevronsRight class="h-4 w-4" aria-hidden="true" />
                           </button>
                         </div>
 
@@ -392,7 +552,12 @@ export function StudiesModule() {
           </div>
 
           <div class="space-y-3 xl:col-span-4">
-            <DuSkeletonReveal loading={loadingClassics() && !activeClassic()} variant="card" rows={4}>
+            <DuSkeletonReveal
+              loading={(loadingClassics() || loadingDetail()) && !activeClassic()}
+              variant="card"
+              rows={4}
+              ariaLabel={tr('Loading game commentary…', 'Cargando comentario de la partida…')}
+            >
               <Show when={activeClassic()}>
                 {(game) => (
                   <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
@@ -406,10 +571,14 @@ export function StudiesModule() {
                         </DuBadge>
                       </span>
                     </div>
-                    <h3 class="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] m-0">
-                      <DuSlotText text={game().title} />
-                    </h3>
-                    <p class="text-[12.5px] text-[var(--text-secondary)] m-0">{game().theme}</p>
+                    <div class="space-y-0.5">
+                      <h3 class="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] m-0">
+                        <DuSlotText text={game().title} />
+                      </h3>
+                      <p class="text-[12px] text-[var(--text-muted)] m-0">
+                        {game().white} vs {game().black} · {game().theme}
+                      </p>
+                    </div>
 
                     <DuSwitch
                       checked={guessMode()}
@@ -448,21 +617,64 @@ export function StudiesModule() {
                           onClick={revealClassicMove}
                           class="dc-tool-btn dc-tool-btn--tonal"
                         >
-                          {tr('Reveal move', 'Revelar jugada')}
+                          <Eye class="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tr('Reveal move', 'Revelar jugada')}</span>
                         </button>
                       </div>
                     </Show>
 
-                    <Show when={classicPly() > 0 && game().intro}>
-                      <DuPrettyDetails
-                        icon={() => <BookOpen class="h-3.5 w-3.5 text-[var(--accent)]" />}
-                        summary={tr('Game introduction', 'Introducción de la partida')}
-                      >
-                        <p class="text-[12px] text-[var(--text-secondary)] m-0 pt-1 leading-relaxed">
-                          {game().intro}
-                        </p>
-                      </DuPrettyDetails>
+                    <Show when={visibleMoves().length > 0}>
+                      <div class="max-h-[108px] overflow-y-auto rounded-[10px] bg-[var(--bg-elevated)] p-2">
+                        <div class="flex flex-wrap items-center gap-1">
+                          <For each={visibleMoves()}>
+                            {(m) => {
+                              const isCurrent = () => classicPly() === m.ply;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => goClassicPly(m.ply)}
+                                  data-active={isCurrent() ? 'true' : 'false'}
+                                  aria-current={isCurrent() ? 'step' : undefined}
+                                  class="dc-toggle-chip px-1.5 font-mono text-[11.5px] tabular-nums"
+                                  style={{
+                                    'block-size': '22px',
+                                    color: m.isKeyMove && !isCurrent() ? 'var(--accent)' : undefined,
+                                  }}
+                                >
+                                  <Show when={m.isWhite}>
+                                    <span class="opacity-60">{m.moveNumber}.</span>
+                                  </Show>
+                                  <span>{formatSan(m.san, notation())}</span>
+                                </button>
+                              );
+                            }}
+                          </For>
+                        </div>
+                      </div>
                     </Show>
+
+                    <DuPrettyDetails
+                      icon={() => <BookOpen class="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />}
+                      summary={tr('Game introduction & metadata', 'Introducción y metadatos')}
+                      badge={keyMovesTotal() > 0 ? `${keyMovesTotal()} ${tr('key', 'clave')}` : undefined}
+                    >
+                      <div class="space-y-2 pt-1.5 text-[12px] leading-relaxed text-[var(--text-secondary)]">
+                        <div class="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+                          <DuBadge tone="neutral" size="xs" variant="tag">
+                            {game().event}
+                          </DuBadge>
+                          <DuBadge tone="neutral" size="xs" variant="tag" mono>
+                            {game().moves.length} {tr('ply', 'medias')}
+                          </DuBadge>
+                          <DuBadge tone="neutral" size="xs" variant="tag">
+                            {game().playerColor === 'white'
+                              ? tr('Study as White', 'Estudio con Blancas')
+                              : tr('Study as Black', 'Estudio con Negras')}
+                          </DuBadge>
+                        </div>
+                        <p class="m-0">{game().intro}</p>
+                      </div>
+                    </DuPrettyDetails>
 
                     <div class="flex flex-wrap items-center gap-1.5 pt-1">
                       <DuIconSwapButton
@@ -470,34 +682,14 @@ export function StudiesModule() {
                         swappedLabel={tr('Copied', 'Copiado')}
                         icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
                         class="dc-tool-btn dc-tool-btn--tonal"
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard?.writeText(classicFen());
-                            showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
-                          } catch {
-                            showToast(
-                              tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'),
-                              'info'
-                            );
-                          }
-                        }}
+                        onClick={() => copyToClipboard(classicFen(), tr('FEN copied.', 'FEN copiada.'))}
                       />
                       <DuIconSwapButton
                         label="PGN"
                         swappedLabel={tr('Copied', 'Copiado')}
                         icon={() => <FileText class="h-3.5 w-3.5" aria-hidden="true" />}
                         class="dc-tool-btn dc-tool-btn--tonal"
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard?.writeText(classicPgn());
-                            showToast(tr('PGN copied.', 'PGN copiado.'), 'ok');
-                          } catch {
-                            showToast(
-                              tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'),
-                              'info'
-                            );
-                          }
-                        }}
+                        onClick={() => copyToClipboard(classicPgn(), tr('PGN copied.', 'PGN copiado.'))}
                       />
                       <button
                         type="button"

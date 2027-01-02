@@ -1,6 +1,14 @@
-import { countPiecesOnBoard, type EndgameLesson, formatSan, type SyzygyResult } from '@escaque/shared';
+import {
+  countPiecesOnBoard,
+  type EndgameLesson,
+  formatSan,
+  type SyzygyMove,
+  type SyzygyResult,
+} from '@escaque/shared';
 import { Chess } from 'chess.js';
 import {
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Copy,
   Crown,
@@ -8,13 +16,16 @@ import {
   Lightbulb,
   Microscope,
   RotateCcw,
+  Shield,
   Table2,
+  XCircle,
 } from 'lucide-solid';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { type BoardArrow, ChessboardSolid } from '../../components/board/ChessboardSolid';
 import {
   DuAsyncButton,
   DuBadge,
+  type DuBadgeTone,
   DuIconSwapButton,
   DuMatrixThinking,
   DuPrettyChoice,
@@ -22,6 +33,7 @@ import {
   DuRollingNumber,
   DuSkeletonReveal,
   DuSlotText,
+  DuTag,
   triggerErrorShake,
   triggerSpringPop,
 } from '../../components/devand/DevandPrimitives';
@@ -30,12 +42,111 @@ import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
 import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
 
+const TOTAL_LAB_POSITIONS = 32;
+const DRAW_FORTRESS_TARGET_MOVES = 18;
+const SIDE_DOT_BORDER = '1.5px solid color-mix(in oklab, var(--md-sys-color-on-surface) 38%, transparent)';
+
 const STOCKFISH_LEVELS = [
   { elo: 1500, label: '1500', titleEn: '1500 Elo (Friendly)', titleEs: '1500 Elo (Accesible)' },
   { elo: 1900, label: '1900', titleEn: '1900 Elo (Club)', titleEs: '1900 Elo (Club)' },
   { elo: 2400, label: '2400', titleEn: '2400 Elo (Master)', titleEs: '2400 Elo (Maestro)' },
   { elo: 3190, label: 'Max', titleEn: 'Stockfish Max', titleEs: 'Stockfish Máximo' },
 ] as const;
+
+type EndgameCategoryFilter = 'all' | EndgameLesson['category'];
+
+interface SyzygyState {
+  available?: boolean;
+  cached?: boolean;
+  offline?: boolean;
+  reason?: string;
+  data?: SyzygyResult | null;
+}
+
+interface WdlDisplay {
+  label: string;
+  shortLabel: string;
+  tone: DuBadgeTone;
+}
+
+function invertOpponentCategory(category: string): string {
+  switch (category) {
+    case 'loss':
+      return 'win';
+    case 'maybe-loss':
+      return 'maybe-win';
+    case 'blessed-loss':
+      return 'cursed-win';
+    case 'cursed-win':
+      return 'blessed-loss';
+    case 'maybe-win':
+      return 'maybe-loss';
+    case 'win':
+      return 'loss';
+    default:
+      return category;
+  }
+}
+
+function describeSyzygyWdl(category: string): WdlDisplay {
+  switch (category) {
+    case 'win':
+    case 'maybe-win':
+      return {
+        label: tr('Win', 'Gana'),
+        shortLabel: tr('Win', 'Gana'),
+        tone: 'success',
+      };
+    case 'cursed-win':
+      return {
+        label: tr('Cursed win (50m)', 'Victoria (50m)'),
+        shortLabel: tr('50m draw', 'Tablas 50m'),
+        tone: 'warning',
+      };
+    case 'draw':
+      return {
+        label: tr('Draw', 'Tablas'),
+        shortLabel: tr('Draw', 'Tablas'),
+        tone: 'info',
+      };
+    case 'blessed-loss':
+      return {
+        label: tr('Blessed draw (50m)', 'Tablas (50m)'),
+        shortLabel: tr('50m draw', 'Tablas 50m'),
+        tone: 'warning',
+      };
+    case 'loss':
+    case 'maybe-loss':
+      return {
+        label: tr('Loss', 'Pierde'),
+        shortLabel: tr('Loss', 'Pierde'),
+        tone: 'danger',
+      };
+    default:
+      return {
+        label: category,
+        shortLabel: category,
+        tone: 'neutral',
+      };
+  }
+}
+
+function formatMoveCount(count: number): string {
+  return count === 1 ? tr('1 move', '1 jugada') : tr(`${count} moves`, `${count} jugadas`);
+}
+
+function formatSyzygyMoveMetrics(move: SyzygyMove): string {
+  const parts: string[] = [];
+  if (move.dtz !== null && move.dtz !== undefined) {
+    parts.push(`DTZ ${Math.abs(move.dtz)}`);
+  }
+  if (move.checkmate) {
+    parts.push('#');
+  } else if (move.dtm !== null && move.dtm !== undefined) {
+    parts.push(`DTM ${Math.abs(move.dtm)}`);
+  }
+  return parts.join(' · ');
+}
 
 export function EndgamesModule() {
   const notation = () => profile()?.notation ?? 'en';
@@ -48,11 +159,15 @@ export function EndgamesModule() {
   let syzygyAbort: AbortController | null = null;
   let boardWrapEl: HTMLDivElement | undefined;
   let outcomeEl: HTMLDivElement | undefined;
+  let moveFeedbackEl: HTMLDivElement | undefined;
+  let moveCounterEl: HTMLSpanElement | undefined;
   let masteredBadgeEl: HTMLSpanElement | undefined;
+  let syzygyReadoutEl: HTMLDivElement | undefined;
+  let lessonListEl: HTMLDivElement | undefined;
 
   const [loadingLessons, setLoadingLessons] = createSignal(true);
   const [lessons, setLessons] = createSignal<EndgameLesson[]>([]);
-  const [category, setCategory] = createSignal<string>('all');
+  const [category, setCategory] = createSignal<EndgameCategoryFilter>('all');
   const [selected, setSelected] = createSignal<EndgameLesson | null>(null);
 
   const [fen, setFen] = createSignal('');
@@ -61,29 +176,104 @@ export function EndgamesModule() {
   const [thinking, setThinking] = createSignal(false);
   const [statusMsg, setStatusMsg] = createSignal('');
   const [outcomeTone, setOutcomeTone] = createSignal<'neutral' | 'good' | 'bad'>('neutral');
+  const [moveFeedback, setMoveFeedback] = createSignal('');
+  const [moveFeedbackTone, setMoveFeedbackTone] = createSignal<'neutral' | 'good' | 'bad'>('neutral');
+  const [techniqueOpen, setTechniqueOpen] = createSignal(false);
   const [hintIdx, setHintIdx] = createSignal(-1);
   const [arrows, setArrows] = createSignal<BoardArrow[]>([]);
+  const [activeSyzygyUci, setActiveSyzygyUci] = createSignal<string | null>(null);
   const [botElo, setBotElo] = createSignal<number>(1900);
 
-  const [syzygy, setSyzygy] = createSignal<{
-    available?: boolean;
-    cached?: boolean;
-    offline?: boolean;
-    reason?: string;
-    data?: SyzygyResult | null;
-  } | null>(null);
+  const [syzygy, setSyzygy] = createSignal<SyzygyState | null>(null);
   const [loadingSyzygy, setLoadingSyzygy] = createSignal(false);
 
-  const categories = createMemo(() => [
-    { id: 'all', label: tr('All (32)', 'Todos (32)') },
-    { id: 'mates', label: tr('Checkmates', 'Mates') },
-    { id: 'peones', label: tr('Pawns', 'Peones') },
-    { id: 'torres', label: tr('Rooks', 'Torres') },
-    { id: 'menores', label: tr('Minor pieces', 'Piezas menores') },
-    { id: 'dama', label: tr('Queen & practical', 'Dama y prácticos') },
-  ]);
+  const totalCount = createMemo(() => lessons().length || TOTAL_LAB_POSITIONS);
+  const completedCount = createMemo(() => lessons().filter((l) => l.completed).length);
+  const completionRatio = createMemo(() =>
+    totalCount() > 0 ? Math.max(0, Math.min(1, completedCount() / totalCount())) : 0
+  );
+  const completionPct = createMemo(() => Math.round(completionRatio() * 100));
+  const lessonFinished = createMemo(() => outcomeTone() !== 'neutral');
 
-  const selectLesson = (lesson: EndgameLesson) => {
+  const categoryStats = createMemo(() => {
+    const list = lessons();
+    const counts: Record<EndgameCategoryFilter, { total: number; done: number }> = {
+      all: { total: list.length || TOTAL_LAB_POSITIONS, done: 0 },
+      mates: { total: 0, done: 0 },
+      peones: { total: 0, done: 0 },
+      torres: { total: 0, done: 0 },
+      menores: { total: 0, done: 0 },
+      dama: { total: 0, done: 0 },
+    };
+    for (const item of list) {
+      if (item.completed) counts.all.done++;
+      const bucket = counts[item.category];
+      if (bucket) {
+        bucket.total++;
+        if (item.completed) bucket.done++;
+      }
+    }
+    return counts;
+  });
+
+  const categories = createMemo<
+    readonly { id: EndgameCategoryFilter; label: string; total: number; done: number }[]
+  >(() => {
+    const stats = categoryStats();
+    return [
+      { id: 'all', label: tr('All', 'Todos'), total: stats.all.total, done: stats.all.done },
+      { id: 'peones', label: tr('Pawn', 'Peones'), total: stats.peones.total, done: stats.peones.done },
+      { id: 'torres', label: tr('Rook', 'Torres'), total: stats.torres.total, done: stats.torres.done },
+      { id: 'menores', label: tr('Minor', 'Menores'), total: stats.menores.total, done: stats.menores.done },
+      { id: 'dama', label: tr('Queen', 'Dama'), total: stats.dama.total, done: stats.dama.done },
+      { id: 'mates', label: tr('Mates', 'Mates'), total: stats.mates.total, done: stats.mates.done },
+    ];
+  });
+
+  const filtered = createMemo(() =>
+    category() === 'all' ? lessons() : lessons().filter((l) => l.category === category())
+  );
+
+  const activeFilteredMeta = createMemo(() => {
+    const list = filtered();
+    const cur = selected();
+    const idx = cur ? list.findIndex((l) => l.id === cur.id) : -1;
+    const next =
+      list.length > 0
+        ? idx >= 0
+          ? list.length > 1
+            ? list[(idx + 1) % list.length]
+            : null
+          : list[0]
+        : null;
+    const done = list.filter((l) => l.completed).length;
+    return { idx, total: list.length, next, done };
+  });
+
+  const piecesNow = createMemo(() => (fen() ? countPiecesOnBoard(fen()) : 0));
+
+  const stockfishChoiceOptions = createMemo(() =>
+    STOCKFISH_LEVELS.map((lvl) => ({
+      id: String(lvl.elo),
+      label: lvl.label,
+    }))
+  );
+
+  const scrollActiveRowIntoList = (lessonId: string) => {
+    const list = lessonListEl;
+    if (!list) return;
+    const row = list.querySelector<HTMLElement>(`[data-lesson-id="${CSS.escape(lessonId)}"]`);
+    if (!row) return;
+    const rowTop = row.offsetTop;
+    const rowBottom = rowTop + row.offsetHeight;
+    if (rowTop < list.scrollTop) {
+      list.scrollTop = Math.max(0, rowTop - 8);
+    } else if (rowBottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = rowBottom - list.clientHeight + 8;
+    }
+  };
+
+  const selectLesson = (lesson: EndgameLesson, keepListScroll = false) => {
     lessonSessionId++;
     moveAbort?.abort();
     syzygyAbort?.abort();
@@ -95,9 +285,53 @@ export function EndgamesModule() {
     setLoadingSyzygy(false);
     setStatusMsg('');
     setOutcomeTone('neutral');
+    setMoveFeedback('');
+    setMoveFeedbackTone('neutral');
+    setTechniqueOpen(false);
     setHintIdx(-1);
     setArrows([]);
+    setActiveSyzygyUci(null);
     setSyzygy(null);
+    if (!keepListScroll) {
+      queueMicrotask(() => scrollActiveRowIntoList(lesson.id));
+    }
+  };
+
+  const handleCategoryChange = (nextCat: EndgameCategoryFilter) => {
+    setCategory(nextCat);
+    const nextList = nextCat === 'all' ? lessons() : lessons().filter((l) => l.category === nextCat);
+    const cur = selected();
+    const curInList = cur ? nextList.some((l) => l.id === cur.id) : false;
+    if (!curInList && nextList.length > 0 && movesCount() === 0 && !statusMsg()) {
+      const firstTodo = nextList.find((l) => !l.completed) ?? nextList[0];
+      if (firstTodo) selectLesson(firstTodo, true);
+    }
+  };
+
+  const goNextLesson = () => {
+    const next = activeFilteredMeta().next;
+    if (next) selectLesson(next);
+  };
+
+  const revealNextHint = () => {
+    const cur = selected();
+    if (!cur) return;
+    setTechniqueOpen(true);
+    if (cur.hints.length > 0) {
+      setHintIdx((i) => Math.min(cur.hints.length - 1, i + 1));
+    }
+  };
+
+  const saveProgress = async (lessonId: string, completed: boolean, totalPlayerMoves: number) => {
+    try {
+      await api.post(`/api/endgames/${lessonId}/progress`, {
+        completed,
+        movesCount: totalPlayerMoves,
+        ...(completed ? { movesUsed: totalPlayerMoves } : {}),
+      });
+    } catch {
+      // Progress save failed transiently; keep local drill responsive
+    }
   };
 
   const loadLessons = async (currentLang = lang()) => {
@@ -112,24 +346,118 @@ export function EndgamesModule() {
       setLessons(res.lessons);
       const cur = selected();
       if (!cur && res.lessons[0]) {
-        selectLesson(res.lessons[0]);
+        selectLesson(res.lessons[0], true);
       } else if (cur) {
         const refreshed = res.lessons.find((l) => l.id === cur.id);
         if (refreshed) setSelected(refreshed);
       }
     } catch (err) {
       if (!isAbortError(err)) {
-        // ignore transient error
+        showToast(tr('Could not load endgame positions.', 'No se pudieron cargar los finales.'), 'err');
       }
     } finally {
       if (!disposed && !ac.signal.aborted) setLoadingLessons(false);
     }
   };
 
+  const querySyzygy = async (): Promise<boolean> => {
+    const currentFen = fen();
+    if (!currentFen || countPiecesOnBoard(currentFen) > 7) return false;
+    const session = lessonSessionId;
+    syzygyAbort?.abort();
+    const ac = new AbortController();
+    syzygyAbort = ac;
+    setLoadingSyzygy(true);
+    try {
+      const res = await apiRequest<SyzygyState>(
+        `/api/endgames/syzygy?fen=${encodeURIComponent(currentFen)}&lang=${lang()}`,
+        { signal: ac.signal }
+      );
+      if (disposed || ac.signal.aborted || session !== lessonSessionId) return false;
+      setSyzygy(res);
+      const bestMove = res.data?.moves?.[0];
+      if (bestMove) {
+        setActiveSyzygyUci(bestMove.uci);
+        setArrows([{ from: bestMove.uci.slice(0, 2), to: bestMove.uci.slice(2, 4), brush: 'green' }]);
+      } else {
+        setActiveSyzygyUci(null);
+      }
+      if (res.data) {
+        queueMicrotask(() => triggerSpringPop(syzygyReadoutEl));
+      }
+      return Boolean(res.data);
+    } catch (err) {
+      if (!isAbortError(err)) {
+        showToast(tr('Could not query Syzygy tablebase.', 'Error consultando Tablebase Syzygy.'), 'err');
+      }
+      return false;
+    } finally {
+      if (!disposed && session === lessonSessionId) setLoadingSyzygy(false);
+    }
+  };
+
+  const copyFen = async () => {
+    const currentFen = fen();
+    if (!currentFen) return;
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(currentFen);
+      showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
+    } catch {
+      showToast(tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'), 'info');
+    }
+  };
+
   onMount(() => {
+    const keyAc = new AbortController();
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        if (document.querySelector('dialog[open]')) return;
+
+        const key = e.key.toLowerCase();
+        if (key === 'r') {
+          const cur = selected();
+          if (cur) {
+            e.preventDefault();
+            selectLesson(cur, true);
+          }
+        } else if (key === 'n') {
+          const next = activeFilteredMeta().next;
+          if (next) {
+            e.preventDefault();
+            selectLesson(next);
+          }
+        } else if (key === 'h') {
+          if (selected()) {
+            e.preventDefault();
+            revealNextHint();
+          }
+        } else if (key === 's' && piecesNow() <= 7 && !loadingSyzygy()) {
+          e.preventDefault();
+          void querySyzygy();
+        }
+      },
+      { signal: keyAc.signal }
+    );
+
     onCleanup(() => {
       disposed = true;
       lessonSessionId++;
+      keyAc.abort();
       lessonsAbort?.abort();
       moveAbort?.abort();
       syzygyAbort?.abort();
@@ -148,12 +476,14 @@ export function EndgamesModule() {
 
     if (chess.isCheckmate()) {
       const playerWon = chess.turn() !== playerTurnChar;
+      setMoveFeedback('');
+      setMoveFeedbackTone('neutral');
       if (playerWon && cur.goal === 'win') {
         setOutcomeTone('good');
         setStatusMsg(
           tr(
-            `Checkmate in ${totalPlayerMoves} moves. Endgame mastered.`,
-            `Jaque mate en ${totalPlayerMoves} jugadas. Final dominado.`
+            `Checkmate in ${formatMoveCount(totalPlayerMoves)}. Endgame mastered.`,
+            `Jaque mate en ${formatMoveCount(totalPlayerMoves)}. Final dominado.`
           )
         );
         playChessSound('finish', soundOn());
@@ -161,29 +491,24 @@ export function EndgamesModule() {
           triggerSpringPop(outcomeEl);
           triggerSpringPop(masteredBadgeEl);
         });
-        await api.post(`/api/endgames/${cur.id}/progress`, {
-          completed: true,
-          movesCount: totalPlayerMoves,
-          movesUsed: totalPlayerMoves,
-        });
+        await saveProgress(cur.id, true, totalPlayerMoves);
         await loadLessons();
         return true;
       }
       setOutcomeTone('bad');
       setStatusMsg(
-        tr('Checkmated. Reset and apply the key idea.', 'Recibiste mate. Reinicia e intenta de nuevo.')
+        tr('Checkmated. Reset and apply the key technique.', 'Recibiste mate. Reinicia e intenta de nuevo.')
       );
       playChessSound('wrong', soundOn());
       triggerErrorShake(boardWrapEl);
       queueMicrotask(() => triggerErrorShake(outcomeEl));
-      await api.post(`/api/endgames/${cur.id}/progress`, {
-        completed: false,
-        movesCount: totalPlayerMoves,
-      });
+      await saveProgress(cur.id, false, totalPlayerMoves);
       return true;
     }
 
     if (chess.isDraw() || chess.isStalemate() || chess.isInsufficientMaterial()) {
+      setMoveFeedback('');
+      setMoveFeedbackTone('neutral');
       if (cur.goal === 'draw') {
         setOutcomeTone('good');
         setStatusMsg(
@@ -194,69 +519,123 @@ export function EndgamesModule() {
           triggerSpringPop(outcomeEl);
           triggerSpringPop(masteredBadgeEl);
         });
-        await api.post(`/api/endgames/${cur.id}/progress`, {
-          completed: true,
-          movesCount: totalPlayerMoves,
-          movesUsed: totalPlayerMoves,
-        });
+        await saveProgress(cur.id, true, totalPlayerMoves);
         await loadLessons();
         return true;
       }
       setOutcomeTone('bad');
       setStatusMsg(
         tr(
-          'Ended in a draw, but the goal is to win. Try again.',
-          'Terminó en tablas, pero el objetivo era ganar.'
+          'Ended in a draw, but the objective is to win. Reset and try again.',
+          'Terminó en tablas, pero el objetivo era ganar. Reinicia e intenta de nuevo.'
         )
       );
       playChessSound('wrong', soundOn());
       triggerErrorShake(boardWrapEl);
       queueMicrotask(() => triggerErrorShake(outcomeEl));
-      await api.post(`/api/endgames/${cur.id}/progress`, {
-        completed: false,
-        movesCount: totalPlayerMoves,
-      });
+      await saveProgress(cur.id, false, totalPlayerMoves);
       return true;
     }
 
-    if (cur.goal === 'draw' && totalPlayerMoves >= 18) {
+    if (cur.goal === 'draw' && totalPlayerMoves >= DRAW_FORTRESS_TARGET_MOVES) {
+      setMoveFeedback('');
+      setMoveFeedbackTone('neutral');
       setOutcomeTone('good');
       setStatusMsg(
-        tr('Held the fortress for 18 moves. Defensive goal complete.', '18 jugadas sosteniendo la fortaleza.')
+        tr(
+          `Held the fortress for ${DRAW_FORTRESS_TARGET_MOVES} moves. Defensive goal complete.`,
+          `${DRAW_FORTRESS_TARGET_MOVES} jugadas sosteniendo la fortaleza. Final dominado.`
+        )
       );
       playChessSound('finish', soundOn());
       queueMicrotask(() => {
         triggerSpringPop(outcomeEl);
         triggerSpringPop(masteredBadgeEl);
       });
-      await api.post(`/api/endgames/${cur.id}/progress`, {
-        completed: true,
-        movesCount: totalPlayerMoves,
-        movesUsed: totalPlayerMoves,
-      });
+      await saveProgress(cur.id, true, totalPlayerMoves);
       await loadLessons();
       return true;
     }
     return false;
   };
 
+  const evaluateMoveWithSyzygy = (
+    cur: EndgameLesson,
+    prevSyzygyData: SyzygyResult | null | undefined,
+    playedUci: string,
+    wasPromotion: boolean
+  ) => {
+    const matched = prevSyzygyData?.moves?.find((m) => m.uci === playedUci);
+    if (matched) {
+      const playerOutcome = invertOpponentCategory(matched.category);
+      if (cur.goal === 'win') {
+        if (playerOutcome === 'win' || playerOutcome === 'maybe-win') {
+          setMoveFeedbackTone('good');
+          setMoveFeedback(
+            tr('Tablebase accurate — still winning.', 'Jugada exacta según Syzygy — sigue ganado.')
+          );
+          queueMicrotask(() => triggerSpringPop(moveFeedbackEl));
+          return;
+        }
+        setMoveFeedbackTone('bad');
+        setMoveFeedback(
+          tr(
+            'Inaccuracy — that move lets the forced win slip.',
+            'Imprecisión: esa jugada deja escapar la victoria forzada.'
+          )
+        );
+        playChessSound('wrong', soundOn());
+        triggerErrorShake(boardWrapEl);
+        queueMicrotask(() => triggerErrorShake(moveFeedbackEl));
+        return;
+      }
+
+      if (playerOutcome === 'loss' || playerOutcome === 'maybe-loss') {
+        setMoveFeedbackTone('bad');
+        setMoveFeedback(
+          tr('Careful — that move allows a forced loss.', 'Cuidado: esa jugada permite una derrota forzada.')
+        );
+        playChessSound('wrong', soundOn());
+        triggerErrorShake(boardWrapEl);
+        queueMicrotask(() => triggerErrorShake(moveFeedbackEl));
+        return;
+      }
+      setMoveFeedbackTone('good');
+      setMoveFeedback(
+        tr('Solid defense — holding the theoretical draw.', 'Defensa sólida — sostienes las tablas.')
+      );
+      queueMicrotask(() => triggerSpringPop(moveFeedbackEl));
+      return;
+    }
+
+    setMoveFeedback('');
+    setMoveFeedbackTone('neutral');
+    if (wasPromotion) {
+      queueMicrotask(() => triggerSpringPop(moveCounterEl));
+    }
+  };
+
   const handleMove = async (from: string, to: string, promotion?: string) => {
     const cur = selected();
-    if (!cur || thinking()) return;
+    if (!cur || thinking() || lessonFinished()) return;
     const session = lessonSessionId;
     const chess = new Chess(fen());
     const mv = chess.move({ from, to, promotion: promotion ?? 'q' });
     if (!mv) return;
 
+    const prevSyzygyData = syzygy()?.data;
+    const playedUci = `${from}${to}${mv.promotion ?? ''}`;
     const nextMoves = movesCount() + 1;
     setFen(chess.fen());
     setLastMove([from, to]);
     setMovesCount(nextMoves);
     setArrows([]);
+    setActiveSyzygyUci(null);
     setSyzygy(null);
     playChessSound(chess.inCheck() ? 'check' : mv.captured ? 'capture' : 'move', soundOn());
 
     if (await checkLessonOutcome(chess, nextMoves)) return;
+    evaluateMoveWithSyzygy(cur, prevSyzygyData, playedUci, Boolean(mv.promotion));
 
     moveAbort?.abort();
     const ac = new AbortController();
@@ -289,141 +668,185 @@ export function EndgamesModule() {
       }
     } catch (err) {
       if (!isAbortError(err)) {
-        // ignore transient error
+        showToast(
+          tr('Engine reply interrupted. Try resetting.', 'Respuesta del motor interrumpida.'),
+          'info'
+        );
       }
     } finally {
       if (!disposed && session === lessonSessionId) setThinking(false);
     }
   };
 
-  const querySyzygy = async (): Promise<boolean> => {
-    if (!fen()) return false;
-    const session = lessonSessionId;
-    syzygyAbort?.abort();
-    const ac = new AbortController();
-    syzygyAbort = ac;
-    setLoadingSyzygy(true);
-    try {
-      const res = await apiRequest<{
-        available?: boolean;
-        cached?: boolean;
-        offline?: boolean;
-        reason?: string;
-        data?: SyzygyResult | null;
-      }>(`/api/endgames/syzygy?fen=${encodeURIComponent(fen())}&lang=${lang()}`, { signal: ac.signal });
-      if (disposed || ac.signal.aborted || session !== lessonSessionId) return false;
-      setSyzygy(res);
-      if (res.data?.moves?.[0]) {
-        const best = res.data.moves[0].uci;
-        setArrows([{ from: best.slice(0, 2), to: best.slice(2, 4), brush: 'green' }]);
-      }
-      return true;
-    } catch (err) {
-      if (!isAbortError(err)) {
-        showToast(tr('Could not query Syzygy tablebase.', 'Error consultando Tablebase Syzygy.'), 'err');
-      }
-      return false;
-    } finally {
-      if (!disposed && session === lessonSessionId) setLoadingSyzygy(false);
-    }
-  };
-
-  const filtered = createMemo(() =>
-    category() === 'all' ? lessons() : lessons().filter((l) => l.category === category())
-  );
-  const completedCount = createMemo(() => lessons().filter((l) => l.completed).length);
-  const piecesNow = createMemo(() => (fen() ? countPiecesOnBoard(fen()) : 0));
-
-  const stockfishChoiceOptions = createMemo(() =>
-    STOCKFISH_LEVELS.map((lvl) => ({
-      id: String(lvl.elo),
-      label: lvl.label,
-    }))
-  );
-
   return (
     <div class="space-y-3">
-      {/* Sleek borderless underline sub-tabs (eliminates double stacked dark pill bar) */}
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" aria-label={tr('Endgame categories', 'Categorías de finales')} class="dc-subtabs">
+      {/* Category Filter Pills + Global Mastery Progress Readout & Bar */}
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <fieldset
+          aria-label={tr('Endgame categories', 'Categorías de finales')}
+          class="flex flex-wrap items-center gap-1.5"
+          style={{ border: 'none', padding: 0, margin: 0 }}
+        >
           <For each={categories()}>
             {(cat) => {
               const active = () => category() === cat.id;
+              const allDone = () => cat.total > 0 && cat.done >= cat.total;
               return (
                 <button
                   type="button"
-                  role="tab"
-                  class="dc-subtab"
-                  aria-selected={active() ? 'true' : 'false'}
-                  onClick={() => setCategory(cat.id)}
+                  class="dc-filter-pill gap-1.5"
+                  aria-pressed={active() ? 'true' : 'false'}
+                  onClick={() => handleCategoryChange(cat.id)}
                 >
-                  {cat.label}
+                  <span>{cat.label}</span>
+                  <span
+                    class="text-[10.5px] tabular-nums"
+                    style={{
+                      color: allDone() ? 'var(--state-good)' : undefined,
+                      opacity: allDone() ? 1 : 0.65,
+                    }}
+                  >
+                    {cat.total}
+                  </span>
                 </button>
               );
             }}
           </For>
-        </div>
+        </fieldset>
 
-        <span ref={masteredBadgeEl} class="inline-flex">
-          <DuBadge tone="primary" size="sm" mono>
-            {tr('Mastered', 'Dominados')} <DuRollingNumber value={completedCount()} /> / {lessons().length}
-          </DuBadge>
-        </span>
+        <div class="flex items-center gap-2.5">
+          <span ref={masteredBadgeEl} class="inline-flex">
+            <DuBadge
+              tone={completedCount() > 0 && completedCount() >= totalCount() ? 'success' : 'primary'}
+              size="sm"
+              mono
+            >
+              <DuRollingNumber
+                value={completedCount()}
+                prefix={`${tr('Mastered', 'Dominados')} `}
+                suffix={` / ${totalCount()}`}
+              />
+            </DuBadge>
+          </span>
+
+          <div class="flex items-center gap-2">
+            <div
+              role="progressbar"
+              aria-label={tr('Endgame mastery progress', 'Progreso de dominio de finales')}
+              aria-valuemin={0}
+              aria-valuemax={totalCount()}
+              aria-valuenow={completedCount()}
+              aria-valuetext={`${completedCount()} / ${totalCount()} (${completionPct()}%)`}
+              class="relative h-2 w-24 sm:w-28 overflow-hidden rounded-full bg-[var(--bg-elevated)]"
+              style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
+            >
+              <div
+                class="h-full w-full origin-left rounded-full"
+                style={{
+                  background:
+                    completedCount() >= totalCount() && totalCount() > 0
+                      ? 'var(--state-good)'
+                      : 'var(--accent)',
+                  transform: `scaleX(${completionRatio()})`,
+                  transition: 'transform calc(260ms * var(--motion-scale, 1)) var(--ease-crisp)',
+                }}
+              />
+            </div>
+            <span class="text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+              {completionPct()}%
+            </span>
+          </div>
+        </div>
       </div>
 
+      {/* Main 3-Column Studio Grid — Board first on 390×844 mobile, List | Board | Card on 1440×900 desktop */}
       <div class="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-        {/* Lesson List Sidebar — Unified Tonal Row Cards */}
+        {/* Left Sidebar on Desktop / Bottom Index on Mobile */}
         <div
-          class="block max-h-[590px] overflow-y-auto space-y-1 rounded-[13px] bg-[var(--bg-surface)] p-2 xl:col-span-3"
+          class="order-3 flex flex-col overflow-hidden rounded-[13px] bg-[var(--bg-surface)] xl:order-1 xl:col-span-3"
           style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
         >
-          <DuSkeletonReveal loading={loadingLessons()} variant="list" rows={7}>
-            <div class="space-y-1">
-              <For each={filtered()}>
-                {(lesson) => {
-                  const isActive = () => selected()?.id === lesson.id;
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => selectLesson(lesson)}
-                      data-active={isActive() ? 'true' : 'false'}
-                      aria-pressed={isActive() ? 'true' : 'false'}
-                      class="dc-row-card flex h-auto w-full flex-col items-start gap-0.5 text-left cursor-pointer"
-                      style={{
-                        padding: '8px 10px',
-                        background: isActive() ? undefined : 'transparent',
-                      }}
-                    >
-                      <div class="flex w-full min-w-0 items-center justify-between gap-2">
-                        <span class="block min-w-0 flex-1 truncate text-[13px] font-medium leading-[1.35] text-[var(--text-primary)]">
-                          {lesson.title}
-                        </span>
-                        <Show when={lesson.completed}>
-                          <CheckCircle2
-                            class="h-3.5 w-3.5 shrink-0"
-                            style={{ color: 'var(--state-good)' }}
-                            aria-hidden="true"
-                          />
-                        </Show>
-                      </div>
-                      <div class="block w-full truncate text-[11px] leading-[1.35] text-[var(--text-muted)] tabular-nums">
-                        {lesson.goal === 'win' ? tr('Win', 'Ganar') : tr('Draw', 'Tablas')} ·{' '}
-                        {tr('Level', 'Nivel')} {lesson.difficulty}/4
-                      </div>
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
-          </DuSkeletonReveal>
+          <div
+            class="flex items-center justify-between gap-2 px-3 py-2 text-[11.5px]"
+            style={{ 'border-bottom': '1px solid var(--border-subtle)' }}
+          >
+            <span class="font-medium text-[var(--text-secondary)]">
+              {categories().find((c) => c.id === category())?.label ?? tr('All', 'Todos')}
+            </span>
+            <span class="text-[var(--text-muted)] tabular-nums">
+              {activeFilteredMeta().done}/{activeFilteredMeta().total} {tr('done', 'listos')}
+            </span>
+          </div>
+
+          <div ref={lessonListEl} class="max-h-[320px] overflow-y-auto p-1.5 space-y-1 xl:max-h-[550px]">
+            <DuSkeletonReveal loading={loadingLessons()} variant="list" rows={7}>
+              <Show
+                when={filtered().length > 0}
+                fallback={
+                  <p class="px-2.5 py-4 text-center text-[12px] text-[var(--text-muted)] m-0">
+                    {tr('No endgame positions in this category.', 'No hay finales en esta categoría.')}
+                  </p>
+                }
+              >
+                <div class="space-y-1">
+                  <For each={filtered()}>
+                    {(lesson, idx) => {
+                      const isActive = () => selected()?.id === lesson.id;
+                      return (
+                        <button
+                          type="button"
+                          data-lesson-id={lesson.id}
+                          onClick={() => selectLesson(lesson, true)}
+                          data-active={isActive() ? 'true' : 'false'}
+                          aria-pressed={isActive() ? 'true' : 'false'}
+                          class="dc-row-card flex h-auto w-full flex-col items-start gap-0.5 text-left cursor-pointer"
+                          style={{
+                            padding: '8px 10px',
+                            background: isActive() ? undefined : 'transparent',
+                          }}
+                        >
+                          <div class="flex w-full min-w-0 items-center justify-between gap-2">
+                            <span class="text-[10.5px] font-medium text-[var(--text-muted)] tabular-nums shrink-0">
+                              {String(idx() + 1).padStart(2, '0')}
+                            </span>
+                            <span class="block min-w-0 flex-1 truncate text-[12.5px] font-medium leading-[1.35] text-[var(--text-primary)]">
+                              {lesson.title}
+                            </span>
+                            <Show when={lesson.completed}>
+                              <CheckCircle2
+                                class="h-3.5 w-3.5 shrink-0"
+                                style={{ color: 'var(--state-good)' }}
+                                aria-hidden="true"
+                              />
+                            </Show>
+                          </div>
+                          <div class="flex w-full min-w-0 items-center justify-between gap-2 pl-[22px] text-[11px] leading-[1.35] text-[var(--text-muted)] tabular-nums">
+                            <span class="truncate">
+                              {lesson.goal === 'win' ? tr('Win', 'Ganar') : tr('Hold draw', 'Tablas')} ·{' '}
+                              {tr('Lv.', 'Nv.')} {lesson.difficulty}/4
+                            </span>
+                            <Show when={lesson.bestMoves !== null && lesson.bestMoves !== undefined}>
+                              <span class="shrink-0 opacity-85">
+                                {tr('Best', 'Mejor')} {lesson.bestMoves}
+                              </span>
+                            </Show>
+                          </div>
+                        </button>
+                      );
+                    }}
+                  </For>
+                </div>
+              </Show>
+            </DuSkeletonReveal>
+          </div>
         </div>
 
-        {/* Center Board + Compact Segmented Strength & Action Bar */}
-        <div class="flex flex-col items-center gap-2.5 xl:col-span-5">
+        {/* Center Board + Instant Reset / Next / Copy FEN / Open in Analyze Ergonomics */}
+        <div class="order-1 flex flex-col items-center gap-2.5 xl:order-2 xl:col-span-5">
           <div
             ref={boardWrapEl}
             class="flex w-full flex-col gap-2.5"
-            style={{ 'max-width': 'min(calc(100dvh - 210px), 540px)' }}
+            style={{ 'max-width': 'min(calc(100dvh - 215px), 540px)' }}
           >
             <DuSkeletonReveal loading={loadingLessons() && !selected()} variant="board">
               <Show when={selected()}>
@@ -431,7 +854,7 @@ export function EndgamesModule() {
                   <ChessboardSolid
                     fen={fen()}
                     orientation={lesson().playerColor}
-                    movableColor={thinking() ? null : lesson().playerColor}
+                    movableColor={thinking() || lessonFinished() ? null : lesson().playerColor}
                     lastMove={lastMove()}
                     arrows={arrows()}
                     onMove={(f, t, p) => void handleMove(f, t, p)}
@@ -441,19 +864,87 @@ export function EndgamesModule() {
               </Show>
             </DuSkeletonReveal>
 
-            <div
-              class="content-box surface-container-low w-full"
-              style={{
-                padding: '8px 12px',
-                'flex-direction': 'row',
-                'flex-wrap': 'wrap',
-                'align-items': 'center',
-                'justify-content': 'space-between',
-                gap: '8px',
-              }}
-            >
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-[11.5px] font-medium text-[var(--text-secondary)]">Stockfish</span>
+            <div class="content-box surface-container-low w-full" style={{ padding: '8px 10px', gap: '8px' }}>
+              {/* Primary Ergonomics Row: Reset / Next / Copy FEN / Open in Analyze */}
+              <div class="flex flex-wrap items-center justify-between gap-1.5">
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cur = selected();
+                      if (cur) selectLesson(cur, true);
+                    }}
+                    title={tr('Reset position (R)', 'Reiniciar posición (R)')}
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                  >
+                    <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{tr('Reset', 'Reiniciar')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!activeFilteredMeta().next}
+                    onClick={goNextLesson}
+                    title={tr('Next endgame (N)', 'Siguiente final (N)')}
+                    class={
+                      outcomeTone() === 'good'
+                        ? 'style-7 slim rounded primary-container on-primary-container-text anim-ripple inline-flex items-center gap-1.5'
+                        : 'dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal'
+                    }
+                    style={
+                      outcomeTone() === 'good'
+                        ? { 'min-block-size': '28px', padding: '0 10px', 'font-size': '12px' }
+                        : undefined
+                    }
+                  >
+                    <span>{tr('Next', 'Siguiente')}</span>
+                    <ArrowRight class="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div class="flex items-center gap-1.5">
+                  <DuIconSwapButton
+                    icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
+                    iconOnly
+                    title={tr('Copy FEN', 'Copiar FEN')}
+                    ariaLabel={tr('Copy endgame FEN', 'Copiar FEN del final')}
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon dc-tool-btn--tonal"
+                    onClick={copyFen}
+                  />
+
+                  <button
+                    type="button"
+                    disabled={!selected()}
+                    onClick={() => {
+                      const cur = selected();
+                      if (cur) openInAnalysis({ fen: fen(), title: cur.title });
+                    }}
+                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                  >
+                    <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span class="hidden sm:inline">{tr('Open in Analyze', 'Abrir en Análisis')}</span>
+                    <span class="sm:hidden">{tr('Analyze', 'Analizar')}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Sparring Strength Row */}
+              <div
+                class="flex flex-wrap items-center justify-between gap-2 pt-2"
+                style={{ 'border-top': '1px solid var(--border-subtle)' }}
+              >
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-[11.5px] font-medium text-[var(--text-secondary)]">Stockfish</span>
+                  <Show when={thinking()}>
+                    <span
+                      class="text-[11px] font-medium"
+                      style={{ color: 'var(--accent)' }}
+                      aria-live="polite"
+                    >
+                      {tr('Thinking…', 'Pensando…')}
+                    </span>
+                  </Show>
+                </div>
                 <DuPrettyChoice
                   compact
                   ariaLabel={tr('Stockfish endgame strength', 'Fuerza de Stockfish')}
@@ -462,249 +953,425 @@ export function EndgamesModule() {
                   options={stockfishChoiceOptions()}
                 />
               </div>
-
-              <div class="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const s = selected();
-                    if (s) selectLesson(s);
-                  }}
-                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-                >
-                  <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{tr('Reset', 'Reiniciar')}</span>
-                </button>
-                <DuIconSwapButton
-                  icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
-                  iconOnly
-                  title={tr('Copy FEN', 'Copiar FEN')}
-                  ariaLabel={tr('Copy endgame FEN', 'Copiar FEN del final')}
-                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon dc-tool-btn--tonal"
-                  onClick={async () => {
-                    if (!fen()) return;
-                    try {
-                      await navigator.clipboard?.writeText(fen());
-                      showToast(tr('FEN copied.', 'FEN copiada.'), 'ok');
-                    } catch {
-                      showToast(
-                        tr('Could not access clipboard.', 'No se pudo acceder al portapapeles.'),
-                        'info'
-                      );
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const s = selected();
-                    if (s) openInAnalysis({ fen: fen(), title: s.title });
-                  }}
-                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-                >
-                  <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{tr('Analyze', 'Analizar')}</span>
-                </button>
-              </div>
             </div>
           </div>
         </div>
 
-        {/* Right Technique & Syzygy Panel */}
-        <div class="space-y-3 xl:col-span-4">
-          <DuSkeletonReveal loading={loadingLessons() && !selected()} variant="card" rows={5}>
+        {/* Active Endgame Card: Objective, Syzygy WDL/DTZ Strip & Collapsible Key Technique Hints */}
+        <div class="order-2 space-y-3 xl:order-3 xl:col-span-4">
+          <DuSkeletonReveal loading={loadingLessons() && !selected()} variant="card" rows={6}>
             <Show when={selected()}>
               {(lesson) => (
-                <div class="space-y-3">
-                  <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
-                    <div class="flex items-center justify-between gap-2">
+                <section class="content-box surface-container-low" style={{ padding: '16px', gap: '12px' }}>
+                  {/* Objective Badge + Side + Moves Readout */}
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-1.5">
                       <DuBadge
                         tone={lesson().goal === 'win' ? 'primary' : 'info'}
                         size="sm"
-                        icon={() => <Crown class="h-3 w-3" aria-hidden="true" />}
+                        icon={() =>
+                          lesson().goal === 'win' ? (
+                            <Crown class="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <Shield class="h-3 w-3" aria-hidden="true" />
+                          )
+                        }
                       >
-                        {lesson().goal === 'win'
-                          ? tr('Goal: Win', 'Objetivo: Ganar')
-                          : tr('Goal: Hold draw', 'Objetivo: Sostener tablas')}
+                        {lesson().goal === 'win' ? tr('Win', 'Ganar') : tr('Hold draw', 'Sostener tablas')}
                       </DuBadge>
-                      <span class="text-[12px] text-[var(--text-muted)] tabular-nums">
-                        {tr('Moves:', 'Jugadas:')} <DuRollingNumber value={movesCount()} />
-                      </span>
-                    </div>
 
-                    <h3 class="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] m-0">
-                      <DuSlotText text={lesson().title} />
-                    </h3>
-                    <p class="text-[12.5px] text-[var(--text-secondary)] m-0 leading-relaxed">
-                      {lesson().summary}
-                    </p>
+                      <DuTag size="sm" tone="neutral">
+                        <span class="inline-flex items-center gap-1.5">
+                          <span
+                            class="inline-block h-2 w-2 rounded-full shrink-0"
+                            style={{
+                              background: lesson().playerColor === 'white' ? '#f5f5f5' : '#1f232b',
+                              border: SIDE_DOT_BORDER,
+                            }}
+                            aria-hidden="true"
+                          />
+                          {lesson().playerColor === 'white' ? tr('White', 'Blancas') : tr('Black', 'Negras')}
+                        </span>
+                      </DuTag>
 
-                    <DuPrettyDetails
-                      open
-                      icon={() => <Lightbulb class="h-3.5 w-3.5 text-[var(--accent)]" />}
-                      summary={tr('Key technique', 'Idea técnica clave')}
-                    >
-                      <p class="text-[12.5px] text-[var(--text-primary)] m-0 pt-1 leading-relaxed">
-                        {lesson().keyIdea}
-                      </p>
-                    </DuPrettyDetails>
-
-                    <div aria-live="polite">
-                      <Show when={statusMsg()}>
-                        <div
-                          ref={outcomeEl}
-                          class="dc-row-card text-[12.5px]"
-                          data-active="true"
-                          style={
-                            outcomeTone() === 'good'
-                              ? {
-                                  background:
-                                    'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))',
-                                  color: 'var(--text-primary)',
-                                }
-                              : outcomeTone() === 'bad'
-                                ? {
-                                    background:
-                                      'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
-                                    color: 'var(--state-danger)',
-                                  }
-                                : { color: 'var(--text-primary)' }
-                          }
+                      <Show when={lesson().completed}>
+                        <DuBadge
+                          tone="success"
+                          size="sm"
+                          icon={() => <CheckCircle2 class="h-3 w-3" aria-hidden="true" />}
                         >
-                          {statusMsg()}
-                        </div>
+                          {tr('Mastered', 'Dominado')}
+                        </DuBadge>
                       </Show>
                     </div>
 
-                    <div class="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setHintIdx((i) => Math.min(lesson().hints.length - 1, i + 1))}
-                        class="dc-tool-btn dc-tool-btn--tonal"
-                      >
-                        <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>
-                          {hintIdx() < 0
-                            ? tr('Show hint 1', 'Ver pista 1')
-                            : `${tr('Next hint', 'Siguiente pista')} (${hintIdx() + 1}/${lesson().hints.length})`}
+                    <span
+                      ref={moveCounterEl}
+                      class="inline-flex items-baseline gap-1 text-[12px] text-[var(--text-muted)] tabular-nums"
+                    >
+                      <span>{tr('Moves', 'Jugadas')}</span>
+                      <DuRollingNumber
+                        value={movesCount()}
+                        suffix={lesson().goal === 'draw' ? `/${DRAW_FORTRESS_TARGET_MOVES}` : undefined}
+                      />
+                    </span>
+                  </div>
+
+                  {/* Title & Concise Briefing */}
+                  <div class="space-y-1">
+                    <div class="flex items-baseline justify-between gap-2">
+                      <h3 class="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] m-0 leading-snug">
+                        <DuSlotText text={lesson().title} />
+                      </h3>
+                      <Show when={activeFilteredMeta().idx >= 0}>
+                        <span class="shrink-0 text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+                          {activeFilteredMeta().idx + 1}/{activeFilteredMeta().total}
                         </span>
-                      </button>
+                      </Show>
+                    </div>
+                    <p class="text-[12.5px] text-[var(--text-secondary)] m-0 leading-relaxed">
+                      {lesson().summary}
+                    </p>
+                  </div>
+
+                  {/* Outcome / Tactile Move Feedback Banner */}
+                  <div aria-live="polite" class="space-y-2">
+                    <Show when={statusMsg()}>
+                      <div
+                        ref={outcomeEl}
+                        class="dc-row-card flex flex-wrap items-center justify-between gap-2 text-[12.5px]"
+                        data-active="true"
+                        style={
+                          outcomeTone() === 'good'
+                            ? {
+                                background: 'color-mix(in oklab, var(--state-good) 12%, var(--bg-elevated))',
+                                color: 'var(--text-primary)',
+                              }
+                            : outcomeTone() === 'bad'
+                              ? {
+                                  background:
+                                    'color-mix(in oklab, var(--state-danger) 12%, var(--bg-elevated))',
+                                  color: 'var(--state-danger)',
+                                }
+                              : { color: 'var(--text-primary)' }
+                        }
+                      >
+                        <div class="flex min-w-0 flex-1 items-start gap-2">
+                          <Show
+                            when={outcomeTone() === 'good'}
+                            fallback={<XCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
+                          >
+                            <CheckCircle2
+                              class="mt-0.5 h-4 w-4 shrink-0"
+                              style={{ color: 'var(--state-good)' }}
+                              aria-hidden="true"
+                            />
+                          </Show>
+                          <span class="leading-snug">{statusMsg()}</span>
+                        </div>
+                        <Show when={outcomeTone() === 'good' && activeFilteredMeta().next}>
+                          <button
+                            type="button"
+                            onClick={goNextLesson}
+                            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0"
+                          >
+                            <span>{tr('Next', 'Siguiente')}</span>
+                            <ArrowRight class="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </Show>
+                        <Show when={outcomeTone() === 'bad'}>
+                          <button
+                            type="button"
+                            onClick={() => selectLesson(lesson(), true)}
+                            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal shrink-0"
+                          >
+                            <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tr('Retry', 'Reintentar')}</span>
+                          </button>
+                        </Show>
+                      </div>
+                    </Show>
+
+                    <Show when={!statusMsg() && moveFeedback()}>
+                      <div
+                        ref={moveFeedbackEl}
+                        class="dc-row-card flex items-start gap-2 text-[12px]"
+                        style={
+                          moveFeedbackTone() === 'good'
+                            ? {
+                                background: 'color-mix(in oklab, var(--state-good) 11%, var(--bg-elevated))',
+                                color: 'var(--text-primary)',
+                              }
+                            : moveFeedbackTone() === 'bad'
+                              ? {
+                                  background:
+                                    'color-mix(in oklab, var(--state-danger) 11%, var(--bg-elevated))',
+                                  color: 'var(--state-danger)',
+                                }
+                              : { color: 'var(--text-secondary)' }
+                        }
+                      >
+                        <Show
+                          when={moveFeedbackTone() === 'good'}
+                          fallback={<AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                        >
+                          <CheckCircle2
+                            class="mt-0.5 h-3.5 w-3.5 shrink-0"
+                            style={{ color: 'var(--state-good)' }}
+                            aria-hidden="true"
+                          />
+                        </Show>
+                        <span class="leading-snug">{moveFeedback()}</span>
+                      </div>
+                    </Show>
+                  </div>
+
+                  {/* Syzygy Tablebase WDL / DTZ Readout Strip */}
+                  <div
+                    class="rounded-[10px] bg-[var(--bg-elevated)] p-2.5 space-y-2.5"
+                    style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
+                  >
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <Table2 class="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                        <span class="text-[12px] font-semibold text-[var(--text-primary)]">Syzygy</span>
+                        <DuBadge tone={piecesNow() <= 7 ? 'info' : 'neutral'} size="xs" mono>
+                          {piecesNow() <= 7
+                            ? `${piecesNow()}/7 ${tr('pcs', 'pzs')}`
+                            : `${piecesNow()} ${tr('pcs · >7', 'pzs · >7')}`}
+                        </DuBadge>
+                        <Show when={syzygy()?.cached}>
+                          <DuTag size="xs" tone="neutral">
+                            {tr('Cached', 'Caché')}
+                          </DuTag>
+                        </Show>
+                      </div>
 
                       <DuAsyncButton
                         compact
-                        label={`Syzygy (${piecesNow()} ${tr('pieces', 'piezas')})`}
+                        label={
+                          syzygy()?.data ? tr('Refresh', 'Actualizar') : tr('Query WDL', 'Consultar WDL')
+                        }
                         loadingLabel={tr('Querying…', 'Consultando…')}
-                        successLabel={tr('Loaded', 'Listo')}
+                        successLabel={tr('Exact', 'Exacto')}
+                        disabled={piecesNow() > 7}
+                        title={
+                          piecesNow() > 7
+                            ? tr(
+                                'Syzygy tablebase covers 7 pieces or fewer',
+                                'La tablebase Syzygy cubre 7 piezas o menos'
+                              )
+                            : tr(
+                                'Query exact Syzygy WDL/DTZ evaluation (S)',
+                                'Consultar evaluación exacta Syzygy WDL/DTZ (S)'
+                              )
+                        }
                         icon={() => <Table2 class="h-3.5 w-3.5" aria-hidden="true" />}
                         onAction={querySyzygy}
                         class="style-7 slim rounded primary-container on-primary-container-text anim-ripple"
                       />
                     </div>
 
-                    <Show when={hintIdx() >= 0}>
-                      <DuPrettyDetails
-                        open
-                        icon={() => <HelpCircle class="h-3.5 w-3.5 text-[var(--accent)]" />}
-                        summary={tr('Unlocked hints', 'Pistas desbloqueadas')}
-                        badge={`${hintIdx() + 1}/${lesson().hints.length}`}
-                      >
-                        <div class="space-y-1.5 pt-1">
-                          <For each={lesson().hints.slice(0, hintIdx() + 1)}>
-                            {(h, idx) => (
-                              <div class="text-[12px] text-[var(--text-secondary)] leading-relaxed">
-                                <strong class="text-[var(--accent)]">
-                                  {tr('Hint', 'Pista')} {idx() + 1}:
-                                </strong>{' '}
-                                {h}
-                              </div>
-                            )}
-                          </For>
-                        </div>
-                      </DuPrettyDetails>
+                    <Show when={loadingSyzygy()}>
+                      <DuMatrixThinking
+                        label={tr('Querying Syzygy WDL/DTZ…', 'Consultando Syzygy WDL/DTZ…')}
+                      />
                     </Show>
-                  </section>
 
-                  <Show when={loadingSyzygy()}>
-                    <div class="content-box surface-container-low" style={{ padding: '14px' }}>
-                      <DuMatrixThinking label={tr('Querying Syzygy tablebase…', 'Consultando Syzygy…')} />
-                    </div>
-                  </Show>
+                    <Show when={!loadingSyzygy() && !syzygy() && piecesNow() > 7}>
+                      <p class="m-0 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+                        {tr(
+                          'Trade down to 7 pieces or fewer for exact WDL/DTZ lookup. Local Stockfish remains active.',
+                          'Simplifica a 7 piezas o menos para WDL/DTZ exacto. Stockfish local sigue activo.'
+                        )}
+                      </p>
+                    </Show>
 
-                  <Show when={syzygy()}>
-                    {(syz) => (
-                      <section
-                        class="content-box surface-container-low"
-                        style={{ padding: '16px', gap: '10px' }}
-                      >
-                        <h4 class="text-[13px] font-semibold text-[var(--text-primary)] m-0">
-                          {tr('Syzygy Tablebase (up to 7 pieces)', 'Tablebase Syzygy (hasta 7 piezas)')}
-                        </h4>
+                    <Show when={!loadingSyzygy() && syzygy()}>
+                      {(syz) => (
                         <Show
                           when={syz().data}
                           fallback={
-                            <p class="text-[12px] text-[var(--text-muted)] m-0">
-                              {syz().reason ||
-                                (syz().offline
-                                  ? tr(
-                                      'Offline — previously queried positions remain cached.',
-                                      'Sin conexión para consultar Syzygy (posiciones previas siguen en caché).'
-                                    )
-                                  : tr(
-                                      'Syzygy covers positions with 7 pieces or fewer.',
-                                      'Syzygy solo cubre posiciones de 7 piezas o menos.'
-                                    ))}
-                            </p>
+                            <div
+                              class="flex flex-wrap items-center gap-2 pt-2 text-[12px] text-[var(--text-muted)]"
+                              style={{ 'border-top': '1px solid var(--border-subtle)' }}
+                            >
+                              <DuBadge tone={syz().offline ? 'warning' : 'neutral'} size="xs">
+                                {syz().offline
+                                  ? tr('Offline', 'Sin conexión')
+                                  : tr('Unavailable', 'No disponible')}
+                              </DuBadge>
+                              <span class="leading-snug">
+                                {syz().reason ||
+                                  tr(
+                                    'Syzygy covers positions with 7 pieces or fewer.',
+                                    'Syzygy solo cubre posiciones de 7 piezas o menos.'
+                                  )}
+                              </span>
+                            </div>
                           }
                         >
-                          {(data) => (
-                            <div class="space-y-2">
-                              <div class="flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
-                                <span>{tr('Exact result:', 'Evaluación exacta:')}</span>
-                                <DuBadge tone="primary" size="sm" mono>
-                                  {data().category}
-                                  <Show when={data().dtm !== null}>
-                                    {` · ${tr('Mate in', 'Mate en')} ${Math.abs(data().dtm!)}`}
+                          {(data) => {
+                            const wdl = () => describeSyzygyWdl(data().category);
+                            return (
+                              <div
+                                class="space-y-2 pt-2"
+                                style={{ 'border-top': '1px solid var(--border-subtle)' }}
+                              >
+                                <div ref={syzygyReadoutEl} class="flex flex-wrap items-center gap-1.5">
+                                  <DuBadge tone={wdl().tone} size="sm" mono>
+                                    WDL: {wdl().label}
+                                  </DuBadge>
+                                  <Show when={data().dtz !== null && data().dtz !== undefined}>
+                                    <DuBadge tone="neutral" size="sm" mono>
+                                      DTZ {Math.abs(data().dtz ?? 0)}
+                                    </DuBadge>
                                   </Show>
-                                </DuBadge>
+                                  <Show when={data().dtm !== null && data().dtm !== undefined}>
+                                    <DuBadge tone="primary" size="sm" mono>
+                                      DTM {Math.abs(data().dtm ?? 0)}
+                                    </DuBadge>
+                                  </Show>
+                                </div>
+
+                                <Show when={data().moves.length > 0}>
+                                  <div class="space-y-1">
+                                    <For each={data().moves.slice(0, 5)}>
+                                      {(m) => {
+                                        const isSelectedMove = () => activeSyzygyUci() === m.uci;
+                                        const playerWdl = () =>
+                                          m.checkmate
+                                            ? {
+                                                label: tr('Mate', 'Mate'),
+                                                shortLabel: tr('Mate', 'Mate'),
+                                                tone: 'success' as DuBadgeTone,
+                                              }
+                                            : m.stalemate
+                                              ? {
+                                                  label: tr('Stalemate', 'Ahogado'),
+                                                  shortLabel: tr('Stalemate', 'Ahogado'),
+                                                  tone: 'info' as DuBadgeTone,
+                                                }
+                                              : describeSyzygyWdl(invertOpponentCategory(m.category));
+                                        const metrics = () => formatSyzygyMoveMetrics(m);
+                                        return (
+                                          <button
+                                            type="button"
+                                            data-active={isSelectedMove() ? 'true' : 'false'}
+                                            aria-pressed={isSelectedMove() ? 'true' : 'false'}
+                                            onClick={() => {
+                                              setActiveSyzygyUci(m.uci);
+                                              setArrows([
+                                                {
+                                                  from: m.uci.slice(0, 2),
+                                                  to: m.uci.slice(2, 4),
+                                                  brush: 'green',
+                                                },
+                                              ]);
+                                            }}
+                                            class="dc-row-card flex w-full items-center justify-between gap-2 cursor-pointer"
+                                            style={{
+                                              padding: '6px 9px',
+                                              background: isSelectedMove() ? undefined : 'var(--bg-surface)',
+                                            }}
+                                          >
+                                            <span
+                                              class="text-[12.5px] font-semibold text-[var(--text-primary)]"
+                                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                                            >
+                                              {formatSan(m.san, notation())}
+                                            </span>
+                                            <span class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] tabular-nums">
+                                              <Show when={metrics()}>
+                                                <span>{metrics()}</span>
+                                              </Show>
+                                              <DuBadge tone={playerWdl().tone} size="xs" mono>
+                                                {playerWdl().shortLabel}
+                                              </DuBadge>
+                                            </span>
+                                          </button>
+                                        );
+                                      }}
+                                    </For>
+                                  </div>
+                                </Show>
                               </div>
-                              <div class="space-y-1">
-                                <For each={data().moves.slice(0, 6)}>
-                                  {(m) => (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setArrows([
-                                          {
-                                            from: m.uci.slice(0, 2),
-                                            to: m.uci.slice(2, 4),
-                                            brush: 'green',
-                                          },
-                                        ])
-                                      }
-                                      class="dc-row-card flex w-full items-center justify-between cursor-pointer"
-                                      style={{ padding: '7px 10px' }}
-                                    >
-                                      <span
-                                        class="text-[12.5px] font-semibold text-[var(--text-primary)]"
-                                        style={{ 'font-family': 'var(--app-mono-font)' }}
-                                      >
-                                        {formatSan(m.san, notation())}
-                                      </span>
-                                      <span class="text-[11.5px] text-[var(--text-muted)] tabular-nums">
-                                        {m.category}
-                                        {m.dtm !== null ? ` · M${Math.abs(m.dtm)}` : ''}
-                                      </span>
-                                    </button>
-                                  )}
-                                </For>
-                              </div>
-                            </div>
-                          )}
+                            );
+                          }}
                         </Show>
-                      </section>
-                    )}
-                  </Show>
-                </div>
+                      )}
+                    </Show>
+                  </div>
+
+                  {/* Collapsible Key Technique & Progressive Step Hints */}
+                  <DuPrettyDetails
+                    open={techniqueOpen()}
+                    onToggle={(isOpen) => setTechniqueOpen(isOpen)}
+                    icon={() => <Lightbulb class="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />}
+                    summary={tr('Key technique & hints', 'Idea técnica y pistas')}
+                    badge={
+                      hintIdx() >= 0
+                        ? `${hintIdx() + 1}/${lesson().hints.length}`
+                        : `${lesson().hints.length} ${tr(
+                            lesson().hints.length === 1 ? 'hint' : 'hints',
+                            lesson().hints.length === 1 ? 'pista' : 'pistas'
+                          )}`
+                    }
+                  >
+                    <div class="space-y-2.5 pt-1">
+                      <p class="text-[12.5px] text-[var(--text-primary)] m-0 leading-relaxed">
+                        {lesson().keyIdea}
+                      </p>
+
+                      <Show when={lesson().hints.length > 0}>
+                        <div
+                          class="space-y-2 pt-2"
+                          style={{ 'border-top': '1px solid var(--border-subtle)' }}
+                        >
+                          <Show when={hintIdx() >= 0}>
+                            <div class="space-y-1.5">
+                              <For each={lesson().hints.slice(0, hintIdx() + 1)}>
+                                {(h, idx) => (
+                                  <div class="text-[12px] text-[var(--text-secondary)] leading-relaxed">
+                                    <strong class="text-[var(--accent)]">
+                                      {tr('Hint', 'Pista')} {idx() + 1}:
+                                    </strong>{' '}
+                                    {h}
+                                  </div>
+                                )}
+                              </For>
+                            </div>
+                          </Show>
+
+                          <div class="flex items-center justify-between gap-2">
+                            <Show
+                              when={hintIdx() < lesson().hints.length - 1}
+                              fallback={
+                                <span class="text-[11.5px] text-[var(--text-muted)]">
+                                  {tr('All step hints shown.', 'Todas las pistas mostradas.')}
+                                </span>
+                              }
+                            >
+                              <button
+                                type="button"
+                                onClick={revealNextHint}
+                                title={tr('Reveal next hint (H)', 'Mostrar siguiente pista (H)')}
+                                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                              >
+                                <HelpCircle class="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>
+                                  {hintIdx() < 0
+                                    ? tr('Show hint 1', 'Ver pista 1')
+                                    : `${tr('Next hint', 'Siguiente pista')} (${hintIdx() + 2}/${lesson().hints.length})`}
+                                </span>
+                              </button>
+                            </Show>
+                          </div>
+                        </div>
+                      </Show>
+                    </div>
+                  </DuPrettyDetails>
+                </section>
               )}
             </Show>
           </DuSkeletonReveal>

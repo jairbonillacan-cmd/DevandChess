@@ -34,6 +34,7 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
     <div class="dc-action-strip flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:overflow-visible">
       <DuSplitButton
         compact
+        class="shrink-0"
         label={tr('Import PGN', 'Importar PGN')}
         ariaMenuLabel={tr('Import PGN or board options', 'Opciones de importación de PGN o tablero')}
         icon={() => <Upload class="h-3.5 w-3.5" />}
@@ -65,6 +66,8 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
           },
         ]}
       />
+
+      <span aria-hidden="true" class="hidden sm:block h-4 w-px shrink-0 bg-[var(--border-subtle)] mx-0.5" />
 
       <DuTooltip text={tr('Copy annotated PGN', 'Copiar PGN anotado')}>
         {(hintId) => (
@@ -108,7 +111,9 @@ export function AnalysisToolbarActions(props: AnalysisToolbarActionsProps) {
         )}
       </DuTooltip>
 
-      <DuTooltip text={tr('Board Setup', 'Editor de posición')}>
+      <span aria-hidden="true" class="hidden sm:block h-4 w-px shrink-0 bg-[var(--border-subtle)] mx-0.5" />
+
+      <DuTooltip text={tr('Board setup editor', 'Editor de posición')}>
         {(hintId) => (
           <button
             type="button"

@@ -15,12 +15,20 @@ import {
   localizeRepertoireNodeText,
 } from '../db/seeds/repertoires.js';
 import { getDb } from '../db/sqlite.js';
-import { sendApiError } from '../utils/http.js';
+import { getCachedProfile } from '../utils/cache.js';
+import { computeWeakEtag, isIfNoneMatchHit, sendApiError } from '../utils/http.js';
+
+const UCI_MOVE_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 
 function resolveRequestLang(rawLang?: string): 'en' | 'es' {
   if (rawLang === 'en' || rawLang === 'es') return rawLang;
   try {
-    const row = getDb().prepare('SELECT board_prefs_json FROM user_profile WHERE id = 1').get() as
+    const db = getDb();
+    const cachedProfile = getCachedProfile(db.dbPath);
+    if (cachedProfile?.language === 'es' || cachedProfile?.language === 'en') {
+      return cachedProfile.language;
+    }
+    const row = db.prepare('SELECT board_prefs_json FROM user_profile WHERE id = 1').get() as
       | { board_prefs_json?: string }
       | undefined;
     if (row?.board_prefs_json) {
@@ -35,17 +43,60 @@ function resolveRequestLang(rawLang?: string): 'en' | 'es' {
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const EXPLORER_CACHE_TTL_MS = 5 * 60_000;
-const EXPLORER_CACHE_MAX = 200;
+const EXPLORER_STALE_MS = 25 * 60_000;
+const EXPLORER_FALLBACK_TTL_MS = 15_000;
+const EXPLORER_CACHE_MAX = 512;
+const EXPLORER_LIVE_CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=1500';
+const EXPLORER_FALLBACK_CACHE_CONTROL = 'public, max-age=30';
 
 interface ExplorerCacheEntry {
   value: OpeningExplorerResult;
+  serialized: string;
+  etag: string;
   expiresAt: number;
+  staleUntil: number;
+  isFallback: boolean;
 }
 
+let explorerGeneration = 0;
 const explorerCache = new Map<string, ExplorerCacheEntry>();
+const explorerInFlight = new Map<string, Promise<ExplorerCacheEntry>>();
 
 export function clearExplorerCache(): void {
+  explorerGeneration++;
   explorerCache.clear();
+  explorerInFlight.clear();
+}
+
+function getExplorerCacheEntry(key: string): ExplorerCacheEntry | undefined {
+  const hit = explorerCache.get(key);
+  if (!hit) return undefined;
+  // Promote to MRU
+  explorerCache.delete(key);
+  explorerCache.set(key, hit);
+  return hit;
+}
+
+function setExplorerCacheEntry(key: string, entry: ExplorerCacheEntry): void {
+  if (explorerCache.has(key)) {
+    explorerCache.delete(key);
+  } else if (explorerCache.size >= EXPLORER_CACHE_MAX) {
+    const oldestKey = explorerCache.keys().next().value;
+    if (oldestKey !== undefined) explorerCache.delete(oldestKey);
+  }
+  explorerCache.set(key, entry);
+}
+
+function sendExplorerEntry(req: FastifyRequest, reply: FastifyReply, entry: ExplorerCacheEntry) {
+  reply.header('ETag', entry.etag);
+  reply.header(
+    'Cache-Control',
+    entry.isFallback ? EXPLORER_FALLBACK_CACHE_CONTROL : EXPLORER_LIVE_CACHE_CONTROL
+  );
+  if (isIfNoneMatchHit(req.headers['if-none-match'], entry.etag)) {
+    return reply.code(304).send();
+  }
+  return reply.type('application/json; charset=utf-8').send(entry.serialized);
 }
 
 function normalizeExplorerMoves(rawMoves: unknown): ExplorerMove[] {
@@ -110,10 +161,97 @@ function normalizeExplorerTopGames(rawGames: unknown): ExplorerTopGame[] {
   return games;
 }
 
-async function handleExplorerRequest(
-  req: FastifyRequest,
-  reply: FastifyReply
-): Promise<OpeningExplorerResult> {
+function fetchExplorerCoalesced(params: {
+  cacheKey: string;
+  fen: string;
+  source: 'masters' | 'lichess';
+  ratings: string;
+  speeds: string;
+  preserveStaleOnError: boolean;
+}): Promise<ExplorerCacheEntry> {
+  const { cacheKey, fen, source, ratings, speeds, preserveStaleOnError } = params;
+  const existing = explorerInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const gen = explorerGeneration;
+  const promise = (async (): Promise<ExplorerCacheEntry> => {
+    const url = new URL(`https://explorer.lichess.ovh/${source}`);
+    url.searchParams.set('fen', fen);
+    if (source === 'lichess') {
+      url.searchParams.set('ratings', ratings);
+      url.searchParams.set('speeds', speeds);
+    }
+
+    const buildFallbackEntry = (): ExplorerCacheEntry => {
+      const fb = getMasterTheoryFallback(fen, source);
+      const serialized = JSON.stringify(fb);
+      const now = Date.now();
+      return {
+        value: fb,
+        serialized,
+        etag: computeWeakEtag(serialized),
+        expiresAt: now + EXPLORER_FALLBACK_TTL_MS,
+        staleUntil: now + EXPLORER_FALLBACK_TTL_MS,
+        isFallback: true,
+      };
+    };
+
+    try {
+      const res = await fetch(url.toString(), {
+        headers: { 'User-Agent': 'DevandChess/1.0' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) {
+        const fbEntry = buildFallbackEntry();
+        if (gen === explorerGeneration && !preserveStaleOnError) {
+          setExplorerCacheEntry(cacheKey, fbEntry);
+        }
+        return fbEntry;
+      }
+
+      const data = (await res.json()) as Record<string, unknown>;
+      const result: OpeningExplorerResult = {
+        source,
+        white: Number(data.white ?? 0),
+        draws: Number(data.draws ?? 0),
+        black: Number(data.black ?? 0),
+        moves: normalizeExplorerMoves(data.moves),
+        topGames: normalizeExplorerTopGames(data.topGames ?? data.recentGames),
+        offlineFallback: false,
+      };
+
+      const serialized = JSON.stringify(result);
+      const now = Date.now();
+      const entry: ExplorerCacheEntry = {
+        value: result,
+        serialized,
+        etag: computeWeakEtag(serialized),
+        expiresAt: now + EXPLORER_CACHE_TTL_MS,
+        staleUntil: now + EXPLORER_CACHE_TTL_MS + EXPLORER_STALE_MS,
+        isFallback: false,
+      };
+      if (gen === explorerGeneration) {
+        setExplorerCacheEntry(cacheKey, entry);
+      }
+      return entry;
+    } catch {
+      const fbEntry = buildFallbackEntry();
+      if (gen === explorerGeneration && !preserveStaleOnError) {
+        setExplorerCacheEntry(cacheKey, fbEntry);
+      }
+      return fbEntry;
+    }
+  })().finally(() => {
+    if (explorerInFlight.get(cacheKey) === promise) {
+      explorerInFlight.delete(cacheKey);
+    }
+  });
+
+  explorerInFlight.set(cacheKey, promise);
+  return promise;
+}
+
+async function handleExplorerRequest(req: FastifyRequest, reply: FastifyReply) {
   const q = (req.query ?? {}) as {
     fen?: string;
     source?: string;
@@ -121,62 +259,57 @@ async function handleExplorerRequest(
     speeds?: string;
   };
   const source: 'masters' | 'lichess' = q.source === 'lichess' ? 'lichess' : 'masters';
-  const fen = q.fen?.trim() || START_FEN;
-  const ratings = q.ratings?.trim() || '1000,1200,1400,1600,1800,2000';
-  const speeds = q.speeds?.trim() || 'rapid,classical';
+  const rawFen = typeof q.fen === 'string' ? q.fen.trim() : '';
+  const fen = rawFen && rawFen.length <= 128 ? rawFen : START_FEN;
+  const ratings =
+    typeof q.ratings === 'string' && q.ratings.trim() && q.ratings.length <= 64
+      ? q.ratings.trim()
+      : '1000,1200,1400,1600,1800,2000';
+  const speeds =
+    typeof q.speeds === 'string' && q.speeds.trim() && q.speeds.length <= 64
+      ? q.speeds.trim()
+      : 'rapid,classical';
 
   const cacheKey = `${source}|${normalizeExplorerFenKey(fen)}|${source === 'lichess' ? `${ratings}|${speeds}` : 'm'}`;
   const now = Date.now();
-  const cached = explorerCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) {
-    reply.header('Cache-Control', 'public, max-age=300');
-    return cached.value;
-  }
+  const cached = getExplorerCacheEntry(cacheKey);
 
-  const url = new URL(`https://explorer.lichess.ovh/${source}`);
-  url.searchParams.set('fen', fen);
-  if (source === 'lichess') {
-    url.searchParams.set('ratings', ratings);
-    url.searchParams.set('speeds', speeds);
-  }
-
-  try {
-    const res = await fetch(url.toString(), {
-      headers: { 'User-Agent': 'DevandChess/1.0' },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!res.ok) {
-      reply.header('Cache-Control', 'public, max-age=30');
-      return getMasterTheoryFallback(fen, source);
+  if (cached) {
+    if (cached.expiresAt > now) {
+      return sendExplorerEntry(req, reply, cached);
     }
-    const data = (await res.json()) as Record<string, unknown>;
-    const result: OpeningExplorerResult = {
-      source,
-      white: Number(data.white ?? 0),
-      draws: Number(data.draws ?? 0),
-      black: Number(data.black ?? 0),
-      moves: normalizeExplorerMoves(data.moves),
-      topGames: normalizeExplorerTopGames(data.topGames ?? data.recentGames),
-      offlineFallback: false,
-    };
-
-    if (explorerCache.size >= EXPLORER_CACHE_MAX) {
-      const oldestKey = explorerCache.keys().next().value;
-      if (oldestKey) explorerCache.delete(oldestKey);
+    if (!cached.isFallback && cached.staleUntil > now) {
+      // Stale-while-revalidate: serve immediately (<1ms) and deduplicate background refresh
+      void fetchExplorerCoalesced({
+        cacheKey,
+        fen,
+        source,
+        ratings,
+        speeds,
+        preserveStaleOnError: true,
+      }).catch(() => {});
+      return sendExplorerEntry(req, reply, cached);
     }
-    explorerCache.set(cacheKey, { value: result, expiresAt: now + EXPLORER_CACHE_TTL_MS });
-    reply.header('Cache-Control', 'public, max-age=300');
-    return result;
-  } catch {
-    reply.header('Cache-Control', 'public, max-age=30');
-    return getMasterTheoryFallback(fen, source);
   }
+
+  const entry = await fetchExplorerCoalesced({
+    cacheKey,
+    fen,
+    source,
+    ratings,
+    speeds,
+    preserveStaleOnError: false,
+  });
+  return sendExplorerEntry(req, reply, entry);
 }
 
 export async function registerOpeningRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/openings/eco/lookup', async (req, reply) => {
     const q = (req.query ?? {}) as { epd?: string; fen?: string };
-    const epd = q.epd?.trim() || (q.fen ? fenToEpd(q.fen) : '');
+    const rawEpd = typeof q.epd === 'string' ? q.epd.trim() : '';
+    const rawFen = typeof q.fen === 'string' ? q.fen.trim() : '';
+    const epd =
+      rawEpd && rawEpd.length <= 128 ? rawEpd : rawFen && rawFen.length <= 128 ? fenToEpd(rawFen) : '';
     reply.header('Cache-Control', 'public, max-age=3600');
     if (!epd) return { opening: null, queryMs: 0 };
     return duckdb.lookupEcoByEpd(epd);
@@ -184,11 +317,13 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
 
   app.get('/api/openings/eco/search', async (req, reply) => {
     const q = (req.query ?? {}) as { q?: string; eco?: string; limit?: string };
+    const parsedLimit = q.limit !== undefined ? Number(q.limit) : 30;
+    const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(100, Math.trunc(parsedLimit))) : 30;
     reply.header('Cache-Control', 'public, max-age=3600');
     return duckdb.searchEco({
-      q: q.q,
-      eco: q.eco,
-      limit: q.limit ? Number(q.limit) : 30,
+      q: typeof q.q === 'string' ? q.q.slice(0, 80) : undefined,
+      eco: typeof q.eco === 'string' ? q.eco.slice(0, 12) : undefined,
+      limit,
     });
   });
 
@@ -200,11 +335,23 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
     const { lang: rawLang } = (req.query ?? {}) as { lang?: string };
     const lang = resolveRequestLang(rawLang);
     const nowIso = new Date().toISOString();
-    const reps = db.prepare('SELECT * FROM repertoires ORDER BY color DESC, created_at ASC').all();
-    const countNodes = db.prepare('SELECT COUNT(*) AS cnt FROM repertoire_nodes WHERE repertoire_id = ?');
-    const countDue = db.prepare(
-      "SELECT COUNT(*) AS cnt FROM fsrs_cards WHERE card_type = 'repertoire' AND ref_id = ? AND due <= ?"
-    );
+    // Single aggregated query eliminates 1 + 2N SQLite round-trips
+    const reps = db
+      .prepare(`
+        SELECT
+          r.id, r.name, r.color, r.description, r.stage_min, r.created_at,
+          COALESCE(n.cnt, 0) AS node_count,
+          COALESCE(f.cnt, 0) AS due_count
+        FROM repertoires r
+        LEFT JOIN (
+          SELECT repertoire_id, COUNT(*) AS cnt FROM repertoire_nodes GROUP BY repertoire_id
+        ) n ON n.repertoire_id = r.id
+        LEFT JOIN (
+          SELECT ref_id, COUNT(*) AS cnt FROM fsrs_cards WHERE card_type = 'repertoire' AND due <= ? GROUP BY ref_id
+        ) f ON f.ref_id = r.id
+        ORDER BY r.color DESC, r.created_at ASC
+      `)
+      .all(nowIso);
 
     return {
       repertoires: reps.map((r) => {
@@ -217,8 +364,8 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
           description: loc.description,
           stageMin: Number(r.stage_min ?? 1),
           createdAt: String(r.created_at),
-          nodeCount: Number((countNodes.get(id) as { cnt: number }).cnt),
-          dueCount: Number((countDue.get(id, nowIso) as { cnt: number }).cnt),
+          nodeCount: Number(r.node_count ?? 0),
+          dueCount: Number(r.due_count ?? 0),
         };
       }),
     };
@@ -232,25 +379,30 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
       description?: string;
       stageMin?: number;
     };
-    if (!body.name?.trim()) {
+    const trimmedName = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!trimmedName || trimmedName.length > 120) {
       return sendApiError(reply, 400, 'INVALID_ARGS', 'El nombre del repertorio es obligatorio.');
     }
 
     const id = `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const rootId = `${id}:root`;
     const color = body.color === 'black' ? 'black' : 'white';
-    const stageMin = Math.max(1, Math.min(4, Number(body.stageMin ?? 1)));
+    const rawStage = Number(body.stageMin ?? 1);
+    const stageMin = Number.isFinite(rawStage) ? Math.max(1, Math.min(4, Math.trunc(rawStage))) : 1;
+    const description = typeof body.description === 'string' ? body.description.trim().slice(0, 600) : '';
 
     db.prepare(
       'INSERT INTO repertoires (id, name, color, description, stage_min) VALUES (?, ?, ?, ?, ?)'
-    ).run(id, body.name.trim(), color, body.description?.trim() ?? '', stageMin);
+    ).run(id, trimmedName, color, description, stageMin);
 
     db.prepare(`
       INSERT INTO repertoire_nodes (id, repertoire_id, parent_id, fen, move_uci, move_san, ply, comment, plan_tags, is_mainline)
       VALUES (?, ?, NULL, ?, NULL, NULL, 0, ?, '[]', 1)
-    `).run(rootId, id, new Chess().fen(), body.description?.trim() ?? '');
+    `).run(rootId, id, START_FEN, description);
 
-    const row = db.prepare('SELECT * FROM repertoires WHERE id = ?').get(id)!;
+    const row = db
+      .prepare('SELECT id, name, color, description, stage_min, created_at FROM repertoires WHERE id = ?')
+      .get(id)!;
     return {
       id: String(row.id),
       rootId,
@@ -269,13 +421,17 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
     const { id } = req.params as { id: string };
     const { lang: rawLang } = (req.query ?? {}) as { lang?: string };
     const lang = resolveRequestLang(rawLang);
-    const rep = db.prepare('SELECT * FROM repertoires WHERE id = ?').get(id);
+    const rep = db
+      .prepare('SELECT id, name, color, description, stage_min, created_at FROM repertoires WHERE id = ?')
+      .get(id);
     if (!rep) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Repertorio no encontrado.');
     }
 
     const nodes = db
-      .prepare('SELECT * FROM repertoire_nodes WHERE repertoire_id = ? ORDER BY ply ASC, id ASC')
+      .prepare(
+        'SELECT id, repertoire_id, parent_id, fen, move_uci, move_san, ply, comment, plan_tags, is_mainline FROM repertoire_nodes WHERE repertoire_id = ? ORDER BY ply ASC, id ASC'
+      )
       .all(id);
     const repId = String(rep.id);
     const locMeta = localizeRepertoireMeta(repId, String(rep.name), String(rep.description ?? ''), lang);
@@ -323,39 +479,52 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
       createFsrsCard?: boolean;
     };
 
-    const rep = db.prepare('SELECT * FROM repertoires WHERE id = ?').get(id);
+    const moveUci = typeof body.moveUci === 'string' ? body.moveUci.trim().toLowerCase() : '';
+    if (!UCI_MOVE_RE.test(moveUci)) {
+      return sendApiError(reply, 400, 'INVALID_ARGS', 'moveUci es obligatorio.');
+    }
+
+    const rep = db.prepare('SELECT id, name, color FROM repertoires WHERE id = ?').get(id);
     if (!rep) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Repertorio no encontrado.');
     }
 
     const parent = body.parentId
-      ? db.prepare('SELECT * FROM repertoire_nodes WHERE id = ? AND repertoire_id = ?').get(body.parentId, id)
+      ? db
+          .prepare('SELECT id, fen, ply FROM repertoire_nodes WHERE id = ? AND repertoire_id = ?')
+          .get(body.parentId, id)
       : db
-          .prepare('SELECT * FROM repertoire_nodes WHERE repertoire_id = ? AND parent_id IS NULL LIMIT 1')
+          .prepare(
+            'SELECT id, fen, ply FROM repertoire_nodes WHERE repertoire_id = ? AND parent_id IS NULL LIMIT 1'
+          )
           .get(id);
 
     if (!parent) {
       return sendApiError(reply, 404, 'NOT_FOUND', 'Nodo padre no encontrado en este repertorio.');
     }
-    if (!body.moveUci || body.moveUci.length < 4) {
-      return sendApiError(reply, 400, 'INVALID_ARGS', 'moveUci es obligatorio.');
-    }
 
     const fenBefore = String(parent.fen);
     const chess = new Chess(fenBefore);
-    const move = chess.move({
-      from: body.moveUci.slice(0, 2),
-      to: body.moveUci.slice(2, 4),
-      promotion: body.moveUci[4],
-    });
+    let move: ReturnType<Chess['move']> | null = null;
+    try {
+      move = chess.move({
+        from: moveUci.slice(0, 2),
+        to: moveUci.slice(2, 4),
+        promotion: moveUci[4],
+      });
+    } catch {
+      move = null;
+    }
     if (!move) {
       return sendApiError(reply, 400, 'ILLEGAL_MOVE', 'Jugada ilegal en esta posición.');
     }
 
     const parentId = String(parent.id);
     const existing = db
-      .prepare('SELECT * FROM repertoire_nodes WHERE repertoire_id = ? AND parent_id = ? AND move_uci = ?')
-      .get(id, parentId, body.moveUci);
+      .prepare(
+        'SELECT id, fen, move_uci, move_san, ply, comment, plan_tags, is_mainline FROM repertoire_nodes WHERE repertoire_id = ? AND parent_id = ? AND move_uci = ?'
+      )
+      .get(id, parentId, moveUci);
 
     if (existing) {
       if (body.comment !== undefined) {
@@ -393,7 +562,7 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
       id,
       parentId,
       nextFen,
-      body.moveUci,
+      moveUci,
       move.san,
       ply,
       body.comment ?? '',
@@ -414,7 +583,7 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
         id,
         `${String(rep.name)} · Jugada ${Math.ceil(ply / 2)}`,
         fenBefore,
-        JSON.stringify([body.moveUci]),
+        JSON.stringify([moveUci]),
         body.comment || `Línea de ${String(rep.name)}`,
         init.due,
         init.stability,
@@ -433,7 +602,7 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
       repertoireId: id,
       parentId,
       fen: nextFen,
-      moveUci: body.moveUci,
+      moveUci,
       moveSan: move.san,
       ply,
       comment: body.comment ?? '',
@@ -472,17 +641,19 @@ export async function registerOpeningRoutes(app: FastifyInstance): Promise<void>
       all === '1'
         ? db
             .prepare(
-              "SELECT * FROM fsrs_cards WHERE card_type = 'repertoire' AND ref_id = ? ORDER BY due ASC"
+              "SELECT id, card_type, ref_id, title, fen, solution_uci, prompt_note, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review FROM fsrs_cards WHERE card_type = 'repertoire' AND ref_id = ? ORDER BY due ASC"
             )
             .all(id)
         : db
             .prepare(
-              "SELECT * FROM fsrs_cards WHERE card_type = 'repertoire' AND ref_id = ? AND due <= ? ORDER BY due ASC"
+              "SELECT id, card_type, ref_id, title, fen, solution_uci, prompt_note, due, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, last_review FROM fsrs_cards WHERE card_type = 'repertoire' AND ref_id = ? AND due <= ? ORDER BY due ASC"
             )
             .all(id, nowIso);
 
     const nodes = db
-      .prepare('SELECT * FROM repertoire_nodes WHERE repertoire_id = ? ORDER BY ply ASC')
+      .prepare(
+        'SELECT id, repertoire_id, parent_id, fen, move_uci, move_san, ply, comment, plan_tags, is_mainline FROM repertoire_nodes WHERE repertoire_id = ? ORDER BY ply ASC'
+      )
       .all(id)
       .map((n) => {
         const rawTags = JSON.parse(String(n.plan_tags || '[]')) as string[];

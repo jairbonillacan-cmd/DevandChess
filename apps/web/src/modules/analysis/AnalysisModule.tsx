@@ -7,8 +7,9 @@ import {
   type GameReviewReport,
   type MaiaPrediction,
   MOVE_CLASS_META,
+  type PositionInsights,
 } from '@escaque/shared';
-import { Chess } from 'chess.js';
+import { Chess, type Move } from 'chess.js';
 import {
   ArrowUpRight,
   ChevronFirst,
@@ -31,8 +32,10 @@ import {
 import {
   createEffect,
   createMemo,
+  createSelector,
   createSignal,
   For,
+  Index,
   lazy,
   onCleanup,
   onMount,
@@ -122,6 +125,106 @@ const LazyAnalysisRenameModal = lazy(() =>
   import('./AnalysisImportModal').then((m) => ({ default: m.AnalysisRenameModal }))
 );
 
+const INSIGHTS_CACHE_MAX = 256;
+const insightsCache = new Map<string, PositionInsights>();
+
+function getCachedPositionInsights(fen: string): PositionInsights {
+  const key = fen.trim();
+  const hit = insightsCache.get(key);
+  if (hit) {
+    insightsCache.delete(key);
+    insightsCache.set(key, hit);
+    return hit;
+  }
+  const computed = analyzePositionInsights(key);
+  if (insightsCache.size >= INSIGHTS_CACHE_MAX) {
+    const oldest = insightsCache.keys().next().value;
+    if (oldest !== undefined) insightsCache.delete(oldest);
+  }
+  insightsCache.set(key, computed);
+  return computed;
+}
+
+interface AnalysisMoveCellProps {
+  move: MoveEntry | undefined;
+  idx: number | undefined;
+  isPlyActive: (ply: number) => boolean;
+  review: GameReviewReport | null;
+  nags: Record<number, NagSymbol>;
+  comments: Record<number, string>;
+  notation: 'en' | 'es';
+  onSelectPly: (ply: number) => void;
+}
+
+function AnalysisMoveCell(props: AnalysisMoveCellProps) {
+  return (
+    <Show when={props.move} fallback={<span class="block" />}>
+      {(mv) => {
+        const isActive = createMemo(() => props.isPlyActive(mv().ply));
+        const userNag = createMemo(() => props.nags[mv().ply]);
+        const commentText = createMemo(() => props.comments[mv().ply]?.trim() ?? '');
+        const autoMeta = createMemo(() => {
+          if (userNag()) return null;
+          const idx = props.idx;
+          if (idx === undefined) return null;
+          const rm = props.review?.moves[idx];
+          if (!rm) return null;
+          const c = rm.classification;
+          if (c === 'blunder' || c === 'mistake' || c === 'inaccuracy' || c === 'brilliant') {
+            return MOVE_CLASS_META[c];
+          }
+          return null;
+        });
+        const label = createMemo(() => formatSan(mv().san, props.notation));
+
+        return (
+          <button
+            type="button"
+            data-ply={mv().ply}
+            aria-current={isActive() ? 'step' : undefined}
+            onClick={() => props.onSelectPly(mv().ply)}
+            class={`flex w-full cursor-pointer items-center justify-between gap-1 rounded-[6px] border-0 px-2 py-1 text-left text-[12.5px] transition-[background-color,color,transform] duration-100 active:scale-[0.97] ${
+              isActive()
+                ? 'font-semibold text-[var(--text-primary)]'
+                : 'bg-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            }`}
+            style={{
+              background: isActive() ? 'var(--dc-active-bg)' : undefined,
+            }}
+          >
+            <span class="truncate">
+              {label()}
+              <Show when={userNag()}>
+                {(nag) => (
+                  <span class="ml-1 font-bold" style={{ color: NAG_COLOR_MAP[nag()] }}>
+                    {nag()}
+                  </span>
+                )}
+              </Show>
+              <Show when={autoMeta()}>
+                {(mt) => (
+                  <span class="ml-1 font-bold" style={{ color: mt().color }}>
+                    {mt().symbol}
+                  </span>
+                )}
+              </Show>
+            </span>
+            <Show when={commentText()}>
+              {(text) => (
+                <span
+                  class="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ background: 'var(--md-sys-color-primary)' }}
+                  title={text()}
+                />
+              )}
+            </Show>
+          </button>
+        );
+      }}
+    </Show>
+  );
+}
+
 export function AnalysisModule() {
   const notation = () => profile()?.notation ?? 'en';
   const soundOn = () => boardPrefs().soundEnabled;
@@ -134,18 +237,38 @@ export function AnalysisModule() {
     () => tabs().find((tab) => tab.id === activeTabId()) ?? tabs()[0]
   );
 
+  // Fine-grained per-field selectors off activeTab so scrubbing currentPly NEVER invalidates
+  // moveRows, engine analysis (on notes/NAGs/flips), review lookup, or unrelated DOM subtrees.
+  const currentTabId = createMemo(() => activeTab().id);
+  const currentBaseFen = createMemo(() => activeTab().baseFen);
+  const currentMoves = createMemo(() => activeTab().moves);
+  const currentPly = createMemo(() => activeTab().currentPly);
+  const currentOrientation = createMemo(() => activeTab().orientation);
+  const currentNags = createMemo(() => activeTab().nags);
+  const currentComments = createMemo(() => activeTab().comments);
+  const currentActiveGameId = createMemo(() => activeTab().activeGameId);
+  const isPlyActive = createSelector(currentPly);
+
+  let snapshotTimer: number | undefined;
   createEffect(() => {
     const payload = { tabs: tabs(), activeId: activeTabId() };
     try {
       localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(payload));
-      refreshActiveAnalysisSnapshot();
+      window.clearTimeout(snapshotTimer);
+      snapshotTimer = window.setTimeout(() => {
+        refreshActiveAnalysisSnapshot();
+      }, 180);
     } catch {
       // ignore storage quota
     }
   });
+  onCleanup(() => {
+    window.clearTimeout(snapshotTimer);
+    refreshActiveAnalysisSnapshot();
+  });
 
   const patchActiveTab = (updater: (prev: AnalysisTab) => AnalysisTab) => {
-    const id = activeTab().id;
+    const id = currentTabId();
     setTabs((prev) => prev.map((tab) => (tab.id === id ? updater(tab) : tab)));
   };
 
@@ -230,7 +353,7 @@ export function AnalysisModule() {
 
   const activeSideline = createMemo(() => {
     const s = sideline();
-    return s && s.tabId === activeTab().id ? s : null;
+    return s && s.tabId === currentTabId() ? s : null;
   });
 
   const activeDrillMove = createMemo(() => {
@@ -244,23 +367,24 @@ export function AnalysisModule() {
     if (drillMv) return drillMv.fenBefore;
     const sl = activeSideline();
     if (sl && sl.currentIdx > 0) {
-      return sl.moves[sl.currentIdx - 1]?.fen ?? activeTab().baseFen;
+      return sl.moves[sl.currentIdx - 1]?.fen ?? currentBaseFen();
     }
-    const tab = activeTab();
-    if (tab.currentPly === 0) return tab.baseFen;
-    return tab.moves[tab.currentPly - 1]?.fen ?? tab.baseFen;
+    const ply = currentPly();
+    if (ply === 0) return currentBaseFen();
+    return currentMoves()[ply - 1]?.fen ?? currentBaseFen();
   });
 
   const prevFen = createMemo(() => {
     const sl = activeSideline();
     if (sl && sl.currentIdx > 0) {
-      if (sl.currentIdx > 1) return sl.moves[sl.currentIdx - 2]?.fen ?? activeTab().baseFen;
-      const tab = activeTab();
-      return sl.branchPly === 0 ? tab.baseFen : (tab.moves[sl.branchPly - 1]?.fen ?? tab.baseFen);
+      if (sl.currentIdx > 1) return sl.moves[sl.currentIdx - 2]?.fen ?? currentBaseFen();
+      return sl.branchPly === 0
+        ? currentBaseFen()
+        : (currentMoves()[sl.branchPly - 1]?.fen ?? currentBaseFen());
     }
-    const tab = activeTab();
-    if (tab.currentPly <= 1) return tab.baseFen;
-    return tab.moves[tab.currentPly - 2]?.fen ?? tab.baseFen;
+    const ply = currentPly();
+    if (ply <= 1) return currentBaseFen();
+    return currentMoves()[ply - 2]?.fen ?? currentBaseFen();
   });
 
   const lastMove = createMemo<[string, string] | null>(() => {
@@ -270,23 +394,25 @@ export function AnalysisModule() {
       const m = sl.moves[sl.currentIdx - 1];
       return m ? [m.from, m.to] : null;
     }
-    const tab = activeTab();
-    if (tab.currentPly === 0) return null;
-    const m = tab.moves[tab.currentPly - 1];
+    const ply = currentPly();
+    if (ply === 0) return null;
+    const m = currentMoves()[ply - 1];
     return m ? [m.from, m.to] : null;
   });
 
-  const positionInsights = createMemo(() => analyzePositionInsights(currentFen()));
+  const positionInsights = createMemo<PositionInsights | null>(() => {
+    if (!showHeatmap()) return null;
+    return getCachedPositionInsights(currentFen());
+  });
 
-  const activeReview = createMemo(() => reviewMap()[activeTab().id] ?? null);
-  const currentNag = createMemo<NagSymbol | undefined>(() => activeTab().nags[activeTab().currentPly]);
-  const currentComment = createMemo<string>(() => activeTab().comments[activeTab().currentPly] ?? '');
+  const activeReview = createMemo(() => reviewMap()[currentTabId()] ?? null);
+  const currentNag = createMemo<NagSymbol | undefined>(() => currentNags()[currentPly()]);
+  const currentComment = createMemo<string>(() => currentComments()[currentPly()] ?? '');
 
   const moveRows = createMemo<MovePairRow[]>(() => {
-    const tab = activeTab();
-    const list = tab.moves;
+    const list = currentMoves();
     if (list.length === 0) return [];
-    const startParts = tab.baseFen.split(' ');
+    const startParts = currentBaseFen().split(' ');
     const startsBlack = startParts[1] === 'b';
     const baseNum = Math.max(1, Number(startParts[5] ?? 1) || 1);
     const rows: MovePairRow[] = [];
@@ -312,13 +438,27 @@ export function AnalysisModule() {
   });
 
   createEffect(() => {
-    const ply = activeTab().currentPly;
-    if (!moveListEl || ply <= 0) return;
-    requestAnimationFrame(() => {
-      const btn = moveListEl?.querySelector<HTMLElement>(`[data-ply="${ply}"]`);
-      btn?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const ply = currentPly();
+    if (rightTab() !== 'moves' || !moveListEl) return;
+    const reduced =
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const behavior: ScrollBehavior = reduced ? 'auto' : 'smooth';
+    const rafId = requestAnimationFrame(() => {
+      if (!moveListEl) return;
+      if (ply <= 0) {
+        moveListEl.scrollTo({ top: 0, behavior });
+        return;
+      }
+      const btn = moveListEl.querySelector<HTMLElement>(`[data-ply="${ply}"]`);
+      btn?.scrollIntoView({ block: 'nearest', behavior });
     });
+    onCleanup(() => cancelAnimationFrame(rafId));
   });
+
+  const selectMainlinePly = (ply: number) => {
+    setSideline(null);
+    patchActiveTab((tab) => (tab.currentPly === ply ? tab : { ...tab, currentPly: ply }));
+  };
 
   const openNewTab = (opts?: {
     title?: string;
@@ -348,6 +488,11 @@ export function AnalysisModule() {
   };
 
   const closeTab = (id: string) => {
+    const wasActive = activeTabId() === id;
+    if (wasActive) {
+      setSideline(null);
+      setMistakeDrill(null);
+    }
     const list = tabs();
     if (list.length <= 1) {
       const fresh = createEmptyTab(tr('Analysis 1', 'Análisis 1'));
@@ -358,7 +503,7 @@ export function AnalysisModule() {
     const idx = list.findIndex((tab) => tab.id === id);
     const remaining = list.filter((tab) => tab.id !== id);
     setTabs(remaining);
-    if (activeTabId() === id) {
+    if (wasActive) {
       const fallback = remaining[Math.max(0, idx - 1)] ?? remaining[0];
       setActiveTabId(fallback.id);
     }
@@ -507,10 +652,16 @@ export function AnalysisModule() {
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
-        target?.isContentEditable
+        target?.isContentEditable ||
+        target?.closest('dialog[open]')
       ) {
         return;
       }
+      if (e.key === 'Escape' && focusMode()) {
+        setFocusMode(false);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         stepBackward();
@@ -519,10 +670,12 @@ export function AnalysisModule() {
         stepForward();
       } else if (e.key === 'Home') {
         setSideline(null);
-        patchActiveTab((tab) => ({ ...tab, currentPly: 0 }));
+        patchActiveTab((tab) => (tab.currentPly === 0 ? tab : { ...tab, currentPly: 0 }));
       } else if (e.key === 'End') {
         setSideline(null);
-        patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }));
+        patchActiveTab((tab) =>
+          tab.currentPly === tab.moves.length ? tab : { ...tab, currentPly: tab.moves.length }
+        );
       } else if (e.key.toLowerCase() === 'f') {
         patchActiveTab((tab) => ({ ...tab, orientation: tab.orientation === 'white' ? 'black' : 'white' }));
       } else if (e.key.toLowerCase() === 'x') {
@@ -533,8 +686,6 @@ export function AnalysisModule() {
         launchPlayFromHere();
       } else if (e.key.toLowerCase() === 'z') {
         toggleFocusMode();
-      } else if (e.key === 'Escape' && focusMode()) {
-        setFocusMode(false);
       } else if (e.key === ' ') {
         e.preventDefault();
         setEngineEnabled((v) => !v);
@@ -594,6 +745,19 @@ export function AnalysisModule() {
     onCleanup(() => controller.abort());
   });
 
+  const enginePriorMoves = createMemo(() => {
+    if (currentBaseFen() !== START_FEN) return undefined;
+    const moves = currentMoves();
+    const sl = activeSideline();
+    if (sl && sl.currentIdx > 0) {
+      return [
+        ...moves.slice(0, sl.branchPly).map((m) => m.uci),
+        ...sl.moves.slice(0, sl.currentIdx).map((m) => m.uci),
+      ];
+    }
+    return moves.slice(0, currentPly()).map((m) => m.uci);
+  });
+
   createEffect(() => {
     const fen = currentFen();
     const enabled = engineEnabled() && !mistakeDrill();
@@ -602,9 +766,7 @@ export function AnalysisModule() {
     const depth = sfDepth();
     const nodes = lc0Nodes();
     const elo = maiaElo();
-    const tab = activeTab();
-    const priorMoves =
-      tab.baseFen === START_FEN ? tab.moves.slice(0, tab.currentPly).map((m) => m.uci) : undefined;
+    const priorMoves = enginePriorMoves();
 
     const sfOn = enabled && (mode === 'stockfish' || mode === 'triple');
     const lc0On = enabled && (mode === 'lc0' || mode === 'triple');
@@ -629,7 +791,7 @@ export function AnalysisModule() {
 
   createEffect(() => {
     const fen = currentFen();
-    const tabId = activeTab().id;
+    const tabId = currentTabId();
     const cached = getCachedEco(fen);
     if (cached) {
       setEco(cached.opening ?? null);
@@ -776,10 +938,7 @@ export function AnalysisModule() {
     });
   };
 
-  const handleBoardMove = (from: string, to: string, promotion?: string) => {
-    const chess = new Chess(currentFen());
-    const move = chess.move({ from, to, promotion: promotion ?? 'q' });
-    if (!move) return;
+  const commitChessMove = (chess: Chess, move: Move) => {
     const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
 
     // 1. Intercept when Interactive Mistake Drill is active!
@@ -879,11 +1038,18 @@ export function AnalysisModule() {
     });
   };
 
+  const handleBoardMove = (from: string, to: string, promotion?: string) => {
+    const chess = new Chess(currentFen());
+    const move = chess.move({ from, to, promotion: promotion ?? 'q' });
+    if (!move) return;
+    commitChessMove(chess, move);
+  };
+
   const playSanMove = (san: string) => {
     const chess = new Chess(currentFen());
-    const mv = chess.move(san);
-    if (!mv) return;
-    handleBoardMove(mv.from, mv.to, mv.promotion);
+    const move = chess.move(san);
+    if (!move) return;
+    commitChessMove(chess, move);
   };
 
   const toggleNag = (sym: NagSymbol) => {
@@ -1046,8 +1212,8 @@ export function AnalysisModule() {
         return [{ square: best.slice(0, 2), brush: 'blue' }];
       }
     }
-    if (!showHeatmap()) return [];
     const ins = positionInsights();
+    if (!ins) return [];
     const list: BoardHighlight[] = [];
     for (const h of ins.hangingSquares) {
       list.push({ square: h.square, brush: 'red' });
@@ -1062,67 +1228,6 @@ export function AnalysisModule() {
     const op = eco();
     if (!op) return '';
     return lang() === 'es' ? op.nameEs || op.name : op.name;
-  };
-
-  const renderMoveCell = (move: MoveEntry | undefined, idx: number | undefined) => {
-    if (!move || idx === undefined) return <span class="block" />;
-    const revMove = () => activeReview()?.moves[idx];
-    const isActive = () => activeTab().currentPly === move.ply;
-    const userNag = () => activeTab().nags[move.ply];
-    const hasComment = () => Boolean(activeTab().comments[move.ply]?.trim());
-    const meta = () => {
-      const rm = revMove();
-      return rm ? MOVE_CLASS_META[rm.classification] : null;
-    };
-    const showAutoSymbol = () => {
-      if (userNag()) return false;
-      const c = revMove()?.classification;
-      return c === 'blunder' || c === 'mistake' || c === 'inaccuracy' || c === 'brilliant';
-    };
-
-    return (
-      <button
-        type="button"
-        data-ply={move.ply}
-        onClick={() => {
-          setSideline(null);
-          patchActiveTab((tab) => ({ ...tab, currentPly: move.ply }));
-        }}
-        class={`flex w-full cursor-pointer items-center justify-between gap-1 rounded-[6px] border-0 px-2 py-1 text-left text-[12.5px] transition-[background-color,color,transform] duration-100 active:scale-[0.97] ${
-          isActive()
-            ? 'font-semibold text-[var(--text-primary)]'
-            : 'bg-transparent font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-        }`}
-        style={{
-          background: isActive() ? 'var(--dc-active-bg)' : undefined,
-        }}
-      >
-        <span class="truncate">
-          {formatSan(move.san, notation())}
-          <Show when={userNag()}>
-            {(nag) => (
-              <span class="ml-1 font-bold" style={{ color: NAG_COLOR_MAP[nag()] }}>
-                {nag()}
-              </span>
-            )}
-          </Show>
-          <Show when={showAutoSymbol() && meta()}>
-            {(mt) => (
-              <span class="ml-1 font-bold" style={{ color: mt().color }}>
-                {mt().symbol}
-              </span>
-            )}
-          </Show>
-        </span>
-        <Show when={hasComment()}>
-          <span
-            class="h-1.5 w-1.5 shrink-0 rounded-full"
-            style={{ background: 'var(--md-sys-color-primary)' }}
-            title={activeTab().comments[move.ply]}
-          />
-        </Show>
-      </button>
-    );
   };
 
   return (
@@ -1144,24 +1249,36 @@ export function AnalysisModule() {
         <div class="dc-tab-strip" role="tablist" aria-label={tr('Analysis tabs', 'Pestañas de análisis')}>
           <For each={tabs()}>
             {(tab) => {
-              const isActive = () => tab.id === activeTab().id;
+              const isActive = () => tab.id === currentTabId();
               return (
                 <div
                   role="tab"
                   tabIndex={isActive() ? 0 : -1}
                   aria-selected={isActive() ? 'true' : 'false'}
                   data-active={isActive() ? 'true' : 'false'}
-                  class="dc-tab"
+                  class="dc-tab group"
                   style={{ 'max-inline-size': tabs().length <= 2 ? 'min(320px, 46vw)' : '220px' }}
-                  title={`${tab.title} (${tr('right-click for options', 'clic derecho para opciones')})`}
+                  title={`${tab.title} (${tr('right-click: options · middle-click: close', 'clic derecho: opciones · clic central: cerrar')})`}
                   onClick={() => {
                     setSideline(null);
                     setMistakeDrill(null);
                     setActiveTabId(tab.id);
                   }}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) e.preventDefault();
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      closeTab(tab.id);
+                    }
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
+                      setSideline(null);
+                      setMistakeDrill(null);
                       setActiveTabId(tab.id);
                     }
                   }}
@@ -1176,7 +1293,11 @@ export function AnalysisModule() {
                   <Show when={tabs().length > 1 || isActive()}>
                     <button
                       type="button"
-                      class="dc-tab__close"
+                      class={`dc-tab__close transition-[opacity,transform,background-color,color] duration-150 ease-out ${
+                        isActive()
+                          ? 'opacity-75 group-hover:opacity-100 hover:opacity-100'
+                          : '[@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:scale-90 group-hover:opacity-100 group-hover:scale-100 group-focus-within:opacity-100 group-focus-within:scale-100 focus-visible:opacity-100 focus-visible:scale-100'
+                      }`}
                       aria-label={`${tr('Close tab', 'Cerrar pestaña')} ${tab.title}`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1318,12 +1439,12 @@ export function AnalysisModule() {
               <EvalBar
                 scoreCp={topSfLine()?.scoreCp ?? topLc0Line()?.scoreCp}
                 scoreMate={topSfLine()?.scoreMate ?? topLc0Line()?.scoreMate}
-                orientation={activeTab().orientation}
+                orientation={currentOrientation()}
               />
             </Show>
             <ChessboardSolid
               fen={currentFen()}
-              orientation={activeTab().orientation}
+              orientation={currentOrientation()}
               lastMove={lastMove()}
               arrows={arrows()}
               highlightedSquares={highlightedSquares()}
@@ -1332,89 +1453,85 @@ export function AnalysisModule() {
             />
           </div>
 
-          <Show when={showHeatmap()}>
-            <div
-              class="dc-view-enter flex w-full flex-wrap items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[11px]"
-              style={{
-                'max-width': 'min(100%, 686px, calc(100dvh - 136px))',
-                background: 'var(--bg-surface)',
-                'box-shadow': '0 0 0 1px var(--border-subtle) inset',
-              }}
-            >
-              <Show when={positionInsights().hangingSquares.length > 0}>
-                <DuBadge tone="danger" size="xs" dot mono>
-                  {tr('Hanging:', 'Colgando:')}{' '}
-                  {positionInsights()
-                    .hangingSquares.map((h) => h.square)
-                    .join(', ')}
-                </DuBadge>
-              </Show>
-              <Show when={positionInsights().contestedSquares.length > 0}>
-                <DuBadge tone="warning" size="xs" mono>
-                  {tr('Tension:', 'Tensión:')} {positionInsights().contestedSquares.slice(0, 4).join(', ')}
-                </DuBadge>
-              </Show>
-              <Show when={positionInsights().passedPawns.length > 0}>
-                <DuBadge tone="neutral" size="xs" mono>
-                  {tr('Passed:', 'Pasados:')}{' '}
-                  {positionInsights()
-                    .passedPawns.map((p) => p.square)
-                    .join(', ')}
-                </DuBadge>
-              </Show>
-              <Show when={positionInsights().bishopPair.white || positionInsights().bishopPair.black}>
-                <DuBadge tone="neutral" size="xs">
-                  {tr('Bishop pair:', 'Pareja alfiles:')}{' '}
-                  {[
-                    positionInsights().bishopPair.white ? tr('W', 'B') : '',
-                    positionInsights().bishopPair.black ? tr('B', 'N') : '',
-                  ]
-                    .filter(Boolean)
-                    .join('/')}
-                </DuBadge>
-              </Show>
-              <Show when={positionInsights().openFiles.length > 0}>
-                <DuBadge tone="neutral" size="xs" mono>
-                  {tr('Open files:', 'Columnas abiertas:')} {positionInsights().openFiles.join(', ')}
-                </DuBadge>
-              </Show>
-              <Show
-                when={
-                  positionInsights().hangingSquares.length === 0 &&
-                  positionInsights().contestedSquares.length === 0 &&
-                  positionInsights().passedPawns.length === 0 &&
-                  positionInsights().openFiles.length === 0
-                }
+          <Show when={positionInsights()}>
+            {(ins) => (
+              <div
+                class="dc-view-enter flex w-full flex-wrap items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[11px]"
+                style={{
+                  'max-width': 'min(100%, 686px, calc(100dvh - 136px))',
+                  background: 'var(--bg-surface)',
+                  'box-shadow': '0 0 0 1px var(--border-subtle) inset',
+                }}
               >
-                <span class="text-[var(--text-muted)]">
-                  {tr(
-                    'Balanced structure — no hanging pieces detected.',
-                    'Estructura equilibrada — sin piezas colgando.'
-                  )}
-                </span>
-              </Show>
-            </div>
+                <Show when={ins().hangingSquares.length > 0}>
+                  <DuBadge tone="danger" size="xs" dot mono>
+                    {tr('Hanging:', 'Colgando:')}{' '}
+                    {ins()
+                      .hangingSquares.map((h) => h.square)
+                      .join(', ')}
+                  </DuBadge>
+                </Show>
+                <Show when={ins().contestedSquares.length > 0}>
+                  <DuBadge tone="warning" size="xs" mono>
+                    {tr('Tension:', 'Tensión:')} {ins().contestedSquares.slice(0, 4).join(', ')}
+                  </DuBadge>
+                </Show>
+                <Show when={ins().passedPawns.length > 0}>
+                  <DuBadge tone="neutral" size="xs" mono>
+                    {tr('Passed:', 'Pasados:')}{' '}
+                    {ins()
+                      .passedPawns.map((p) => p.square)
+                      .join(', ')}
+                  </DuBadge>
+                </Show>
+                <Show when={ins().bishopPair.white || ins().bishopPair.black}>
+                  <DuBadge tone="neutral" size="xs">
+                    {tr('Bishop pair:', 'Pareja alfiles:')}{' '}
+                    {[ins().bishopPair.white ? tr('W', 'B') : '', ins().bishopPair.black ? tr('B', 'N') : '']
+                      .filter(Boolean)
+                      .join('/')}
+                  </DuBadge>
+                </Show>
+                <Show when={ins().openFiles.length > 0}>
+                  <DuBadge tone="neutral" size="xs" mono>
+                    {tr('Open files:', 'Columnas abiertas:')} {ins().openFiles.join(', ')}
+                  </DuBadge>
+                </Show>
+                <Show
+                  when={
+                    ins().hangingSquares.length === 0 &&
+                    ins().contestedSquares.length === 0 &&
+                    ins().passedPawns.length === 0 &&
+                    ins().openFiles.length === 0
+                  }
+                >
+                  <span class="text-[var(--text-muted)]">
+                    {tr(
+                      'Balanced structure — no hanging pieces detected.',
+                      'Estructura equilibrada — sin piezas colgando.'
+                    )}
+                  </span>
+                </Show>
+              </div>
+            )}
           </Show>
 
           <div
-            class="flex w-full items-center justify-between gap-2 rounded-[10px] px-2 py-1"
+            class="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-2 rounded-[10px] px-1.5 sm:px-2 py-1"
             style={{
               'max-width': 'min(100%, 686px, calc(100dvh - 136px))',
               background: 'var(--bg-surface)',
               'box-shadow': '0 0 0 1px var(--border-subtle) inset',
             }}
           >
-            <div class="flex items-center gap-0.5">
+            <div class="flex items-center justify-start gap-0.5">
               <DuTooltip text={tr('Start (Home)', 'Inicio (Home)')}>
                 {(hintId) => (
                   <button
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
-                    disabled={activeTab().currentPly <= 0 && !activeSideline()}
-                    onClick={() => {
-                      setSideline(null);
-                      patchActiveTab((tab) => ({ ...tab, currentPly: 0 }));
-                    }}
+                    disabled={currentPly() <= 0 && !activeSideline()}
+                    onClick={() => selectMainlinePly(0)}
                     class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
                     aria-label={tr('Go to start', 'Ir al inicio')}
                   >
@@ -1422,12 +1539,12 @@ export function AnalysisModule() {
                   </button>
                 )}
               </DuTooltip>
-              <DuTooltip text={tr('Previous (←)', 'Anterior (←)')}>
+              <DuTooltip text={tr('Previous move (←)', 'Jugada anterior (←)')}>
                 {(hintId) => (
                   <button
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
-                    disabled={activeTab().currentPly <= 0 && !activeSideline()}
+                    disabled={currentPly() <= 0 && !activeSideline()}
                     onClick={stepBackward}
                     class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
                     aria-label={tr('Previous move', 'Jugada anterior')}
@@ -1436,7 +1553,7 @@ export function AnalysisModule() {
                   </button>
                 )}
               </DuTooltip>
-              <DuTooltip text={tr('Next (→)', 'Siguiente (→)')}>
+              <DuTooltip text={tr('Next move (→)', 'Jugada siguiente (→)')}>
                 {(hintId) => (
                   <button
                     type="button"
@@ -1444,7 +1561,7 @@ export function AnalysisModule() {
                     disabled={
                       activeSideline()
                         ? activeSideline()!.currentIdx >= activeSideline()!.moves.length
-                        : activeTab().currentPly >= activeTab().moves.length
+                        : currentPly() >= currentMoves().length
                     }
                     onClick={stepForward}
                     class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
@@ -1459,11 +1576,8 @@ export function AnalysisModule() {
                   <button
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
-                    disabled={!activeSideline() && activeTab().currentPly >= activeTab().moves.length}
-                    onClick={() => {
-                      setSideline(null);
-                      patchActiveTab((tab) => ({ ...tab, currentPly: tab.moves.length }));
-                    }}
+                    disabled={!activeSideline() && currentPly() >= currentMoves().length}
+                    onClick={() => selectMainlinePly(currentMoves().length)}
                     class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon disabled:opacity-35"
                     aria-label={tr('Go to end', 'Ir al final')}
                   >
@@ -1474,31 +1588,26 @@ export function AnalysisModule() {
             </div>
 
             <span
-              class="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-secondary)] tabular-nums"
+              class="inline-flex min-w-[70px] items-center justify-center gap-1 text-[11.5px] text-[var(--text-secondary)] tabular-nums"
               style={{ 'font-family': 'var(--app-mono-font)' }}
             >
               <DuSlotText
                 text={activeSideline() ? tr('Line', 'Var.') : tr('Ply', 'Jug.')}
                 class={`!flex-nowrap whitespace-nowrap ${activeSideline() ? 'primary-text font-semibold' : ''}`}
               />
-              <Show
-                when={activeSideline()}
-                fallback={`${activeTab().currentPly}/${activeTab().moves.length}`}
-              >
+              <Show when={activeSideline()} fallback={`${currentPly()}/${currentMoves().length}`}>
                 {(sl) => `+${sl().currentIdx}/${sl().moves.length}`}
               </Show>
             </span>
 
-            <div class="flex items-center gap-1">
-              <DuTooltip
-                text={tr('Practice vs Engine from this position (P)', 'Practicar vs motor desde aquí (P)')}
-              >
+            <div class="flex items-center justify-end gap-1">
+              <DuTooltip text={tr('Practice vs Engine from here (P)', 'Practicar vs motor desde aquí (P)')}>
                 {(hintId) => (
                   <button
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
                     onClick={launchPlayFromHere}
-                    class="dc-tool-btn dc-tool-btn--compact"
+                    class="dc-tool-btn dc-tool-btn--compact !w-7 !px-0 sm:!w-auto sm:!px-2"
                     aria-label={tr('Practice from this position', 'Practicar desde esta posición')}
                   >
                     <Swords class="h-3.5 w-3.5" aria-hidden="true" />
@@ -1506,14 +1615,22 @@ export function AnalysisModule() {
                   </button>
                 )}
               </DuTooltip>
-              <DuTooltip text={tr('Focus / Zen Mode (Z)', 'Modo Enfoque / Zen (Z)')}>
+              <DuTooltip
+                text={
+                  focusMode()
+                    ? tr('Exit focus mode (Z / Esc)', 'Salir de modo enfoque (Z / Esc)')
+                    : tr('Focus / Zen Mode (Z)', 'Modo Enfoque / Zen (Z)')
+                }
+              >
                 {(hintId) => (
                   <button
                     type="button"
                     {...({ interestfor: hintId } as Record<string, string>)}
                     onClick={toggleFocusMode}
                     aria-pressed={focusMode() ? 'true' : 'false'}
-                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hidden sm:inline-flex"
+                    class={`dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hidden sm:inline-flex ${
+                      focusMode() ? 'dc-tool-btn--tonal primary-text' : ''
+                    }`}
                     aria-label={tr('Toggle focus mode', 'Activar o salir de modo enfoque')}
                   >
                     <Show when={focusMode()} fallback={<Maximize2 class="h-3.5 w-3.5" aria-hidden="true" />}>
@@ -1533,7 +1650,7 @@ export function AnalysisModule() {
                         orientation: tab.orientation === 'white' ? 'black' : 'white',
                       }))
                     }
-                    class="dc-tool-btn dc-tool-btn--compact"
+                    class="dc-tool-btn dc-tool-btn--compact !w-7 !px-0 sm:!w-auto sm:!px-2"
                     aria-label={tr('Flip board', 'Voltear tablero')}
                   >
                     <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
@@ -1585,14 +1702,14 @@ export function AnalysisModule() {
 
           {/* 2. ALIGNED MOVES / LAZY REPORT / LAZY COACH */}
           <section class="content-box surface-container-low gap-6" style={{ padding: '10px 14px' }}>
-            <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
               <DuPrettyTabs
                 size="sm"
                 ariaLabel={tr('Game views', 'Vistas de partida')}
                 value={rightTab()}
                 onChange={setRightTab}
                 options={[
-                  { id: 'moves', label: tr('Moves', 'Jugadas'), badge: activeTab().moves.length },
+                  { id: 'moves', label: tr('Moves', 'Jugadas'), badge: currentMoves().length },
                   { id: 'report', label: tr('Report', 'Reporte') },
                   {
                     id: 'coach',
@@ -1604,12 +1721,13 @@ export function AnalysisModule() {
 
               <Show when={rightTab() === 'report' && !mistakeDrill()}>
                 <DuAsyncButton
+                  compact
                   label={tr('Review', 'Revisar')}
                   loadingLabel={tr('Analyzing…', 'Analizando…')}
                   successLabel={tr('Done', 'Listo')}
-                  disabled={reviewing() || activeTab().moves.length === 0}
+                  disabled={reviewing() || currentMoves().length === 0}
                   onAction={() => runGameReview()}
-                  class="style-7 slim rounded primary-container on-primary-container-text shrink-0 !h-[30px] !px-2.5 !text-[12px]"
+                  class="style-7 slim rounded primary-container on-primary-container-text shrink-0 whitespace-nowrap [min-inline-size:74px] !h-[30px] !px-2.5 !text-[12px]"
                 />
               </Show>
             </div>
@@ -1633,23 +1751,40 @@ export function AnalysisModule() {
                         </span>
                       </span>
                       <div class="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={promoteSidelineToMainline}
-                          class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-                          style={{ 'block-size': '22px', padding: '0 7px', 'font-size': '11px' }}
+                        <DuTooltip
+                          text={tr('Promote variation to mainline', 'Promover variante a línea principal')}
                         >
-                          <ArrowUpRight class="h-3 w-3" aria-hidden="true" />
-                          <span>{tr('Promote', 'Promover')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSideline(null)}
-                          class="dc-tool-btn dc-tool-btn--compact"
-                          style={{ 'block-size': '22px', padding: '0 7px', 'font-size': '11px' }}
+                          {(hintId) => (
+                            <button
+                              type="button"
+                              {...({ interestfor: hintId } as Record<string, string>)}
+                              onClick={promoteSidelineToMainline}
+                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                              style={{ 'block-size': '22px', padding: '0 7px', 'font-size': '11px' }}
+                            >
+                              <ArrowUpRight class="h-3 w-3" aria-hidden="true" />
+                              <span>{tr('Promote', 'Promover')}</span>
+                            </button>
+                          )}
+                        </DuTooltip>
+                        <DuTooltip
+                          text={tr(
+                            'Discard variation and return to mainline',
+                            'Descartar variante y volver a la principal'
+                          )}
                         >
-                          {tr('Mainline', 'Principal')}
-                        </button>
+                          {(hintId) => (
+                            <button
+                              type="button"
+                              {...({ interestfor: hintId } as Record<string, string>)}
+                              onClick={() => setSideline(null)}
+                              class="dc-tool-btn dc-tool-btn--compact"
+                              style={{ 'block-size': '22px', padding: '0 7px', 'font-size': '11px' }}
+                            >
+                              {tr('Mainline', 'Principal')}
+                            </button>
+                          )}
+                        </DuTooltip>
                       </div>
                     </div>
                     <div class="flex flex-wrap items-center gap-1">
@@ -1695,20 +1830,42 @@ export function AnalysisModule() {
                   }
                 >
                   <div class="space-y-0.5">
-                    <For each={moveRows()}>
+                    <Index each={moveRows()}>
                       {(row) => (
                         <div class="grid grid-cols-[34px_1fr_1fr] items-center gap-1 rounded-[6px] even:bg-[var(--dc-row-hover)]/50">
                           <span
                             class="pr-1.5 text-right text-[11px] outline-text tabular-nums select-none"
                             style={{ 'font-family': 'var(--app-mono-font)' }}
                           >
-                            {row.moveNumber}.
+                            {row().moveNumber}.
                           </span>
-                          <div>{renderMoveCell(row.white, row.whiteIdx)}</div>
-                          <div>{renderMoveCell(row.black, row.blackIdx)}</div>
+                          <div class="min-w-0">
+                            <AnalysisMoveCell
+                              move={row().white}
+                              idx={row().whiteIdx}
+                              isPlyActive={isPlyActive}
+                              review={activeReview()}
+                              nags={currentNags()}
+                              comments={currentComments()}
+                              notation={notation()}
+                              onSelectPly={selectMainlinePly}
+                            />
+                          </div>
+                          <div class="min-w-0">
+                            <AnalysisMoveCell
+                              move={row().black}
+                              idx={row().blackIdx}
+                              isPlyActive={isPlyActive}
+                              review={activeReview()}
+                              nags={currentNags()}
+                              comments={currentComments()}
+                              notation={notation()}
+                              onSelectPly={selectMainlinePly}
+                            />
+                          </div>
                         </div>
                       )}
-                    </For>
+                    </Index>
                   </div>
                 </Show>
               </div>
@@ -1718,13 +1875,10 @@ export function AnalysisModule() {
               <Suspense fallback={<DuSkeletonReveal variant="card" rows={3} height="104px" />}>
                 <LazyAnalysisReviewPanel
                   review={activeReview()}
-                  currentPly={activeTab().currentPly}
-                  activeGameId={activeTab().activeGameId}
+                  currentPly={currentPly()}
+                  activeGameId={currentActiveGameId()}
                   notation={notation()}
-                  onSelectPly={(ply) => {
-                    setSideline(null);
-                    patchActiveTab((tab) => ({ ...tab, currentPly: ply }));
-                  }}
+                  onSelectPly={selectMainlinePly}
                   mistakeDrill={mistakeDrill()}
                   onStartMistakeDrill={startMistakeDrill}
                   onExitMistakeDrill={() => setMistakeDrill(null)}
@@ -1742,15 +1896,11 @@ export function AnalysisModule() {
             <Show when={rightTab() === 'coach'}>
               <Suspense fallback={<DuSkeletonReveal variant="card" rows={3} height="104px" />}>
                 <LazyAnalysisCoachPanel
-                  fenBefore={activeTab().currentPly > 0 ? prevFen() : currentFen()}
+                  fenBefore={currentPly() > 0 ? prevFen() : currentFen()}
                   fenAfter={currentFen()}
-                  ply={activeTab().currentPly}
-                  moved={
-                    activeTab().currentPly > 0 ? activeTab().moves[activeTab().currentPly - 1] : undefined
-                  }
-                  reviewed={
-                    activeTab().currentPly > 0 ? activeReview()?.moves[activeTab().currentPly - 1] : undefined
-                  }
+                  ply={currentPly()}
+                  moved={currentPly() > 0 ? currentMoves()[currentPly() - 1] : undefined}
+                  reviewed={currentPly() > 0 ? activeReview()?.moves[currentPly() - 1] : undefined}
                   sfEval={activeSfEval()}
                   lc0Eval={activeLc0Eval()}
                   maiaPred={activeMaia()}

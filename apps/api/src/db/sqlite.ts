@@ -6,6 +6,7 @@ import {
   BOARD_THEMES,
   createInitialFsrsState,
   DEFAULT_BOARD_PREFERENCES,
+  fenToEpd,
   normalizeBoardPreferences,
   normalizeBoardTheme,
 } from '@escaque/shared';
@@ -338,6 +339,178 @@ function migrateUserProfileSchema(db: SqliteAdapter): void {
   }
 }
 
+function ensureGamePositionsSchema(db: SqliteAdapter): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS game_positions (
+      game_id TEXT NOT NULL,
+      epd TEXT NOT NULL,
+      ply INTEGER NOT NULL,
+      move_san TEXT NOT NULL,
+      PRIMARY KEY (game_id, ply)
+    );
+    CREATE INDEX IF NOT EXISTS idx_game_positions_epd ON game_positions(epd);
+  `);
+}
+
+const MAX_INDEXED_POSITION_PLIES = 80;
+const LAZY_BACKFILL_BATCH_LIMIT = 200;
+const positionIndexWatermarks = new Map<string, { count: number; maxRowid: number }>();
+
+export function resetPositionIndexWatermark(dbPath?: string): void {
+  if (dbPath) {
+    positionIndexWatermarks.delete(dbPath);
+  } else {
+    positionIndexWatermarks.clear();
+  }
+}
+
+export function getGamesTableWatermark(db: SqliteAdapter): { count: number; maxRowid: number } {
+  const row = db.prepare('SELECT COUNT(*) AS cnt, COALESCE(MAX(rowid), 0) AS max_rowid FROM games').get() as
+    | { cnt?: number; max_rowid?: number }
+    | undefined;
+  return {
+    count: Number(row?.cnt ?? 0),
+    maxRowid: Number(row?.max_rowid ?? 0),
+  };
+}
+
+/**
+ * Indexes up to 80 half-moves of a game's PGN into `game_positions` keyed by normalized EPD.
+ * Pass `inTransaction: true` when calling inside an already-open SQLite transaction.
+ */
+export function indexGamePositions(
+  db: SqliteAdapter,
+  gameId: string,
+  pgn: string,
+  options?: { inTransaction?: boolean }
+): number {
+  if (!gameId || !pgn?.trim()) return 0;
+
+  const loader = new Chess();
+  try {
+    loader.loadPgn(pgn);
+  } catch {
+    return 0;
+  }
+
+  const history = loader.history();
+  if (history.length === 0) return 0;
+
+  const customStartFen = loader.header().FEN;
+  let replay: Chess;
+  try {
+    replay = customStartFen ? new Chess(customStartFen) : new Chess();
+  } catch {
+    return 0;
+  }
+
+  const cap = Math.min(history.length, MAX_INDEXED_POSITION_PLIES);
+  const entries: Array<{ epd: string; ply: number; moveSan: string }> = [];
+  for (let i = 0; i < cap; i++) {
+    const epd = fenToEpd(replay.fen());
+    const moved = replay.move(history[i]);
+    if (!moved) break;
+    entries.push({ epd, ply: i + 1, moveSan: moved.san });
+  }
+
+  if (entries.length === 0) return 0;
+
+  const deleteStmt = db.prepare('DELETE FROM game_positions WHERE game_id = ?');
+  const insertStmt = db.prepare(
+    'INSERT OR REPLACE INTO game_positions (game_id, epd, ply, move_san) VALUES (?, ?, ?, ?)'
+  );
+
+  const runInserts = () => {
+    deleteStmt.run(gameId);
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      insertStmt.run(gameId, e.epd, e.ply, e.moveSan);
+    }
+  };
+
+  if (options?.inTransaction) {
+    runInserts();
+  } else {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      runInserts();
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  return entries.length;
+}
+
+export function deleteGamePositions(db: SqliteAdapter, gameId: string): void {
+  if (!gameId) return;
+  db.prepare('DELETE FROM game_positions WHERE game_id = ?').run(gameId);
+}
+
+/**
+ * Lazily backfills unindexed rows in `games` into `game_positions` in a capped batch so startup stays fast.
+ * Uses an O(1) `(COUNT(*), MAX(rowid))` watermark so subsequent warm queries incur near-zero overhead.
+ */
+export function backfillUnindexedGamePositions(
+  db: SqliteAdapter,
+  limit = LAZY_BACKFILL_BATCH_LIMIT
+): { backfilled: number; watermark: { count: number; maxRowid: number }; watermarkChanged: boolean } {
+  const currentWatermark = getGamesTableWatermark(db);
+  const previous = positionIndexWatermarks.get(db.dbPath);
+
+  if (
+    previous &&
+    previous.count === currentWatermark.count &&
+    previous.maxRowid === currentWatermark.maxRowid
+  ) {
+    return { backfilled: 0, watermark: currentWatermark, watermarkChanged: false };
+  }
+
+  if (currentWatermark.count === 0) {
+    positionIndexWatermarks.set(db.dbPath, currentWatermark);
+    return { backfilled: 0, watermark: currentWatermark, watermarkChanged: true };
+  }
+
+  const unindexed = db
+    .prepare(`
+      SELECT g.id, g.pgn
+      FROM games g
+      WHERE NOT EXISTS (
+        SELECT 1 FROM game_positions gp WHERE gp.game_id = g.id
+      )
+      ORDER BY g.date DESC, g.created_at DESC
+      LIMIT ?
+    `)
+    .all(limit) as Array<{ id: string; pgn: string }>;
+
+  if (unindexed.length === 0) {
+    positionIndexWatermarks.set(db.dbPath, currentWatermark);
+    return { backfilled: 0, watermark: currentWatermark, watermarkChanged: true };
+  }
+
+  let backfilled = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const row of unindexed) {
+      const inserted = indexGamePositions(db, String(row.id), String(row.pgn ?? ''), {
+        inTransaction: true,
+      });
+      if (inserted > 0) backfilled++;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  if (unindexed.length < limit || backfilled === 0) {
+    positionIndexWatermarks.set(db.dbPath, currentWatermark);
+  }
+  return { backfilled, watermark: currentWatermark, watermarkChanged: true };
+}
+
 function seedInitialData(db: SqliteAdapter): void {
   // 1. Default user profile (id=1)
   db.prepare(`
@@ -506,6 +679,7 @@ export function getDb(overridePath?: string): SqliteAdapter {
   applySqlitePragmas(db);
   db.exec(loadSchemaSql());
   migrateUserProfileSchema(db);
+  ensureGamePositionsSchema(db);
   seedInitialData(db);
   dbInstance = db;
   return db;
@@ -513,6 +687,7 @@ export function getDb(overridePath?: string): SqliteAdapter {
 
 export function closeDb(): void {
   invalidateAllApiCaches();
+  positionIndexWatermarks.clear();
   if (dbInstance) {
     dbInstance.close();
     dbInstance = null;
@@ -521,6 +696,7 @@ export function closeDb(): void {
 
 export function setDbPath(nextPath: string): void {
   invalidateAllApiCaches();
+  positionIndexWatermarks.clear();
   if (dbInstance) {
     dbInstance.close();
     dbInstance = null;

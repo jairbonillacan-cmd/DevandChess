@@ -11,8 +11,11 @@ import {
   ChevronUp,
   Copy,
   Flag,
+  FlipVertical2,
   Lightbulb,
+  Maximize2,
   Microscope,
+  Minimize2,
   Play,
   RotateCcw,
   ShieldCheck,
@@ -60,7 +63,16 @@ import {
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { formatPlayerDisplayName, lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
-import { boardPrefs, consumePlayTransfer, openInAnalysis, profile, showToast } from '../../store/appStore';
+import {
+  boardPrefs,
+  consumePlayTransfer,
+  focusMode,
+  openInAnalysis,
+  profile,
+  setFocusMode,
+  showToast,
+  toggleFocusMode,
+} from '../../store/appStore';
 
 const LocalTournamentsView = lazy(() =>
   import('./LocalTournamentsView').then((m) => ({ default: m.LocalTournamentsView }))
@@ -143,12 +155,15 @@ const QUICK_OPENINGS: readonly QuickOpeningPreset[] = [
 ] as const;
 
 const TIME_CONTROLS = [
+  { id: '1+0', code: '1+0', tagEn: 'Bullet', tagEs: 'Bullet', baseSec: 60, incSec: 0 },
   { id: '3+2', code: '3+2', tagEn: 'Blitz', tagEs: 'Blitz', baseSec: 180, incSec: 2 },
-  { id: '5+3', code: '5+3', tagEn: 'Blitz', tagEs: 'Blitz', baseSec: 300, incSec: 3 },
+  { id: '5+0', code: '5+0', tagEn: 'Blitz', tagEs: 'Blitz', baseSec: 300, incSec: 0 },
   { id: '10+5', code: '10+5', tagEn: 'Rapid', tagEs: 'Rápida', baseSec: 600, incSec: 5 },
   { id: '15+10', code: '15+10', tagEn: 'Rapid', tagEs: 'Rápida', baseSec: 900, incSec: 10 },
   { id: 'none', code: '∞', tagEn: 'Unlimited', tagEs: 'Sin límite', baseSec: 0, incSec: 0 },
 ] as const;
+
+const DEFAULT_TIME_CONTROL = TIME_CONTROLS[4];
 
 type CapturablePiece = 'q' | 'r' | 'b' | 'n' | 'p';
 
@@ -272,6 +287,38 @@ function formatClock(sec: number): string {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
+function resolveLegalPremove(
+  targetFen: string,
+  pm: { from: string; to: string }
+): { from: string; to: string; promotion?: string } | null {
+  try {
+    const chess = new Chess(targetFen);
+    let dest = pm.to;
+    // Normalize Chessground king-onto-rook castling premoves (e.g. e1->h1 => e1->g1)
+    const fromPiece = chess.get(pm.from as Parameters<Chess['get']>[0]);
+    const toPiece = chess.get(pm.to as Parameters<Chess['get']>[0]);
+    if (
+      fromPiece?.type === 'k' &&
+      toPiece?.type === 'r' &&
+      fromPiece.color === toPiece.color &&
+      pm.from[1] === pm.to[1]
+    ) {
+      const rank = pm.from[1];
+      const fromFile = pm.from.charCodeAt(0);
+      const toFile = pm.to.charCodeAt(0);
+      dest = toFile > fromFile ? `g${rank}` : `c${rank}`;
+    }
+    const legalMoves = chess.moves({ verbose: true });
+    const match = legalMoves.find(
+      (m) => m.from === pm.from && m.to === dest && (!m.promotion || m.promotion === 'q')
+    );
+    if (!match) return null;
+    return { from: match.from, to: match.to, promotion: match.promotion };
+  } catch {
+    return null;
+  }
+}
+
 const SIDE_DOT_BORDER = '1.5px solid color-mix(in oklab, var(--md-sys-color-on-surface) 38%, transparent)';
 const LOW_TIME_THRESHOLD_SEC = 30;
 const CRITICAL_TIME_THRESHOLD_SEC = 10;
@@ -381,6 +428,7 @@ export function PlayModule() {
   let disposed = false;
   let gameSessionId = 0;
   let moveAbort: AbortController | null = null;
+  let premoveTimerId: number | undefined;
   let movesScrollEl: HTMLDivElement | undefined;
   let boardWrapEl: HTMLDivElement | undefined;
   let coachAlertEl: HTMLDivElement | undefined;
@@ -405,9 +453,23 @@ export function PlayModule() {
   const [coachMode, setCoachMode] = createSignal(true);
   const [botLabel, setBotLabel] = createSignal('Maia-3');
   const [setupOpen, setSetupOpen] = createSignal(true);
+  const [boardFlipped, setBoardFlipped] = createSignal(false);
 
   // Active game
   const [active, setActive] = createSignal(false);
+  const [queuedPremove, setQueuedPremove] = createSignal<{ from: string; to: string } | null>(null);
+  const [premoveClearTick, setPremoveClearTick] = createSignal(0);
+
+  const clearQueuedPremove = (bumpBoardTick = true) => {
+    if (premoveTimerId !== undefined) {
+      window.clearTimeout(premoveTimerId);
+      premoveTimerId = undefined;
+    }
+    setQueuedPremove(null);
+    if (bumpBoardTick) {
+      setPremoveClearTick((t) => t + 1);
+    }
+  };
   const [fen, setFen] = createSignal<string>(QUICK_OPENINGS[0].fen);
   const [baseFen, setBaseFen] = createSignal<string>(QUICK_OPENINGS[0].fen);
   const [movesSan, setMovesSan] = createSignal<string[]>([]);
@@ -464,11 +526,11 @@ export function PlayModule() {
       mql.addEventListener('change', (ev) => setReducedMotion(ev.matches), { signal });
     }
 
-    // Keyboard ←/→/Home/End review of completed game moves (instant, zero lag)
+    // Keyboard shortcuts: F (flip board), Z (Focus/Zen mode), and ←/→/Home/End move review (instant, 0ms lag)
     window.addEventListener(
       'keydown',
       (e) => {
-        if (tab() !== 'sparring' || !canReviewMoves() || summaryModalOpen()) return;
+        if (tab() !== 'sparring' || summaryModalOpen()) return;
         if (e.metaKey || e.ctrlKey || e.altKey) return;
         const target = e.target as HTMLElement | null;
         if (
@@ -476,10 +538,23 @@ export function PlayModule() {
           target instanceof HTMLTextAreaElement ||
           target instanceof HTMLSelectElement ||
           target?.isContentEditable ||
-          target?.closest('dialog[open], [role="listbox"], [role="slider"]')
+          target?.closest('dialog[open], [role="listbox"], [role="slider"]') ||
+          document.querySelector('dialog[open]')
         ) {
           return;
         }
+        const lowerKey = e.key.toLowerCase();
+        if (lowerKey === 'f') {
+          e.preventDefault();
+          setBoardFlipped((v) => !v);
+          return;
+        }
+        if (lowerKey === 'z') {
+          e.preventDefault();
+          toggleFocusMode();
+          return;
+        }
+        if (!canReviewMoves()) return;
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
           stepReviewBack();
@@ -501,6 +576,8 @@ export function PlayModule() {
     if (transfer?.fen) {
       const fenTurn = transfer.fen.split(' ')[1] === 'b' ? 'black' : 'white';
       const chosenColor = transfer.color ?? fenTurn;
+      clearQueuedPremove(true);
+      setBoardFlipped(false);
       setCustomPositionTitle(transfer.title || tr('Custom Position', 'Posición personalizada'));
       setPlayerColor(chosenColor);
       setBaseFen(transfer.fen);
@@ -521,13 +598,18 @@ export function PlayModule() {
       setActive(true);
       setSetupOpen(false);
       setTab('sparring');
-      const tc = TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? TIME_CONTROLS[3];
+      const tc = TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? DEFAULT_TIME_CONTROL;
       setWhiteSec(tc.baseSec);
       setBlackSec(tc.baseSec);
       incSeconds = tc.incSec;
       const sessionId = ++gameSessionId;
       showToast(
-        tr('Position loaded from Analyze — ready to play!', 'Posición cargada desde Analizar — ¡a jugar!'),
+        transfer.title
+          ? tr(
+              `Position loaded (${transfer.title}) — ready to play!`,
+              `Posición cargada (${transfer.title}) — ¡a jugar!`
+            )
+          : tr('Position loaded — ready to play!', 'Posición cargada — ¡a jugar!'),
         'ok',
         { duration: 2200 }
       );
@@ -539,6 +621,11 @@ export function PlayModule() {
     onCleanup(() => {
       disposed = true;
       gameSessionId++;
+      if (premoveTimerId !== undefined) {
+        window.clearTimeout(premoveTimerId);
+        premoveTimerId = undefined;
+      }
+      setFocusMode(false);
       listenerAc.abort();
       cancelMoveRequest();
     });
@@ -607,6 +694,16 @@ export function PlayModule() {
     }
   };
 
+  const handleSelectTimeControl = (id: string) => {
+    setTimeControlId(id);
+    const tc = TIME_CONTROLS.find((item) => item.id === id) ?? DEFAULT_TIME_CONTROL;
+    if (!hasLiveSession()) {
+      setWhiteSec(tc.baseSec);
+      setBlackSec(tc.baseSec);
+      incSeconds = tc.incSec;
+    }
+  };
+
   const handleSelectOpeningPreset = (id: string) => {
     setPresetId(id);
     const chosen = QUICK_OPENINGS.find((o) => o.id === id);
@@ -629,6 +726,7 @@ export function PlayModule() {
   ) => {
     if (disposed) return;
     cancelMoveRequest();
+    clearQueuedPremove(true);
     setResult(finalRes);
     setResultReason(reason);
     setReviewPly(null);
@@ -734,6 +832,8 @@ export function PlayModule() {
     const ac = new AbortController();
     moveAbort = ac;
     setThinking(true);
+    let botMovedFen: string | null = null;
+    let gameEndedOnBotMove = false;
     try {
       const res = await apiRequest<{ moveUci: string | null }>('/api/sparring/move', {
         method: 'POST',
@@ -781,6 +881,8 @@ export function PlayModule() {
           );
 
           if (chess.isCheckmate()) {
+            gameEndedOnBotMove = true;
+            clearQueuedPremove(true);
             await finishGame(
               mv.color === 'w' ? '1-0' : '0-1',
               tr('Checkmate', 'Jaque mate'),
@@ -788,16 +890,52 @@ export function PlayModule() {
               startFen
             );
           } else if (chess.isDraw() || chess.isStalemate()) {
+            gameEndedOnBotMove = true;
+            clearQueuedPremove(true);
             await finishGame('1/2-1/2', tr('Draw', 'Tablas'), nextSan, startFen);
+          } else {
+            botMovedFen = nextFen;
           }
         }
       }
     } catch (err) {
       if (!isAbortError(err)) {
+        clearQueuedPremove(true);
         showToast(tr('Engine move failed. Try again.', 'No se pudo obtener respuesta del motor.'), 'err');
       }
     } finally {
-      if (!disposed && sessionId === gameSessionId) setThinking(false);
+      if (!disposed && sessionId === gameSessionId) {
+        setThinking(false);
+        if (botMovedFen && !gameEndedOnBotMove && active() && !result()) {
+          const armed = queuedPremove();
+          if (armed) {
+            const legal = resolveLegalPremove(botMovedFen, armed);
+            if (legal) {
+              setQueuedPremove(null);
+              if (premoveTimerId !== undefined) window.clearTimeout(premoveTimerId);
+              const capturedSession = sessionId;
+              const capturedFen = botMovedFen;
+              premoveTimerId = window.setTimeout(() => {
+                premoveTimerId = undefined;
+                if (
+                  disposed ||
+                  capturedSession !== gameSessionId ||
+                  !active() ||
+                  result() ||
+                  thinking() ||
+                  coachAlert() ||
+                  fen() !== capturedFen
+                ) {
+                  return;
+                }
+                void handleBoardMove(legal.from, legal.to, legal.promotion);
+              }, 25);
+            } else {
+              clearQueuedPremove(true);
+            }
+          }
+        }
+      }
     }
   };
 
@@ -810,10 +948,12 @@ export function PlayModule() {
     tournamentMatch?: { tournamentId: string; matchId: string; opponentName: string } | null;
   }) => {
     cancelMoveRequest();
+    clearQueuedPremove(true);
+    setBoardFlipped(false);
     const sessionId = ++gameSessionId;
     const chosenPresetId = overrides?.presetId ?? presetId();
     const preset = QUICK_OPENINGS.find((p) => p.id === chosenPresetId) ?? QUICK_OPENINGS[0];
-    const tc = TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? TIME_CONTROLS[3];
+    const tc = TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? DEFAULT_TIME_CONTROL;
     const col = overrides?.color ?? playerColor();
     const eng = overrides?.engine ?? engineKind();
     const elo = overrides?.elo ?? botElo();
@@ -917,13 +1057,16 @@ export function PlayModule() {
 
   const handleBoardMove = async (from: string, to: string, promotion?: string) => {
     if (thinking() || result()) return;
+    if (queuedPremove()) {
+      clearQueuedPremove(false);
+    }
 
     // Auto-start session seamlessly when user plays their first move directly on the board!
     if (!active()) {
       cancelMoveRequest();
       gameSessionId += 1;
       const preset = QUICK_OPENINGS.find((p) => p.id === presetId()) ?? QUICK_OPENINGS[0];
-      const tc = TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? TIME_CONTROLS[3];
+      const tc = TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? DEFAULT_TIME_CONTROL;
       const eng = engineKind();
       setBotLabel(eng === 'maia3' ? 'Maia-3' : eng === 'lc0' ? 'Lc0 GPU' : 'Stockfish 19');
       setActiveTournamentMatch(null);
@@ -1031,6 +1174,7 @@ export function PlayModule() {
     if (sanList.length === 0) return;
 
     cancelMoveRequest();
+    clearQueuedPremove(true);
     gameSessionId += 1;
     setThinking(false);
     setPendingFen(null);
@@ -1179,6 +1323,16 @@ export function PlayModule() {
   const isPlayerTurnOnBoard = () =>
     (playerColor() === 'white' && turnChar() === 'w') || (playerColor() === 'black' && turnChar() === 'b');
   const boardInteractive = () => !thinking() && !result() && !coachAlert() && isPlayerTurnOnBoard();
+  const canPremoveNow = () =>
+    active() &&
+    !result() &&
+    !coachAlert() &&
+    !pendingFen() &&
+    !isPlayerTurnOnBoard() &&
+    !isReviewingHistory();
+  const boardOrientation = createMemo<'white' | 'black'>(() =>
+    boardFlipped() ? (playerColor() === 'white' ? 'black' : 'white') : playerColor()
+  );
 
   const topIsWhite = () => playerColor() === 'black';
   const topClock = () => (topIsWhite() ? whiteSec() : blackSec());
@@ -1192,7 +1346,7 @@ export function PlayModule() {
   const bottomAdv = () => (topIsWhite() ? -material().whiteAdvantage : material().whiteAdvantage);
 
   const selectedTimeControl = createMemo(
-    () => TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? TIME_CONTROLS[3]
+    () => TIME_CONTROLS.find((item) => item.id === timeControlId()) ?? DEFAULT_TIME_CONTROL
   );
 
   const activeOpening = createMemo(
@@ -1235,13 +1389,6 @@ export function PlayModule() {
     { id: 'stockfish', label: 'Stockfish 19' },
     { id: 'lc0', label: 'Lc0 GPU' },
   ]);
-
-  const timeControlChoices = createMemo<readonly PrettyChoiceOption<string>[]>(() =>
-    TIME_CONTROLS.map((tc) => ({
-      id: tc.id,
-      label: tc.code,
-    }))
-  );
 
   const openingSelectOptions = createMemo<readonly DuSelectOption<string>[]>(() =>
     QUICK_OPENINGS.map((o) => ({
@@ -1300,16 +1447,65 @@ export function PlayModule() {
           />
         </div>
 
-        <Show when={tab() === 'sparring' && hasLiveSession()}>
-          <div class="flex items-center gap-1.5 text-[12px] text-[var(--text-muted)] tabular-nums truncate max-w-[280px]">
-            <Show when={activeOpening().eco && !customPositionTitle()}>
-              <DuTag tone="neutral" size="xs" mono>
-                {activeOpening().eco}
-              </DuTag>
+        <Show when={tab() === 'sparring'}>
+          <div class="flex items-center gap-1.5">
+            <Show when={hasLiveSession()}>
+              <div class="hidden sm:flex items-center gap-1.5 text-[12px] text-[var(--text-muted)] tabular-nums truncate max-w-[240px] mr-1">
+                <Show when={activeOpening().eco && !customPositionTitle()}>
+                  <DuTag tone="neutral" size="xs" mono>
+                    {activeOpening().eco}
+                  </DuTag>
+                </Show>
+                <span class="truncate">
+                  {customPositionTitle() ??
+                    (lang() === 'es' ? activeOpening().nameEs : activeOpening().nameEn)}
+                </span>
+              </div>
             </Show>
-            <span class="truncate">
-              {customPositionTitle() ?? (lang() === 'es' ? activeOpening().nameEs : activeOpening().nameEn)}
-            </span>
+
+            <DuTooltip text={tr('Flip board (F)', 'Voltear tablero (F)')}>
+              {(hintId) => (
+                <button
+                  type="button"
+                  {...({ interestfor: hintId } as Record<string, string>)}
+                  aria-pressed={boardFlipped() ? 'true' : 'false'}
+                  data-active={boardFlipped() ? 'true' : 'false'}
+                  aria-label={tr('Flip board', 'Voltear tablero')}
+                  onClick={() => setBoardFlipped((v) => !v)}
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+                >
+                  <FlipVertical2 class="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </DuTooltip>
+
+            <DuTooltip
+              text={
+                focusMode()
+                  ? tr('Exit Focus / Zen mode (Z)', 'Salir de modo Enfoque / Zen (Z)')
+                  : tr('Focus / Zen mode (Z)', 'Modo Enfoque / Zen (Z)')
+              }
+            >
+              {(hintId) => (
+                <button
+                  type="button"
+                  {...({ interestfor: hintId } as Record<string, string>)}
+                  aria-pressed={focusMode() ? 'true' : 'false'}
+                  data-active={focusMode() ? 'true' : 'false'}
+                  aria-label={
+                    focusMode()
+                      ? tr('Exit Focus mode', 'Salir de modo Enfoque')
+                      : tr('Focus / Zen mode', 'Modo Enfoque / Zen')
+                  }
+                  onClick={toggleFocusMode}
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+                >
+                  <Show when={focusMode()} fallback={<Maximize2 class="h-3.5 w-3.5" aria-hidden="true" />}>
+                    <Minimize2 class="h-3.5 w-3.5" aria-hidden="true" />
+                  </Show>
+                </button>
+              )}
+            </DuTooltip>
           </div>
         </Show>
       </div>
@@ -1351,10 +1547,11 @@ export function PlayModule() {
               class="flex w-full flex-col gap-2"
               style={{ 'max-width': 'min(calc(100dvh - 180px), 600px)' }}
             >
-              {/* Top Opponent Bar */}
+              {/* Opponent Bar (flips cleanly with board via flex order, zero DOM remount/CLS) */}
               <div
                 class="content-box surface-container-low w-full"
                 style={{
+                  order: boardFlipped() ? 3 : 1,
                   padding: '8px 14px',
                   'flex-direction': 'row',
                   'align-items': 'center',
@@ -1393,12 +1590,16 @@ export function PlayModule() {
                 </Show>
               </div>
 
-              <div ref={boardWrapEl} class="w-full">
+              <div ref={boardWrapEl} class="w-full" style={{ order: 2 }}>
                 <ChessboardSolid
                   fen={displayFen()}
-                  orientation={playerColor()}
+                  orientation={boardOrientation()}
                   interactive={boardInteractive()}
                   movableColor={playerColor()}
+                  premovable={canPremoveNow()}
+                  onPremoveSet={(from, to) => setQueuedPremove({ from, to })}
+                  onPremoveCancel={() => setQueuedPremove(null)}
+                  premoveClearTick={premoveClearTick()}
                   lastMove={displayLastMove()}
                   arrows={isReviewingHistory() ? [] : hintArrows()}
                   onMove={(f, t, p) => void handleBoardMove(f, t, p)}
@@ -1406,10 +1607,11 @@ export function PlayModule() {
                 />
               </div>
 
-              {/* Bottom Player Bar */}
+              {/* Player Bar (flips cleanly with board via flex order, zero DOM remount/CLS) */}
               <div
                 class="content-box surface-container-low w-full"
                 style={{
+                  order: boardFlipped() ? 1 : 3,
                   padding: '8px 14px',
                   'flex-direction': 'row',
                   'align-items': 'center',
@@ -1438,6 +1640,22 @@ export function PlayModule() {
                     >
                       {tr('Coach', 'Coach')}
                     </DuBadge>
+                  </Show>
+                  <Show when={queuedPremove()}>
+                    {(pm) => (
+                      <DuBadge
+                        tone="primary"
+                        size="xs"
+                        dot
+                        class="shrink-0"
+                        title={tr(
+                          `Premove armed: ${pm().from}→${pm().to} (right-click board to cancel)`,
+                          `Premovimiento listo: ${pm().from}→${pm().to} (clic derecho para cancelar)`
+                        )}
+                      >
+                        {tr('Premove queued', 'Premovimiento')}
+                      </DuBadge>
+                    )}
                   </Show>
                   <CapturedMaterialStrip groups={bottomCaptured()} advantage={bottomAdv()} tone="player" />
                 </div>
@@ -1687,20 +1905,45 @@ export function PlayModule() {
                   </div>
                 </Show>
 
-                {/* Time Control + Starting Opening Selector */}
+                {/* Quick Time Control Pill Bar + Starting Opening Selector */}
                 <div class="space-y-2">
                   <div class="space-y-1.5">
-                    <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
-                      {tr('Time control', 'Ritmo de juego')}
-                    </span>
-                    <DuPrettyChoice
-                      compact
-                      ariaLabel={tr('Time control', 'Ritmo de juego')}
-                      options={timeControlChoices()}
-                      value={timeControlId()}
-                      onChange={setTimeControlId}
-                      class="w-full justify-between"
-                    />
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="block text-[11.5px] font-medium text-[var(--text-secondary)]">
+                        {tr('Time control', 'Ritmo de juego')}
+                      </span>
+                      <span class="text-[11px] font-medium text-[var(--text-muted)] tabular-nums">
+                        {lang() === 'es' ? selectedTimeControl().tagEs : selectedTimeControl().tagEn}
+                      </span>
+                    </div>
+                    <fieldset
+                      class="m-0 grid grid-cols-3 gap-1 border-0 p-0 sm:grid-cols-6"
+                      aria-label={tr('Quick time controls', 'Controles de tiempo rápidos')}
+                    >
+                      <For each={TIME_CONTROLS}>
+                        {(tc) => {
+                          const isSelected = () => timeControlId() === tc.id;
+                          return (
+                            <button
+                              type="button"
+                              data-time-control={tc.id}
+                              aria-pressed={isSelected() ? 'true' : 'false'}
+                              aria-label={
+                                tc.id === 'none'
+                                  ? tr('Unlimited time', 'Sin límite de tiempo')
+                                  : `${tc.code} ${lang() === 'es' ? tc.tagEs : tc.tagEn}`
+                              }
+                              title={`${tc.code} · ${lang() === 'es' ? tc.tagEs : tc.tagEn}`}
+                              onClick={() => handleSelectTimeControl(tc.id)}
+                              class="dc-filter-pill w-full !px-1 tabular-nums"
+                              style={{ 'font-family': 'var(--app-mono-font)' }}
+                            >
+                              {tc.code}
+                            </button>
+                          );
+                        }}
+                      </For>
+                    </fieldset>
                   </div>
 
                   <div class="space-y-1.5">
@@ -1729,7 +1972,10 @@ export function PlayModule() {
                       ariaLabel={tr('Your piece color', 'Tu color')}
                       options={sideChoices()}
                       value={playerColor()}
-                      onChange={setPlayerColor}
+                      onChange={(c) => {
+                        setPlayerColor(c);
+                        setBoardFlipped(false);
+                      }}
                     />
                   </div>
 

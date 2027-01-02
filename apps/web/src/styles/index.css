@@ -769,6 +769,71 @@
   dialog.du-dialog[open]:where(:not([data-closing]))::backdrop {
     background-color: light-dark(rgba(15, 18, 26, 0.28), rgba(0, 0, 0, 0.52));
   }
+  dialog.du-dialog[data-trigger="keyboard"],
+  dialog.du-dialog[data-trigger="keyboard"]::backdrop {
+    transition-duration: 0ms;
+  }
+
+  /* Global ? Keyboard Shortcuts Overlay (3-column desktop, crisp 1-column mobile, 0ms instant-kbd) */
+  dialog.dc-kbd-modal .modal-window-container {
+    max-inline-size: min(94dvw, 840px);
+    max-block-size: min(88dvh, 720px);
+  }
+  dialog.dc-kbd-modal .d2-modal-surface {
+    inline-size: min(94dvw, 840px);
+    max-block-size: min(88dvh, 720px);
+    overflow-y: auto;
+    padding: 18px 20px 16px;
+    background: light-dark(#ffffff, var(--md-sys-color-surface-container-low));
+    border-radius: 18px;
+  }
+  .dc-kbd-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+  .dc-kbd-col {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: var(--bg-elevated);
+    box-shadow: 0 0 0 1px var(--border-subtle) inset;
+  }
+  .dc-kbd-col__title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.045em;
+    text-transform: uppercase;
+    color: var(--md-sys-color-on-surface);
+    padding-block-end: 7px;
+    margin-block-end: 3px;
+    border-block-end: 1px solid var(--border-subtle);
+  }
+  .dc-kbd-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 5.5px;
+    font-size: 12px;
+    line-height: 1.3;
+    border-block-start: 1px solid color-mix(in oklab, var(--border-subtle) 65%, transparent);
+  }
+  .dc-kbd-col__title + .dc-kbd-row {
+    border-block-start: none;
+  }
+  @media only screen and (max-width: 760px) {
+    dialog.dc-kbd-modal .d2-modal-surface {
+      padding: 14px;
+    }
+    .dc-kbd-grid {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+    }
+  }
   .modal-window-container.settings-modal-container {
     inline-size: min(880px, calc(100dvw - 40px));
     block-size: min(740px, calc(100dvh - 40px));
@@ -1699,11 +1764,14 @@
   }
 
   /* Shared tactile press feedback & GPU transitions */
-  :is(.style-7, .dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-filter-pill):active:not(:disabled) {
+  :is(.style-7, .dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-filter-pill, .dc-turning-point):active:not(:disabled) {
     transform: scale(0.97);
   }
-  :is(.dc-lang-switch__btn, .dc-toggle-pill, .dc-toggle-chip, .dc-nag-pill):active:not(:disabled) {
+  :is(.dc-lang-switch__btn, .dc-toggle-chip, .dc-nag-pill):active:not(:disabled) {
     transform: scale(0.97);
+  }
+  .dc-tb-row:active:not(:disabled) {
+    transform: scale(0.985);
   }
 
   /* Quiet borderless ghost toolbar controls (Linear / Raycast restraint) */
@@ -1758,16 +1826,22 @@
   .dc-kbd {
     display: inline-flex;
     align-items: center;
-    padding: 2px 5px;
-    border: 1px solid transparent;
+    justify-content: center;
+    padding: 2.5px 5.5px;
+    border: 1px solid var(--border-subtle);
     border-radius: 5px;
-    background: color-mix(in oklab, var(--md-sys-color-on-surface) 7%, transparent);
-    color: var(--md-sys-color-on-surface-variant);
+    background: light-dark(
+      color-mix(in oklab, var(--md-sys-color-on-surface) 5.5%, #ffffff),
+      color-mix(in oklab, var(--md-sys-color-on-surface) 9%, transparent)
+    );
+    color: var(--md-sys-color-on-surface);
     font-family: var(--app-mono-font);
     font-size: 10px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    line-height: 1;
+    line-height: 1.1;
+    white-space: nowrap;
+    box-shadow: 0 1px 0 var(--border-subtle);
   }
   :is(.primary-container, .primary, .error, .error-container, .secondary-container, .tertiary-container) .dc-kbd {
     color: currentColor;
@@ -1928,7 +2002,6 @@
   }
 
   /* Long scrollable list virtualization via content-visibility: auto (60fps paint) */
-  .dc-cv-row,
   .pretty-select__scroll > .option,
   .cmdk-list > .cmdk-item,
   .overflow-y-auto .dc-row-card:not(.dc-cv-item) {
@@ -1941,7 +2014,6 @@
   }
   @supports not (content-visibility: auto) {
     .dc-list-row,
-    .dc-cv-row,
     .dc-cv-item,
     .pretty-select__scroll > .option,
     .cmdk-list > .cmdk-item {
@@ -2224,8 +2296,32 @@
   .cg-wrap square.selected { background-color: var(--dc-active-border); }
   .cg-wrap square.move-dest { background: radial-gradient(rgba(16, 22, 18, 0.32) 20%, rgba(0, 0, 0, 0) 22%); }
   .cg-wrap square.oc.move-dest { background: radial-gradient(transparent 0%, transparent 77%, rgba(16, 22, 18, 0.34) 80%); }
+  .cg-wrap cg-board square.current-premove {
+    background-color: light-dark(
+      color-mix(in oklab, var(--md-sys-color-primary) 34%, rgba(37, 99, 235, 0.24)),
+      color-mix(in oklab, var(--md-sys-color-primary) 38%, rgba(56, 139, 253, 0.28))
+    );
+    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--md-sys-color-primary) 68%, rgba(56, 139, 253, 0.55));
+  }
+  .cg-wrap cg-board square.premove-dest {
+    pointer-events: auto;
+    background: radial-gradient(
+      color-mix(in oklab, var(--md-sys-color-primary) 62%, rgba(37, 99, 235, 0.5)) 20%,
+      transparent 23%
+    );
+  }
+  .cg-wrap cg-board square.oc.premove-dest {
+    pointer-events: auto;
+    background: radial-gradient(
+      transparent 0%,
+      transparent 75%,
+      color-mix(in oklab, var(--md-sys-color-primary) 68%, rgba(37, 99, 235, 0.55)) 79%
+    );
+  }
   .board-hide-dests .cg-wrap square.move-dest,
-  .board-hide-dests .cg-wrap square.oc.move-dest { background: none; }
+  .board-hide-dests .cg-wrap square.oc.move-dest,
+  .board-hide-dests .cg-wrap cg-board square.premove-dest,
+  .board-hide-dests .cg-wrap cg-board square.oc.premove-dest { background: none; }
   .cg-wrap square.check {
     background: radial-gradient(ellipse at center, rgba(201, 82, 76, 0.94) 0%, rgba(179, 58, 52, 0.65) 48%, rgba(179, 58, 52, 0) 90%);
   }
@@ -2399,7 +2495,6 @@
     box-shadow: 0 0 0 1px var(--border-subtle) inset;
     gap: 2px;
   }
-  .dc-toggle-pill,
   .dc-toggle-chip {
     display: inline-flex;
     align-items: center;
@@ -2416,12 +2511,10 @@
     cursor: pointer;
     transition: background-color var(--dc-t), color var(--dc-t), box-shadow var(--dc-t), transform var(--dc-t-press);
   }
-  .dc-toggle-pill:focus-visible,
   .dc-toggle-chip:focus-visible {
     outline: 2px solid var(--dc-focus-ring);
     outline-offset: -1px;
   }
-  .dc-toggle-pill[data-active="true"],
   .dc-toggle-chip[data-active="true"] {
     background: light-dark(#ffffff, var(--bg-hover));
     color: var(--md-sys-color-on-surface);
@@ -2432,6 +2525,109 @@
         color-mix(in oklab, var(--md-sys-color-on-surface) 8%, transparent)
       ) inset,
       0 1px 2px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.28));
+  }
+
+  /* Turning Points (Key Moments), Syzygy 7-Man Tablebase Pills & Session Rating Sparkline */
+  .dc-turning-point {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    block-size: 26px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: var(--bg-elevated);
+    color: var(--md-sys-color-on-surface);
+    font-family: var(--app-mono-font);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    box-shadow: 0 0 0 1px var(--border-subtle) inset, var(--dc-btn-shadow);
+    transition:
+      background-color var(--dc-t),
+      border-color var(--dc-t),
+      color var(--dc-t),
+      box-shadow var(--dc-t),
+      transform var(--dc-t-press);
+  }
+  .dc-turning-point:focus-visible {
+    outline: 2px solid var(--dc-focus-ring);
+    outline-offset: -1px;
+  }
+  .dc-turning-point[data-active="true"],
+  .dc-turning-point[aria-current="step"] {
+    background: var(--dc-active-bg);
+    border-color: var(--dc-active-border);
+    box-shadow: 0 0 0 1px var(--dc-active-border) inset, var(--dc-active-shadow);
+  }
+  .dc-turning-point[data-tone="blunder"] {
+    border-color: color-mix(in oklab, var(--nag-blunder) 32%, transparent);
+    background: color-mix(in oklab, var(--nag-blunder) 9%, var(--bg-elevated));
+  }
+  .dc-turning-point[data-tone="mistake"] {
+    border-color: color-mix(in oklab, var(--nag-mistake) 32%, transparent);
+    background: color-mix(in oklab, var(--nag-mistake) 9%, var(--bg-elevated));
+  }
+  .dc-turning-point[data-tone="brilliant"],
+  .dc-turning-point[data-tone="great"] {
+    border-color: color-mix(in oklab, var(--nag-brilliant) 34%, transparent);
+    background: color-mix(in oklab, var(--nag-brilliant) 10%, var(--bg-elevated));
+  }
+
+  .dc-tb-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: var(--bg-elevated);
+    color: var(--md-sys-color-on-surface);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    box-shadow: 0 0 0 1px var(--border-subtle) inset;
+    transition:
+      background-color var(--dc-t-fast),
+      border-color var(--dc-t-fast),
+      color var(--dc-t-fast),
+      box-shadow var(--dc-t-fast),
+      transform var(--dc-t-press);
+  }
+  .dc-tb-row:focus-visible {
+    outline: 2px solid var(--dc-focus-ring);
+    outline-offset: -1px;
+  }
+  .dc-tb-row[data-outcome="win"] {
+    border-color: color-mix(in oklab, var(--md-sys-color-success) 26%, transparent);
+  }
+  .dc-tb-row[data-outcome="draw"] {
+    border-color: var(--border-subtle);
+  }
+  .dc-tb-row[data-outcome="loss"] {
+    border-color: color-mix(in oklab, var(--md-sys-color-error) 26%, transparent);
+  }
+
+  .dc-sparkline {
+    display: inline-block;
+    vertical-align: middle;
+    overflow: visible;
+    flex-shrink: 0;
+  }
+  .dc-sparkline :where(polyline, path) {
+    fill: none;
+    stroke: var(--md-sys-color-primary);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .dc-sparkline circle {
+    vector-effect: non-scaling-stroke;
   }
 
   /* Quiet tonal Split Button (never a blinding white rectangle on Obsidian dark) */
@@ -2639,9 +2835,13 @@
     .dc-tab:hover { background: var(--bg-elevated); color: var(--md-sys-color-on-surface); }
     .dc-tab__close:hover { background: var(--dc-err-hover); color: var(--md-sys-color-error); }
     .dc-lang-switch__btn:hover,
-    .dc-toggle-pill:hover,
     .dc-toggle-chip:hover { color: var(--md-sys-color-on-surface); }
-    .dc-filter-pill:hover { background: var(--bg-hover); color: var(--md-sys-color-on-surface); }
+    .dc-filter-pill:hover,
+    .dc-turning-point:hover:not(:disabled),
+    .dc-tb-row:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--md-sys-color-on-surface);
+    }
     details.pretty-details > summary:hover {
       background: color-mix(in oklab, var(--md-sys-color-on-surface) 4%, transparent);
       color: var(--md-sys-color-on-surface);
@@ -2686,10 +2886,10 @@
     .app-nav.style-2 button.nav-button:hover {
       transform: none;
     }
-    :is(.dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-nag-pill, .dc-toggle-chip, .dc-toggle-pill, .dc-filter-pill, .dc-subtab, .app-nav button.nav-button, .pretty-tabs__tab, .pretty-choice, .pretty-select__trigger, .dc-stepper__btn, .du-step, .nav-picker, .btn-hold-confirm, .btn-async, .btn-icon-swap, .btn-split__main, .btn-split__toggle, .btn-split__option, .du-context-menu__item) {
+    :is(.dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-nag-pill, .dc-toggle-chip, .dc-filter-pill, .dc-turning-point, .dc-tb-row, .dc-subtab, .app-nav button.nav-button, .pretty-tabs__tab, .pretty-choice, .pretty-select__trigger, .dc-stepper__btn, .du-step, .nav-picker, .btn-hold-confirm, .btn-async, .btn-icon-swap, .btn-split__main, .btn-split__toggle, .btn-split__option, .du-context-menu__item) {
       transition-property: background-color, border-color, color, opacity;
     }
-    :is(.dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-filter-pill, .dc-nag-pill, .dc-toggle-chip, .dc-toggle-pill, .pretty-tabs__tab, .pretty-choice, .pretty-select__trigger, .dc-stepper__btn, .du-step, .nav-picker, .btn-hold-confirm, .btn-async, .btn-icon-swap, .btn-split__main, .btn-split__toggle, .btn-split__option, .du-context-menu__item, .app-nav button.nav-button):active {
+    :is(.dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-filter-pill, .dc-turning-point, .dc-tb-row, .dc-nag-pill, .dc-toggle-chip, .pretty-tabs__tab, .pretty-choice, .pretty-select__trigger, .dc-stepper__btn, .du-step, .nav-picker, .btn-hold-confirm, .btn-async, .btn-icon-swap, .btn-split__main, .btn-split__toggle, .btn-split__option, .du-context-menu__item, .app-nav button.nav-button):active {
       transform: none;
     }
   }
@@ -2697,15 +2897,15 @@
   :root[data-reduced-motion="true"] :is(.dc-view-enter, .dc-badge__dot.is-pulsing, .dc-route-bar, .du-skeleton, .du-skeleton-host[aria-busy="true"] .du-skel-target) {
     animation: none !important;
   }
-  :root[data-reduced-motion="true"] :is(.dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-filter-pill, .dc-nag-pill, .dc-toggle-chip, .dc-toggle-pill, .pretty-tabs__tab, .pretty-choice, .pretty-select__trigger, .dc-stepper__btn, .du-step, .nav-picker, .btn-hold-confirm, .btn-async, .btn-icon-swap, .app-nav button.nav-button):active {
+  :root[data-reduced-motion="true"] :is(.dc-tool-btn, .dc-swatch-card, .dc-preset-tile, .dc-filter-pill, .dc-turning-point, .dc-tb-row, .dc-nag-pill, .dc-toggle-chip, .pretty-tabs__tab, .pretty-choice, .pretty-select__trigger, .dc-stepper__btn, .du-step, .nav-picker, .btn-hold-confirm, .btn-async, .btn-icon-swap, .app-nav button.nav-button):active {
     transform: none;
   }
 
   @media (forced-colors: active) {
-    :is(.dc-analysis-bar, .dc-stepper__controls, .pretty-tabs, .pretty-choice-group, .dc-toggle-group, .pretty-select__trigger, .pretty-select__menu, .btn-split, .btn-split__menu, .du-context-menu, .du-tooltip__inner, details.pretty-details, .dc-tool-btn--tonal, .dc-tool-btn--search) {
+    :is(.dc-analysis-bar, .dc-stepper__controls, .pretty-tabs, .pretty-choice-group, .dc-toggle-group, .pretty-select__trigger, .pretty-select__menu, .btn-split, .btn-split__menu, .du-context-menu, .du-tooltip__inner, details.pretty-details, .dc-tool-btn--tonal, .dc-tool-btn--search, .dc-kbd-col, .dc-turning-point, .dc-tb-row) {
       border: 1px solid CanvasText;
     }
-    :is(.dc-row-card[data-active="true"], .dc-swatch-card[data-active="true"], .dc-preset-tile[data-active="true"], .dc-filter-pill[aria-pressed="true"], .dc-toggle-chip[data-active="true"], .dc-toggle-pill[data-active="true"], .dc-tab[data-active="true"], .dc-tool-btn[data-active="true"], .nav-picker.active, .pretty-choice.is-selected, .pretty-choice[aria-pressed="true"], .pretty-choice[aria-checked="true"], .du-step.is-current, .pretty-select__menu .option[aria-selected="true"]) {
+    :is(.dc-row-card[data-active="true"], .dc-swatch-card[data-active="true"], .dc-preset-tile[data-active="true"], .dc-filter-pill[aria-pressed="true"], .dc-turning-point[data-active="true"], .dc-turning-point[aria-current="step"], .dc-toggle-chip[data-active="true"], .dc-tab[data-active="true"], .dc-tool-btn[data-active="true"], .nav-picker.active, .pretty-choice.is-selected, .pretty-choice[aria-pressed="true"], .pretty-choice[aria-checked="true"], .du-step.is-current, .pretty-select__menu .option[aria-selected="true"]) {
       border: 2px solid Highlight;
     }
     .dc-subtab[aria-selected="true"],

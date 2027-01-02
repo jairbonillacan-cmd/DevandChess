@@ -261,12 +261,28 @@ export interface ReviewedMove {
   coachMotifs?: string[];
 }
 
+export type PgnShapeBrush = 'green' | 'red' | 'blue' | 'yellow';
+
+export interface PgnUserShape {
+  orig: string;
+  dest?: string;
+  brush: PgnShapeBrush;
+}
+
+export interface PhaseAccuracySummary {
+  opening: number | null;
+  middlegame: number | null;
+  endgame: number | null;
+}
+
 export interface GameReviewReport {
   gameId?: string;
   accuracyWhite: number;
   accuracyBlack: number;
   acplWhite: number;
   acplBlack: number;
+  phaseAccuracyWhite?: PhaseAccuracySummary;
+  phaseAccuracyBlack?: PhaseAccuracySummary;
   summaryWhite: Record<MoveClassification, number>;
   summaryBlack: Record<MoveClassification, number>;
   moves: ReviewedMove[];
@@ -389,6 +405,33 @@ export interface OpeningExplorerResult {
   offlineFallback?: boolean;
 }
 
+export interface LocalPositionGameHit {
+  gameId: string;
+  white: string;
+  black: string;
+  result: string;
+  date: string;
+  eco: string;
+  opening: string;
+  ply: number;
+  moveSan: string;
+}
+
+export interface LocalPositionMoveStat {
+  san: string;
+  games: number;
+  whiteWins: number;
+  draws: number;
+  blackWins: number;
+}
+
+export interface LocalPositionExplorerResponse {
+  epd: string;
+  totalGames: number;
+  moves: LocalPositionMoveStat[];
+  games: LocalPositionGameHit[];
+}
+
 export interface BroadcastRoundSummary {
   id: string;
   name: string;
@@ -504,6 +547,26 @@ export interface SyzygyResult {
   checkmate: boolean;
   stalemate: boolean;
   moves: SyzygyMove[];
+}
+
+export interface SyzygyMoveEntry {
+  uci: string;
+  san: string;
+  category: 'win' | 'cursed-win' | 'draw' | 'blessed-loss' | 'loss' | 'unknown';
+  dtz: number | null;
+  dtm: number | null;
+  zeroing?: boolean;
+}
+
+export interface SyzygyTablebaseResponse {
+  available: boolean;
+  pieceCount: number;
+  category: 'win' | 'cursed-win' | 'draw' | 'blessed-loss' | 'loss' | 'unknown';
+  dtz: number | null;
+  dtm: number | null;
+  checkmate?: boolean;
+  stalemate?: boolean;
+  moves: SyzygyMoveEntry[];
 }
 
 export interface GameRecord {

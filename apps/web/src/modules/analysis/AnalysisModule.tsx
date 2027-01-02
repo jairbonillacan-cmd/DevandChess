@@ -3,11 +3,15 @@ import {
   type EcoOpening,
   type EngineEvaluation,
   type ExplorerTopGame,
+  formatPgnCommentWithShapes,
   formatSan,
+  type GameRecord,
   type GameReviewReport,
+  type LocalPositionGameHit,
   type MaiaPrediction,
   MOVE_CLASS_META,
   type PositionInsights,
+  parsePgnShapes,
 } from '@escaque/shared';
 import { Chess, type Move } from 'chess.js';
 import {
@@ -18,6 +22,7 @@ import {
   ChevronRight,
   Copy,
   CopyPlus,
+  Eraser,
   FlipVertical2,
   GitBranch,
   Maximize2,
@@ -45,6 +50,8 @@ import {
 import {
   type BoardArrow,
   type BoardHighlight,
+  type BoardUserBrush,
+  type BoardUserShape,
   ChessboardSolid,
 } from '../../components/board/ChessboardSolid';
 import { EvalBar } from '../../components/board/EvalBar';
@@ -145,6 +152,114 @@ function getCachedPositionInsights(fen: string): PositionInsights {
   return computed;
 }
 
+type AnalysisTabWithShapes = AnalysisTab & {
+  shapes: Record<number, BoardUserShape[]>;
+};
+
+function isValidUserBrush(brush: unknown): brush is BoardUserBrush {
+  return brush === 'green' || brush === 'red' || brush === 'blue' || brush === 'yellow';
+}
+
+function isValidBoardSquare(sq: unknown): sq is string {
+  if (typeof sq !== 'string' || sq.length !== 2) return false;
+  const f = sq.charCodeAt(0);
+  const r = sq.charCodeAt(1);
+  return f >= 97 && f <= 104 && r >= 49 && r <= 56;
+}
+
+function sanitizeBoardUserShapes(raw: unknown): BoardUserShape[] {
+  if (!Array.isArray(raw)) return [];
+  const out: BoardUserShape[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i] as { orig?: unknown; dest?: unknown; brush?: unknown } | null;
+    if (!item || typeof item !== 'object') continue;
+    const orig = typeof item.orig === 'string' ? item.orig.trim().toLowerCase() : '';
+    if (!isValidBoardSquare(orig)) continue;
+    const brush: BoardUserBrush = isValidUserBrush(item.brush) ? item.brush : 'green';
+    const rawDest = typeof item.dest === 'string' ? item.dest.trim().toLowerCase() : '';
+    const dest = isValidBoardSquare(rawDest) && rawDest !== orig ? rawDest : undefined;
+    const key = dest ? `${brush}:${orig}:${dest}` : `${brush}:${orig}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(dest ? { orig, dest, brush } : { orig, brush });
+  }
+  return out;
+}
+
+function cloneShapesMap(shapes: Record<number, BoardUserShape[]>): Record<number, BoardUserShape[]> {
+  const next: Record<number, BoardUserShape[]> = {};
+  for (const [k, list] of Object.entries(shapes)) {
+    const ply = Number(k);
+    if (!Number.isInteger(ply) || ply < 0 || !Array.isArray(list) || list.length === 0) continue;
+    next[ply] = list.map((s) =>
+      s.dest ? { orig: s.orig, dest: s.dest, brush: s.brush } : { orig: s.orig, brush: s.brush }
+    );
+  }
+  return next;
+}
+
+function extractShapesFromComments(rawComments: Record<number, string>): {
+  comments: Record<number, string>;
+  shapes: Record<number, BoardUserShape[]>;
+} {
+  const comments: Record<number, string> = {};
+  const shapes: Record<number, BoardUserShape[]> = {};
+  for (const [k, raw] of Object.entries(rawComments)) {
+    const ply = Number(k);
+    if (!Number.isInteger(ply) || ply < 0 || typeof raw !== 'string') continue;
+    const parsed = parsePgnShapes(raw);
+    if (parsed.text) comments[ply] = parsed.text;
+    if (parsed.shapes.length > 0) shapes[ply] = parsed.shapes;
+  }
+  return { comments, shapes };
+}
+
+function normalizeTabWithShapes(rawTab: AnalysisTab & { shapes?: unknown }): AnalysisTabWithShapes {
+  const extracted = extractShapesFromComments(rawTab.comments ?? {});
+  const shapes: Record<number, BoardUserShape[]> = { ...extracted.shapes };
+  if (rawTab.shapes && typeof rawTab.shapes === 'object' && !Array.isArray(rawTab.shapes)) {
+    for (const [k, list] of Object.entries(rawTab.shapes as Record<string, unknown>)) {
+      const ply = Number(k);
+      if (!Number.isInteger(ply) || ply < 0) continue;
+      const clean = sanitizeBoardUserShapes(list);
+      if (clean.length > 0) shapes[ply] = clean;
+    }
+  }
+  return {
+    ...rawTab,
+    comments: extracted.comments,
+    shapes,
+  };
+}
+
+function createEmptyTabWithShapes(title: string): AnalysisTabWithShapes {
+  return {
+    ...createEmptyTab(title),
+    shapes: {},
+  };
+}
+
+function buildAnnotatedPgnWithShapes(tab: AnalysisTabWithShapes, eco: EcoOpening | null): string {
+  const plies = new Set<number>();
+  for (const k of Object.keys(tab.comments)) {
+    const ply = Number(k);
+    if (Number.isInteger(ply) && ply >= 0) plies.add(ply);
+  }
+  for (const k of Object.keys(tab.shapes)) {
+    const ply = Number(k);
+    if (Number.isInteger(ply) && ply >= 0) plies.add(ply);
+  }
+
+  const mergedComments: Record<number, string> = {};
+  for (const ply of plies) {
+    const formatted = formatPgnCommentWithShapes(tab.comments[ply] ?? '', tab.shapes[ply] ?? []);
+    if (formatted) mergedComments[ply] = formatted;
+  }
+
+  return buildAnnotatedPgn({ ...tab, comments: mergedComments }, eco);
+}
+
 interface AnalysisMoveCellProps {
   move: MoveEntry | undefined;
   idx: number | undefined;
@@ -152,6 +267,7 @@ interface AnalysisMoveCellProps {
   review: GameReviewReport | null;
   nags: Record<number, NagSymbol>;
   comments: Record<number, string>;
+  shapes: Record<number, BoardUserShape[]>;
   notation: 'en' | 'es';
   onSelectPly: (ply: number) => void;
 }
@@ -163,6 +279,7 @@ function AnalysisMoveCell(props: AnalysisMoveCellProps) {
         const isActive = createMemo(() => props.isPlyActive(mv().ply));
         const userNag = createMemo(() => props.nags[mv().ply]);
         const commentText = createMemo(() => props.comments[mv().ply]?.trim() ?? '');
+        const shapeCount = createMemo(() => props.shapes[mv().ply]?.length ?? 0);
         const autoMeta = createMemo(() => {
           if (userNag()) return null;
           const idx = props.idx;
@@ -209,7 +326,21 @@ function AnalysisMoveCell(props: AnalysisMoveCellProps) {
                 )}
               </Show>
             </span>
-            <Show when={commentText()}>
+            <Show
+              when={commentText()}
+              fallback={
+                <Show when={shapeCount() > 0}>
+                  <span
+                    class="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ background: 'var(--nag-good)' }}
+                    title={tr(
+                      `${shapeCount()} drawn board annotation${shapeCount() === 1 ? '' : 's'}`,
+                      `${shapeCount()} anotación${shapeCount() === 1 ? '' : 'es'} en el tablero`
+                    )}
+                  />
+                </Show>
+              }
+            >
               {(text) => (
                 <span
                   class="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -230,10 +361,12 @@ export function AnalysisModule() {
   const soundOn = () => boardPrefs().soundEnabled;
 
   const initialTabs = loadStoredTabs(tr('Analysis 1', 'Análisis 1'));
-  const [tabs, setTabs] = createSignal<AnalysisTab[]>(initialTabs.tabs);
+  const [tabs, setTabs] = createSignal<AnalysisTabWithShapes[]>(
+    initialTabs.tabs.map((tab) => normalizeTabWithShapes(tab))
+  );
   const [activeTabId, setActiveTabId] = createSignal<string>(initialTabs.activeId);
 
-  const activeTab = createMemo<AnalysisTab>(
+  const activeTab = createMemo<AnalysisTabWithShapes>(
     () => tabs().find((tab) => tab.id === activeTabId()) ?? tabs()[0]
   );
 
@@ -246,8 +379,12 @@ export function AnalysisModule() {
   const currentOrientation = createMemo(() => activeTab().orientation);
   const currentNags = createMemo(() => activeTab().nags);
   const currentComments = createMemo(() => activeTab().comments);
+  const currentShapes = createMemo(() => activeTab().shapes);
+  const currentPlyShapes = createMemo<BoardUserShape[]>(() => currentShapes()[currentPly()] ?? []);
   const currentActiveGameId = createMemo(() => activeTab().activeGameId);
   const isPlyActive = createSelector(currentPly);
+
+  const [localGamesVersion, setLocalGamesVersion] = createSignal(0);
 
   let snapshotTimer: number | undefined;
   createEffect(() => {
@@ -267,7 +404,7 @@ export function AnalysisModule() {
     refreshActiveAnalysisSnapshot();
   });
 
-  const patchActiveTab = (updater: (prev: AnalysisTab) => AnalysisTab) => {
+  const patchActiveTab = (updater: (prev: AnalysisTabWithShapes) => AnalysisTabWithShapes) => {
     const id = currentTabId();
     setTabs((prev) => prev.map((tab) => (tab.id === id ? updater(tab) : tab)));
   };
@@ -468,9 +605,10 @@ export function AnalysisModule() {
     activeGameId?: string;
     nags?: Record<number, NagSymbol>;
     comments?: Record<number, string>;
+    shapes?: Record<number, BoardUserShape[]>;
   }) => {
     const idx = tabs().length + 1;
-    const tab: AnalysisTab = {
+    const tab: AnalysisTabWithShapes = {
       id: makeTabId(),
       title: opts?.title || tr(`Analysis ${idx}`, `Análisis ${idx}`),
       baseFen: opts?.baseFen || START_FEN,
@@ -480,6 +618,7 @@ export function AnalysisModule() {
       activeGameId: opts?.activeGameId,
       nags: opts?.nags ?? {},
       comments: opts?.comments ?? {},
+      shapes: opts?.shapes ? cloneShapesMap(opts.shapes) : {},
       createdAt: Date.now(),
     };
     setTabs((prev) => [...prev, tab]);
@@ -495,7 +634,7 @@ export function AnalysisModule() {
     }
     const list = tabs();
     if (list.length <= 1) {
-      const fresh = createEmptyTab(tr('Analysis 1', 'Análisis 1'));
+      const fresh = createEmptyTabWithShapes(tr('Analysis 1', 'Análisis 1'));
       setTabs([fresh]);
       setActiveTabId(fresh.id);
       return;
@@ -519,6 +658,7 @@ export function AnalysisModule() {
       currentPly: src.currentPly,
       nags: { ...src.nags },
       comments: { ...src.comments },
+      shapes: cloneShapesMap(src.shapes),
     });
     showToast(tr('Tab duplicated.', 'Pestaña duplicada.'), 'info');
   };
@@ -526,13 +666,28 @@ export function AnalysisModule() {
   const loadPositionOrPgn = (
     text: string,
     title = tr('Imported Game', 'Partida importada'),
-    opts?: { gameId?: string; newTab?: boolean }
+    opts?: { gameId?: string; newTab?: boolean; initialPly?: number }
   ) => {
     const parsed = parsePgnOrFenToTabData(text, title);
     if (!parsed) {
       showToast(tr('Could not parse the PGN or FEN.', 'No se pudo leer el PGN o FEN.'), 'err');
       return false;
     }
+    const extracted = extractShapesFromComments(parsed.comments);
+    if (parsed.moves.length === 0 && !extracted.shapes[0] && /\[%(?:cal|csl)\b/i.test(text)) {
+      const bodyOnly = text.replace(/^\s*\[[^\]]*\]\s*$/gm, '');
+      const rootMatch = bodyOnly.match(/\{([^}]*)\}/);
+      if (rootMatch?.[1]) {
+        const rootParsed = parsePgnShapes(rootMatch[1]);
+        if (rootParsed.shapes.length > 0) extracted.shapes[0] = rootParsed.shapes;
+        if (rootParsed.text && !extracted.comments[0]) extracted.comments[0] = rootParsed.text;
+      }
+    }
+    const targetPly =
+      opts?.initialPly !== undefined
+        ? Math.max(0, Math.min(parsed.moves.length, opts.initialPly))
+        : parsed.moves.length;
+
     const cur = activeTab();
     const shouldReuseCurrent =
       !opts?.newTab || (cur.moves.length === 0 && cur.baseFen === START_FEN && !cur.activeGameId);
@@ -543,10 +698,11 @@ export function AnalysisModule() {
         title: parsed.title,
         baseFen: parsed.baseFen,
         moves: parsed.moves,
-        currentPly: parsed.moves.length,
+        currentPly: targetPly,
         activeGameId: opts?.gameId,
         nags: parsed.nags,
-        comments: parsed.comments,
+        comments: extracted.comments,
+        shapes: extracted.shapes,
       }));
       setReviewMap((prev) => {
         const next = { ...prev };
@@ -558,10 +714,11 @@ export function AnalysisModule() {
         title: parsed.title,
         baseFen: parsed.baseFen,
         moves: parsed.moves,
-        currentPly: parsed.moves.length,
+        currentPly: targetPly,
         activeGameId: opts?.gameId,
         nags: parsed.nags,
-        comments: parsed.comments,
+        comments: extracted.comments,
+        shapes: extracted.shapes,
       });
     }
     return true;
@@ -569,7 +726,7 @@ export function AnalysisModule() {
 
   const runGameReview = async (customPgn?: string, customGameId?: string): Promise<boolean> => {
     const tab = activeTab();
-    const pgn = customPgn ?? buildAnnotatedPgn(tab, eco());
+    const pgn = customPgn ?? buildAnnotatedPgnWithShapes(tab, eco());
     if (tab.moves.length === 0 && !customPgn) {
       showToast(
         tr('Play or load a few moves first to generate a report.', 'Realiza o carga jugadas primero.'),
@@ -864,11 +1021,15 @@ export function AnalysisModule() {
       ];
       const nextNags: Record<number, NagSymbol> = {};
       const nextComments: Record<number, string> = {};
+      const nextShapes: Record<number, BoardUserShape[]> = {};
       for (const [k, v] of Object.entries(tab.nags)) {
         if (Number(k) <= kept.length) nextNags[Number(k)] = v;
       }
       for (const [k, v] of Object.entries(tab.comments)) {
         if (Number(k) <= kept.length) nextComments[Number(k)] = v;
+      }
+      for (const [k, v] of Object.entries(tab.shapes)) {
+        if (Number(k) <= kept.length) nextShapes[Number(k)] = v;
       }
       return {
         ...tab,
@@ -876,6 +1037,7 @@ export function AnalysisModule() {
         currentPly: kept.length + sl.currentIdx,
         nags: nextNags,
         comments: nextComments,
+        shapes: nextShapes,
       };
     });
     setSideline(null);
@@ -1079,6 +1241,22 @@ export function AnalysisModule() {
     });
   };
 
+  const updateCurrentShapes = (nextShapes: BoardUserShape[]) => {
+    if (mistakeDrill() || activeSideline()) return;
+    const ply = currentPly();
+    patchActiveTab((tab) => {
+      const nextMap = { ...tab.shapes };
+      if (nextShapes.length > 0) {
+        nextMap[ply] = nextShapes.map((s) =>
+          s.dest ? { orig: s.orig, dest: s.dest, brush: s.brush } : { orig: s.orig, brush: s.brush }
+        );
+      } else {
+        delete nextMap[ply];
+      }
+      return { ...tab, shapes: nextMap };
+    });
+  };
+
   const copyTextSafely = (text: string) => {
     try {
       void navigator.clipboard?.writeText(text)?.catch(() => {
@@ -1091,7 +1269,7 @@ export function AnalysisModule() {
 
   const downloadPgn = () => {
     const tab = activeTab();
-    const pgn = buildAnnotatedPgn(tab, eco());
+    const pgn = buildAnnotatedPgnWithShapes(tab, eco());
     const blob = new Blob([pgn], { type: 'application/x-chess-pgn;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1127,7 +1305,7 @@ export function AnalysisModule() {
       showToast(tr('Play at least one move before saving.', 'Agrega al menos una jugada primero.'), 'info');
       return false;
     }
-    const pgn = buildAnnotatedPgn(tab, eco());
+    const pgn = buildAnnotatedPgnWithShapes(tab, eco());
     const res = await api.post<{ id: string }>('/api/games', {
       source: 'local',
       white: formatPlayerDisplayName(profile()?.displayName, lang()),
@@ -1136,8 +1314,22 @@ export function AnalysisModule() {
       pgn,
     });
     patchActiveTab((prev) => ({ ...prev, activeGameId: res.id }));
+    setLocalGamesVersion((v) => v + 1);
     showToast(tr('Game saved to your local library.', 'Partida guardada en tu biblioteca local.'), 'ok');
     return true;
+  };
+
+  const openLocalGame = async (hit: LocalPositionGameHit) => {
+    const fallbackLabel = `${hit.white} - ${hit.black}${hit.date ? ` (${hit.date.slice(0, 4)})` : ''}`;
+    try {
+      const game = await api.get<GameRecord>(`/api/games/${encodeURIComponent(hit.gameId)}`);
+      const title = `${game.white} - ${game.black}${game.date ? ` (${game.date.slice(0, 4)})` : ''}`;
+      if (loadPositionOrPgn(game.pgn, title, { gameId: game.id, newTab: true, initialPly: hit.ply })) {
+        showToast(tr(`Opened: ${title}`, `Abierta: ${title}`), 'ok');
+      }
+    } catch {
+      showToast(tr(`Could not open ${fallbackLabel}.`, `No se pudo abrir ${fallbackLabel}.`), 'err');
+    }
   };
 
   const openNotableGame = (g: ExplorerTopGame) => {
@@ -1359,7 +1551,7 @@ export function AnalysisModule() {
             }
             onOpenSetup={(el, empty) => openSetupModal(el, empty)}
             onCopyPgn={() => {
-              copyTextSafely(buildAnnotatedPgn(activeTab(), eco()));
+              copyTextSafely(buildAnnotatedPgnWithShapes(activeTab(), eco()));
               showToast(tr('PGN copied to clipboard.', 'PGN copiado al portapapeles.'), 'ok');
             }}
             onCopyFen={() => {
@@ -1409,7 +1601,7 @@ export function AnalysisModule() {
               const id = contextTabId();
               const found = tabs().find((tab) => tab.id === id);
               if (found) {
-                copyTextSafely(buildAnnotatedPgn(found, null));
+                copyTextSafely(buildAnnotatedPgnWithShapes(found, null));
                 showToast(tr(`Copied PGN for "${found.title}".`, `PGN de "${found.title}" copiado.`), 'ok');
               }
             },
@@ -1448,6 +1640,9 @@ export function AnalysisModule() {
               lastMove={lastMove()}
               arrows={arrows()}
               highlightedSquares={highlightedSquares()}
+              enableUserDraw={!mistakeDrill() && !activeSideline()}
+              userShapes={mistakeDrill() || activeSideline() ? [] : currentPlyShapes()}
+              onUserShapesChange={updateCurrentShapes}
               onMove={handleBoardMove}
               maxWidth={660}
             />
@@ -1587,20 +1782,54 @@ export function AnalysisModule() {
               </DuTooltip>
             </div>
 
-            <span
-              class="inline-flex min-w-[70px] items-center justify-center gap-1 text-[11.5px] text-[var(--text-secondary)] tabular-nums"
-              style={{ 'font-family': 'var(--app-mono-font)' }}
+            <DuTooltip
+              text={tr(
+                'Right-click drag on board to draw arrows & circles · Alt/Shift/Ctrl for colors',
+                'Arrastra con clic derecho en el tablero para dibujar flechas · Alt/Shift/Ctrl cambia color'
+              )}
             >
-              <DuSlotText
-                text={activeSideline() ? tr('Line', 'Var.') : tr('Ply', 'Jug.')}
-                class={`!flex-nowrap whitespace-nowrap ${activeSideline() ? 'primary-text font-semibold' : ''}`}
-              />
-              <Show when={activeSideline()} fallback={`${currentPly()}/${currentMoves().length}`}>
-                {(sl) => `+${sl().currentIdx}/${sl().moves.length}`}
-              </Show>
-            </span>
+              {(hintId) => (
+                <span
+                  {...({ interestfor: hintId } as Record<string, string>)}
+                  class="inline-flex min-w-[70px] items-center justify-center gap-1 text-[11.5px] text-[var(--text-secondary)] tabular-nums"
+                  style={{ 'font-family': 'var(--app-mono-font)' }}
+                >
+                  <DuSlotText
+                    text={activeSideline() ? tr('Line', 'Var.') : tr('Ply', 'Jug.')}
+                    class={`!flex-nowrap whitespace-nowrap ${activeSideline() ? 'primary-text font-semibold' : ''}`}
+                  />
+                  <Show when={activeSideline()} fallback={`${currentPly()}/${currentMoves().length}`}>
+                    {(sl) => `+${sl().currentIdx}/${sl().moves.length}`}
+                  </Show>
+                </span>
+              )}
+            </DuTooltip>
 
             <div class="flex items-center justify-end gap-1">
+              <Show when={currentPlyShapes().length > 0 && !mistakeDrill() && !activeSideline()}>
+                <DuTooltip
+                  text={tr(
+                    'Clear drawn arrows & circles on this move',
+                    'Borrar flechas y círculos dibujados en esta jugada'
+                  )}
+                >
+                  {(hintId) => (
+                    <button
+                      type="button"
+                      {...({ interestfor: hintId } as Record<string, string>)}
+                      onClick={() => updateCurrentShapes([])}
+                      class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal !px-1.5"
+                      aria-label={tr(
+                        'Clear drawn arrows and highlights',
+                        'Borrar flechas y casillas dibujadas'
+                      )}
+                    >
+                      <Eraser class="h-3.5 w-3.5" aria-hidden="true" />
+                      <span class="text-[11px] tabular-nums">{currentPlyShapes().length}</span>
+                    </button>
+                  )}
+                </DuTooltip>
+              </Show>
               <DuTooltip text={tr('Practice vs Engine from here (P)', 'Practicar vs motor desde aquí (P)')}>
                 {(hintId) => (
                   <button
@@ -1847,6 +2076,7 @@ export function AnalysisModule() {
                               review={activeReview()}
                               nags={currentNags()}
                               comments={currentComments()}
+                              shapes={currentShapes()}
                               notation={notation()}
                               onSelectPly={selectMainlinePly}
                             />
@@ -1859,6 +2089,7 @@ export function AnalysisModule() {
                               review={activeReview()}
                               nags={currentNags()}
                               comments={currentComments()}
+                              shapes={currentShapes()}
                               notation={notation()}
                               onSelectPly={selectMainlinePly}
                             />
@@ -1918,6 +2149,8 @@ export function AnalysisModule() {
                 notation={notation()}
                 onPlaySan={playSanMove}
                 onOpenNotableGame={openNotableGame}
+                onOpenLocalGame={(hit) => void openLocalGame(hit)}
+                localCacheVersion={localGamesVersion()}
                 onHoverUci={setHoveredEngineUci}
               />
             </Suspense>
@@ -1942,6 +2175,7 @@ export function AnalysisModule() {
                   activeGameId: undefined,
                   nags: {},
                   comments: {},
+                  shapes: {},
                 }));
                 setReviewMap((prev) => {
                   const next = { ...prev };
@@ -1996,6 +2230,7 @@ export function AnalysisModule() {
                 activeGameId: undefined,
                 nags: {},
                 comments: {},
+                shapes: {},
               }));
               showToast(tr('Custom position applied.', 'Posición personalizada aplicada.'), 'ok');
             }}

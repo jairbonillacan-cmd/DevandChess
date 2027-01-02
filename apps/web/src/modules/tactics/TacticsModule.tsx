@@ -18,6 +18,7 @@ import {
   Microscope,
   RefreshCw,
   Sparkles,
+  Target,
   XCircle,
 } from 'lucide-solid';
 import {
@@ -66,6 +67,30 @@ const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const STORM_DURATION_SEC = 180;
 const THEME_ENTRIES = Object.entries(TACTIC_THEMES_ES);
 const SIDE_DOT_BORDER = '1.5px solid color-mix(in oklab, var(--md-sys-color-on-surface) 38%, transparent)';
+const SPARKLINE_W = 112;
+const SPARKLINE_H = 26;
+const GENERIC_THEME_TAGS = new Set([
+  'short',
+  'long',
+  'veryLong',
+  'oneMove',
+  'crushing',
+  'advantage',
+  'equality',
+  'middlegame',
+  'opening',
+  'master',
+  'masterVsMaster',
+  'superGM',
+]);
+
+function pickPrimaryMotif(themes: readonly string[] | undefined): string | null {
+  if (!themes || themes.length === 0) return null;
+  const specific = themes.find((t) => Object.hasOwn(TACTIC_THEMES_ES, t) && !GENERIC_THEME_TAGS.has(t));
+  if (specific) return specific;
+  const known = themes.find((t) => Object.hasOwn(TACTIC_THEMES_ES, t));
+  return known ?? themes[0] ?? null;
+}
 
 function formatClock(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
@@ -142,6 +167,31 @@ export function TacticsModule() {
   const [hintArrow, setHintArrow] = createSignal<BoardArrow[]>([]);
   const [ratingDelta, setRatingDelta] = createSignal<number | null>(null);
   const [sessionStreak, setSessionStreak] = createSignal(0);
+  const [sessionRatings, setSessionRatings] = createSignal<number[]>([]);
+  const [sessionCompleted, setSessionCompleted] = createSignal(0);
+  const [missedMotifs, setMissedMotifs] = createSignal<Record<string, { count: number; lastAt: number }>>({});
+
+  const recordSessionRating = (ratingAfter: number, delta: number) => {
+    if (!Number.isFinite(ratingAfter)) return;
+    const safeDelta = Number.isFinite(delta) ? delta : 0;
+    const ratingBefore = Math.round(ratingAfter - safeDelta);
+    setSessionRatings((prev) =>
+      prev.length === 0 ? [ratingBefore, ratingAfter] : [...prev.slice(-39), ratingAfter]
+    );
+    setSessionCompleted((c) => c + 1);
+  };
+
+  const recordMissedMotif = (themes: readonly string[] | undefined) => {
+    const motif = pickPrimaryMotif(themes);
+    if (!motif) return;
+    setMissedMotifs((prev) => {
+      const cur = prev[motif];
+      return {
+        ...prev,
+        [motif]: { count: (cur?.count ?? 0) + 1, lastAt: Date.now() },
+      };
+    });
+  };
 
   const [stormActive, setStormActive] = createSignal(false);
   const [stormSeconds, setStormSeconds] = createSignal(180);
@@ -420,6 +470,9 @@ export function TacticsModule() {
       uci === expected || (expected.length === 4 && uci.startsWith(expected)) || chess.isCheckmate();
 
     if (!matchesExpected) {
+      if (!failedOnce()) {
+        recordMissedMotif(activePuz.themes);
+      }
       setFailedOnce(true);
       setSessionStreak(0);
       setStatus('wrong');
@@ -492,13 +545,19 @@ export function TacticsModule() {
             triggerSpringPop(streakBadgeEl);
           }
         });
-        void api.post('/api/puzzles/attempt', {
-          puzzleId: activePuz.id,
-          mode: 'storm',
-          solved: cleanSolve,
-          timeMs: elapsedMs,
-          puzzleRating: activePuz.rating,
-        });
+        void api
+          .post<{ ratingAfter?: number; delta?: number }>('/api/puzzles/attempt', {
+            puzzleId: activePuz.id,
+            mode: 'storm',
+            solved: cleanSolve,
+            timeMs: elapsedMs,
+            puzzleRating: activePuz.rating,
+          })
+          .then((res) => {
+            if (disposed || typeof res.ratingAfter !== 'number') return;
+            recordSessionRating(res.ratingAfter, res.delta ?? 0);
+          })
+          .catch(() => {});
         clearPendingTimer();
         pendingTimer = window.setTimeout(() => {
           if (!disposed) void fetchNextPuzzle('storm');
@@ -523,6 +582,7 @@ export function TacticsModule() {
         puzzleRating: activePuz.rating,
       });
       if (disposed) return;
+      recordSessionRating(res.ratingAfter, res.delta);
       setRatingDelta(res.delta);
       if (cleanSolve) triggerSpringPop(eloBadgeEl);
       await loadStats();
@@ -605,6 +665,75 @@ export function TacticsModule() {
     void fetchNextPuzzle();
   };
 
+  const drillMissedMotif = (motif: string) => {
+    const targetMode: TacticsTab = tab() === 'blindfold' ? 'blindfold' : 'adaptive';
+    if (tab() !== targetMode) {
+      clearPendingTimer();
+      puzzleAbort?.abort();
+      setStormActive(false);
+      setActiveWp(null);
+      setTab(targetMode);
+    }
+    setThemeFilter(motif);
+    void fetchNextPuzzle(targetMode);
+  };
+
+  const topMissedMotif = createMemo(() => {
+    const entries = Object.entries(missedMotifs());
+    if (entries.length === 0) return null;
+    const isTargetedMode = tab() === 'adaptive' || tab() === 'blindfold';
+    const activeTheme = themeFilter();
+    const candidates = entries
+      .filter(([motif]) => !(isTargetedMode && motif === activeTheme))
+      .sort((a, b) => b[1].count - a[1].count || b[1].lastAt - a[1].lastAt);
+    const top = candidates[0];
+    if (!top) return null;
+    return { motif: top[0], count: top[1].count };
+  });
+
+  const sessionSparkline = createMemo(() => {
+    if (sessionCompleted() < 2) return null;
+    const pts = sessionRatings();
+    if (pts.length < 2) return null;
+
+    const start = pts[0];
+    const end = pts[pts.length - 1];
+    const delta = Math.round(end - start);
+    const padX = 4;
+    const padY = 4;
+    const min = Math.min(...pts);
+    const max = Math.max(...pts);
+    const span = max - min;
+
+    const coords = pts.map((val, i) => {
+      const x = padX + (i / (pts.length - 1)) * (SPARKLINE_W - padX * 2);
+      const y =
+        span === 0 ? SPARKLINE_H / 2 : SPARKLINE_H - padY - ((val - min) / span) * (SPARKLINE_H - padY * 2);
+      return { x, y };
+    });
+
+    const points = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+    const areaPoints = `${coords[0].x.toFixed(1)},${SPARKLINE_H - 2} ${points} ${coords[coords.length - 1].x.toFixed(1)},${SPARKLINE_H - 2}`;
+    const strokeColor = delta > 0 ? 'var(--state-good)' : delta < 0 ? 'var(--state-danger)' : 'var(--accent)';
+    const tone = delta > 0 ? ('success' as const) : delta < 0 ? ('danger' as const) : ('neutral' as const);
+    const deltaText = delta > 0 ? `+${delta}` : String(delta);
+
+    return {
+      points,
+      areaPoints,
+      baselineY: coords[0].y.toFixed(1),
+      lastX: coords[coords.length - 1].x.toFixed(1),
+      lastY: coords[coords.length - 1].y.toFixed(1),
+      strokeColor,
+      tone,
+      deltaText,
+      ariaLabel: tr(
+        `Session rating trend: ${Math.round(start)} to ${Math.round(end)} (${deltaText} Elo)`,
+        `Tendencia de Elo en sesión: ${Math.round(start)} a ${Math.round(end)} (${deltaText} Elo)`
+      ),
+    };
+  });
+
   const activeFsrsCard = () => fsrsQueue()[fsrsIdx()];
   const turnSide = () => (fen().split(' ')[1] === 'b' ? 'black' : 'white');
   const totalInParquet = () => stats()?.totalInParquet ?? stats()?.totalInDb ?? 50000;
@@ -634,13 +763,20 @@ export function TacticsModule() {
     }
   };
 
-  const themeSelectOptions = createMemo(() => [
-    { value: 'all', label: tr('All motifs', 'Todos los motivos') },
-    ...THEME_ENTRIES.map(([k, v]) => ({
-      value: k,
-      label: lang() === 'es' ? v.label : formatThemeLabel(k),
-    })),
-  ]);
+  const themeSelectOptions = createMemo(() => {
+    const current = themeFilter();
+    const base = [
+      { value: 'all', label: tr('All motifs', 'Todos los motivos') },
+      ...THEME_ENTRIES.map(([k, v]) => ({
+        value: k,
+        label: lang() === 'es' ? v.label : formatThemeLabel(k),
+      })),
+    ];
+    if (current !== 'all' && !Object.hasOwn(TACTIC_THEMES_ES, current)) {
+      base.push({ value: current, label: formatThemeLabel(current) });
+    }
+    return base;
+  });
 
   const statusHeading = createMemo(() => {
     if (status() === 'solved') return tr('Solved!', '¡Resuelto!');
@@ -694,12 +830,57 @@ export function TacticsModule() {
 
         <Show when={stats()}>
           {(st) => (
-            <div class="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
+            <div class="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
               <span ref={eloBadgeEl} class="inline-flex">
                 <DuBadge tone="primary" size="sm" mono>
                   {tr('Tactical Elo', 'Elo táctico')} <DuRollingNumber value={st().tacticalRating ?? 1000} />
                 </DuBadge>
               </span>
+              <Show when={sessionSparkline()}>
+                {(sp) => (
+                  <div
+                    class="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5"
+                    style={{
+                      background: 'var(--bg-elevated)',
+                      'box-shadow': '0 0 0 1px var(--border-subtle) inset',
+                    }}
+                    title={sp().ariaLabel}
+                  >
+                    <svg
+                      role="img"
+                      width={SPARKLINE_W}
+                      height={SPARKLINE_H}
+                      viewBox={`0 0 ${SPARKLINE_W} ${SPARKLINE_H}`}
+                      aria-label={sp().ariaLabel}
+                      class="block shrink-0"
+                    >
+                      <line
+                        x1="3"
+                        x2={SPARKLINE_W - 3}
+                        y1={sp().baselineY}
+                        y2={sp().baselineY}
+                        stroke="var(--text-muted)"
+                        stroke-opacity="0.34"
+                        stroke-width="1"
+                        stroke-dasharray="2 2"
+                      />
+                      <polygon points={sp().areaPoints} fill={sp().strokeColor} fill-opacity="0.13" />
+                      <polyline
+                        points={sp().points}
+                        fill="none"
+                        stroke={sp().strokeColor}
+                        stroke-width="1.75"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                      <circle cx={sp().lastX} cy={sp().lastY} r="2.4" fill={sp().strokeColor} />
+                    </svg>
+                    <DuBadge tone={sp().tone} size="xs" mono>
+                      {sp().deltaText}
+                    </DuBadge>
+                  </div>
+                )}
+              </Show>
               <span class="text-[var(--text-muted)]">
                 {totalInParquet().toLocaleString(localeTag())} {tr('puzzles', 'puzzles')}
               </span>
@@ -985,6 +1166,46 @@ export function TacticsModule() {
                             </div>
                           </Show>
                         </div>
+
+                        <Show when={topMissedMotif()}>
+                          {(missed) => (
+                            <div class="flex items-center">
+                              <button
+                                type="button"
+                                onClick={() => drillMissedMotif(missed().motif)}
+                                class="dc-filter-pill gap-1.5 max-w-full"
+                                style={{
+                                  background:
+                                    'color-mix(in oklab, var(--state-warn) 12%, var(--bg-elevated))',
+                                  'border-color': 'color-mix(in oklab, var(--state-warn) 38%, transparent)',
+                                  color: 'var(--text-primary)',
+                                }}
+                                title={tr(
+                                  'Immediately target puzzles with this missed motif',
+                                  'Practicar de inmediato ejercicios con este motivo fallado'
+                                )}
+                              >
+                                <Target
+                                  class="h-3 w-3 shrink-0"
+                                  style={{ color: 'var(--state-warn)' }}
+                                  aria-hidden="true"
+                                />
+                                <span class="truncate">
+                                  {tr('Drill missed motif:', 'Practicar motivo:')}{' '}
+                                  <strong>{formatThemeLabel(missed().motif)}</strong>
+                                </span>
+                                <Show when={missed().count > 1}>
+                                  <span
+                                    class="shrink-0 text-[10.5px] font-semibold tabular-nums opacity-80"
+                                    style={{ 'font-family': 'var(--app-mono-font)' }}
+                                  >
+                                    ×{missed().count}
+                                  </span>
+                                </Show>
+                              </button>
+                            </div>
+                          )}
+                        </Show>
 
                         <div class="flex flex-wrap items-center gap-1.5">
                           <button

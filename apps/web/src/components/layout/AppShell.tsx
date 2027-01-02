@@ -8,6 +8,7 @@ import {
   Database,
   Eye,
   Home,
+  Keyboard,
   Languages,
   Layout,
   Library,
@@ -80,6 +81,7 @@ import {
   updateBoardPrefs,
   updateProfile,
 } from '../../store/appStore';
+import { DuModal } from '../devand/DevandPrimitives';
 import { DuPrettyTabs, DuSkeletonReveal, DuTag, DuTooltip } from '../devand/DuShellPrimitives';
 
 const loadBoardStudio = () => import('../board/BoardStudio').then((m) => ({ default: m.BoardStudio }));
@@ -274,17 +276,85 @@ function scoreCommandEntry(entry: IndexedCommandEntry, tokens: readonly string[]
   return total + (entry.defaultVisible ? 8 : 0);
 }
 
-const SHORTCUT_ROWS: ReadonlyArray<{ en: string; es: string; keysEn: string; keysEs?: string }> = [
-  { en: 'Quick jump palette', es: 'Paleta de acceso rápido', keysEn: 'Ctrl + K' },
-  { en: 'Step through moves in Analyze', es: 'Navegar jugadas en Analizar', keysEn: '← / → / Home / End' },
-  { en: 'Flip board', es: 'Voltear tablero', keysEn: 'F' },
-  { en: 'Pause / resume engine', es: 'Pausar / reanudar motor', keysEn: 'Space', keysEs: 'Espacio' },
-  { en: 'Show opponent threat arrow', es: 'Mostrar flecha de amenaza rival', keysEn: 'X' },
-  { en: 'Toggle tactical heatmap', es: 'Activar mapa táctico', keysEn: 'H' },
-  { en: 'Practice vs engine from position', es: 'Practicar vs motor desde aquí', keysEn: 'P' },
-  { en: 'Focus / Zen mode (hide sidebar)', es: 'Modo Enfoque / Zen', keysEn: 'Z' },
-  { en: 'Paste board screenshot in PDF Scanner', es: 'Pegar diagrama en Escáner PDF', keysEn: 'Ctrl + V' },
-];
+interface ShortcutRow {
+  readonly en: string;
+  readonly es: string;
+  readonly keysEn: string;
+  readonly keysEs?: string;
+}
+
+interface ShortcutSection {
+  readonly id: 'global' | 'analyze' | 'play-train';
+  readonly titleEn: string;
+  readonly titleEs: string;
+  readonly rows: readonly ShortcutRow[];
+}
+
+const IS_APPLE_PLATFORM = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.userAgent);
+const MOD_KEY_LABEL = IS_APPLE_PLATFORM ? '⌘' : 'Ctrl';
+
+const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
+  {
+    id: 'global',
+    titleEn: 'Global',
+    titleEs: 'Global',
+    rows: [
+      { en: 'Command palette', es: 'Paleta de comandos', keysEn: `${MOD_KEY_LABEL} + K` },
+      { en: 'Keyboard shortcuts', es: 'Atajos de teclado', keysEn: '?' },
+      { en: 'Focus / Zen mode', es: 'Modo Enfoque / Zen', keysEn: 'Z' },
+      { en: 'Close modal / exit Zen', es: 'Cerrar modal / salir de Zen', keysEn: 'Esc' },
+      { en: 'Paste diagram (PDF)', es: 'Pegar diagrama (PDF)', keysEn: `${MOD_KEY_LABEL} + V` },
+    ],
+  },
+  {
+    id: 'analyze',
+    titleEn: 'Analyze',
+    titleEs: 'Analizar',
+    rows: [
+      { en: 'Step moves', es: 'Navegar jugadas', keysEn: '← / →' },
+      { en: 'First / last move', es: 'Inicio / final', keysEn: 'Home / End', keysEs: 'Inicio / Fin' },
+      { en: 'Flip board', es: 'Voltear tablero', keysEn: 'F' },
+      { en: 'Pause / resume engine', es: 'Pausar / reanudar motor', keysEn: 'Space', keysEs: 'Espacio' },
+      { en: 'Threat arrow', es: 'Flecha de amenaza', keysEn: 'X' },
+      { en: 'Tactical heatmap', es: 'Mapa táctico', keysEn: 'H' },
+      { en: 'Practice vs engine', es: 'Practicar vs motor', keysEn: 'P' },
+      {
+        en: 'Draw arrow / circle',
+        es: 'Dibujar flecha / círculo',
+        keysEn: 'Right-drag',
+        keysEs: 'Clic der.',
+      },
+    ],
+  },
+  {
+    id: 'play-train',
+    titleEn: 'Play & Train',
+    titleEs: 'Jugar y Entrenar',
+    rows: [
+      { en: 'Flip board', es: 'Voltear tablero', keysEn: 'F' },
+      { en: 'Focus / Zen mode', es: 'Modo Enfoque / Zen', keysEn: 'Z' },
+      { en: 'Review finished game', es: 'Revisar partida', keysEn: '← / →' },
+      { en: 'Next puzzle', es: 'Siguiente puzzle', keysEn: 'Space / Enter', keysEs: 'Espacio / Intro' },
+      { en: 'Puzzle hint', es: 'Pista de puzzle', keysEn: 'H' },
+      { en: 'Open in Analyze', es: 'Abrir en Analizar', keysEn: 'A' },
+      { en: 'Promote pawn', es: 'Coronar peón', keysEn: '1 – 4' },
+      { en: 'Cancel premove', es: 'Cancelar premove', keysEn: 'Right-click', keysEs: 'Clic der.' },
+    ],
+  },
+] as const;
+
+const TOTAL_SHORTCUT_COUNT = SHORTCUT_SECTIONS.reduce((sum, sec) => sum + sec.rows.length, 0);
+
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    target.isContentEditable ||
+    Boolean(target.closest('[contenteditable="true"], [contenteditable=""]'))
+  );
+}
 
 export interface AppShellProps {
   children: JSX.Element;
@@ -295,6 +365,7 @@ export function AppShell(props: AppShellProps) {
   const [cmdActiveIdx, setCmdActiveIdx] = createSignal(0);
   const [studioOpen, setStudioOpen] = createSignal(false);
   const [studioTab, setStudioTab] = createSignal<'board' | 'appearance' | 'shortcuts'>('board');
+  const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
   const [isMobile, setIsMobile] = createSignal(
     typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
@@ -718,18 +789,19 @@ export function AppShell(props: AppShellProps) {
       },
       {
         id: 'action-shortcuts',
-        labelEn: 'View Keyboard Shortcuts',
-        labelEs: 'Ver atajos de teclado',
-        descEn: 'All keyboard bindings for analysis, board and scanner',
-        descEs: 'Todos los atajos para análisis, tablero y escáner',
+        labelEn: 'Keyboard shortcuts (?)',
+        labelEs: 'Atajos de teclado (?)',
+        descEn: 'All keyboard bindings for Global, Analyze, Play & Train',
+        descEs: 'Todos los atajos para Global, Analizar, Jugar y Entrenar',
         groupEn: 'Action',
         groupEs: 'Acción',
-        keywords: 'keyboard shortcuts hotkeys keys atajos teclado ayuda help',
-        icon: Search,
+        keywords: 'keyboard shortcuts hotkeys keys atajos teclado ayuda help question ?',
+        icon: Keyboard,
+        shortcut: '?',
         defaultVisible: true,
         run: () => {
           closeCommandPalette(false);
-          openQuickCustomize(null, 'shortcuts');
+          setShortcutsOpen(true);
         },
       },
 
@@ -1040,6 +1112,7 @@ export function AppShell(props: AppShellProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        if (shortcutsOpen()) setShortcutsOpen(false);
         if (commandOpen()) {
           closeCommandPalette(true);
         } else {
@@ -1048,11 +1121,25 @@ export function AppShell(props: AppShellProps) {
         return;
       }
 
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditableKeyboardTarget(e.target)) {
+        if (shortcutsOpen()) {
+          e.preventDefault();
+          setShortcutsOpen(false);
+          return;
+        }
+        if (!commandOpen() && !studioOpen() && !document.querySelector('dialog[open]')) {
+          e.preventDefault();
+          setShortcutsOpen(true);
+          return;
+        }
+      }
+
       if (
         e.key === 'Escape' &&
         focusMode() &&
         !commandOpen() &&
         !studioOpen() &&
+        !shortcutsOpen() &&
         !document.querySelector('dialog[open]')
       ) {
         setFocusMode(false);
@@ -1241,6 +1328,21 @@ export function AppShell(props: AppShellProps) {
                   )}
                 </DuTooltip>
               </fieldset>
+
+              <DuTooltip text={tr('Keyboard shortcuts (?)', 'Atajos de teclado (?)')}>
+                {(hintId) => (
+                  <button
+                    type="button"
+                    {...({ interestfor: hintId } as Record<string, string>)}
+                    onClick={() => setShortcutsOpen(true)}
+                    class="hidden sm:inline-flex dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon"
+                    aria-label={tr('Keyboard shortcuts', 'Atajos de teclado')}
+                    aria-keyshortcuts="?"
+                  >
+                    <Keyboard class="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </DuTooltip>
 
               <DuTooltip
                 text={
@@ -1716,27 +1818,40 @@ export function AppShell(props: AppShellProps) {
 
                 <Show when={studioTab() === 'shortcuts'}>
                   <div class="settings-tab-pane dc-view-enter space-y-3">
-                    <div class="content-box surface-container-low" style={{ padding: 0, gap: 0 }}>
-                      <div
-                        class="flex items-center justify-between px-3.5 py-2.5"
-                        style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
-                      >
-                        <span class="title-small on-surface-text">
-                          {tr('Keyboard Shortcuts', 'Atajos de teclado')}
-                        </span>
+                    <div class="flex items-center justify-between gap-2 px-0.5">
+                      <span class="title-small on-surface-text">
+                        {tr('Keyboard Shortcuts', 'Atajos de teclado')}
+                      </span>
+                      <div class="inline-flex items-center gap-1.5">
+                        <kbd class="dc-kbd">?</kbd>
                         <DuTag size="xs" mono>
-                          {SHORTCUT_ROWS.length}
+                          {TOTAL_SHORTCUT_COUNT}
                         </DuTag>
                       </div>
-                      <For each={SHORTCUT_ROWS}>
-                        {(row) => (
-                          <div class="dc-list-row py-2">
-                            <span class="body-small on-surface-variant-text">
-                              {lang() === 'es' ? row.es : row.en}
-                            </span>
-                            <kbd class="cmdk-kbd shrink-0">
-                              {lang() === 'es' ? (row.keysEs ?? row.keysEn) : row.keysEn}
-                            </kbd>
+                    </div>
+
+                    <div class="space-y-2.5">
+                      <For each={SHORTCUT_SECTIONS}>
+                        {(sec) => (
+                          <div class="content-box surface-container-low" style={{ padding: 0, gap: 0 }}>
+                            <div
+                              class="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] on-surface-variant-text"
+                              style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
+                            >
+                              {lang() === 'es' ? sec.titleEs : sec.titleEn}
+                            </div>
+                            <For each={sec.rows}>
+                              {(row) => (
+                                <div class="dc-list-row py-2">
+                                  <span class="body-small on-surface-variant-text">
+                                    {lang() === 'es' ? row.es : row.en}
+                                  </span>
+                                  <kbd class="dc-kbd shrink-0">
+                                    {lang() === 'es' ? (row.keysEs ?? row.keysEn) : row.keysEn}
+                                  </kbd>
+                                </div>
+                              )}
+                            </For>
                           </div>
                         )}
                       </For>
@@ -1763,6 +1878,86 @@ export function AppShell(props: AppShellProps) {
           </div>
         </div>
       </dialog>
+
+      {/* 3. Global ? Keyboard Shortcuts Overlay (DuModal instant-kbd — 0ms open & 0ms close) */}
+      <DuModal
+        open={shortcutsOpen()}
+        onClose={() => setShortcutsOpen(false)}
+        variant="instant-kbd"
+        size="increased"
+        ariaLabelledBy="devandchess-shortcuts-title"
+        class="dc-kbd-modal"
+      >
+        <div class="flex flex-col gap-3.5">
+          <div
+            class="flex items-center justify-between gap-3 pb-2.5"
+            style={{ 'border-block-end': '1px solid var(--border-subtle)' }}
+          >
+            <div class="flex min-w-0 items-center gap-2">
+              <Keyboard class="h-4 w-4 shrink-0 primary-text" aria-hidden="true" />
+              <h2
+                id="devandchess-shortcuts-title"
+                class="truncate text-[15px] font-semibold tracking-[-0.015em] on-surface-text"
+                style={{ margin: 0 }}
+              >
+                {tr('Keyboard Shortcuts', 'Atajos de teclado')}
+              </h2>
+              <kbd class="dc-kbd shrink-0">?</kbd>
+            </div>
+            <button
+              type="button"
+              autofocus
+              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
+              aria-label={tr('Close keyboard shortcuts', 'Cerrar atajos de teclado')}
+              onClick={() => setShortcutsOpen(false)}
+            >
+              <X class="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div class="dc-kbd-grid">
+            <For each={SHORTCUT_SECTIONS}>
+              {(sec) => (
+                <section class="dc-kbd-col" aria-label={lang() === 'es' ? sec.titleEs : sec.titleEn}>
+                  <h3 class="dc-kbd-col__title" style={{ margin: 0 }}>
+                    {lang() === 'es' ? sec.titleEs : sec.titleEn}
+                  </h3>
+                  <For each={sec.rows}>
+                    {(row) => (
+                      <div class="dc-kbd-row">
+                        <span class="min-w-0 truncate on-surface-variant-text">
+                          {lang() === 'es' ? row.es : row.en}
+                        </span>
+                        <kbd class="dc-kbd shrink-0">
+                          {lang() === 'es' ? (row.keysEs ?? row.keysEn) : row.keysEn}
+                        </kbd>
+                      </div>
+                    )}
+                  </For>
+                </section>
+              )}
+            </For>
+          </div>
+
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 pt-2.5 text-[11.5px] outline-text"
+            style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+          >
+            <span>
+              {tr(
+                'Hold Shift / Alt while right-dragging to change arrow color',
+                'Mantén Shift / Alt al arrastrar con clic derecho para cambiar color'
+              )}
+            </span>
+            <span class="inline-flex items-center gap-1.5 shrink-0">
+              <kbd class="dc-kbd">?</kbd>
+              <span>{tr('or', 'o')}</span>
+              <kbd class="dc-kbd">Esc</kbd>
+              <span>{tr('to close', 'para cerrar')}</span>
+            </span>
+          </div>
+        </div>
+      </DuModal>
     </div>
   );
 }

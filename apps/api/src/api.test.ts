@@ -22,6 +22,7 @@ import { INITIAL_REPERTOIRES, REPERTOIRES_EN } from './db/seeds/repertoires.js';
 import { closeDb, getDb, setDbPath } from './db/sqlite.js';
 import { WEB_DIST_DIR } from './paths.js';
 import { clearBroadcastCache } from './routes/broadcasts.js';
+import { clearTablebaseCache } from './routes/endgames.js';
 import { clearExplorerCache } from './routes/openings.js';
 import { getCachedProfile } from './utils/cache.js';
 import { createEvalCoalescer } from './ws/engine-ws.js';
@@ -165,6 +166,7 @@ describe('SQLite WAL OLTP Schema Integrity', () => {
     expect(tables).toContain('engines');
     expect(tables).toContain('woodpecker_sets');
     expect(tables).toContain('books');
+    expect(tables).toContain('game_positions');
   });
 });
 
@@ -520,6 +522,12 @@ describe('REST Domain Flows (Profile, Coach, Woodpecker, FSRS, Repertoires, Game
     const report = JSON.parse(revGame.body);
     expect(report.moves).toHaveLength(8);
     expect(report.accuracyWhite).toBeGreaterThan(0);
+    expect(report.phaseAccuracyWhite).toBeDefined();
+    expect(report.phaseAccuracyBlack).toBeDefined();
+    expect(typeof report.phaseAccuracyWhite.opening).toBe('number');
+    expect(typeof report.phaseAccuracyBlack.opening).toBe('number');
+    expect(report.phaseAccuracyWhite.endgame).toBeNull();
+    expect(report.phaseAccuracyBlack.endgame).toBeNull();
 
     // Studies & Classics
     const classics = JSON.parse((await app.inject({ method: 'GET', url: '/api/classics' })).body);
@@ -1694,4 +1702,196 @@ describe('Performance & Caching Invariants (SQLite Pragmas, Cache-Control, Compr
     expect(inCheckRes.statusCode).toBe(200);
     expect(JSON.parse(inCheckRes.body).available).toBe(false);
   }, 15000);
+
+  it('indexes game_positions on save/delete, lazily backfills legacy rows, and serves GET /api/games/position', async () => {
+    const db = getDb();
+    const saveRes = await app.inject({
+      method: 'POST',
+      url: '/api/games',
+      payload: {
+        pgn: '1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 1-0',
+        white: 'IndexWhite',
+        black: 'IndexBlack',
+        result: '1-0',
+        date: '2026-05-12',
+      },
+    });
+    expect(saveRes.statusCode).toBe(200);
+    const saved = JSON.parse(saveRes.body);
+
+    const indexedCount = db
+      .prepare('SELECT COUNT(*) AS cnt FROM game_positions WHERE game_id = ?')
+      .get(saved.id) as { cnt: number };
+    expect(Number(indexedCount.cnt)).toBe(10);
+
+    // Query starting position -> returns e4 move stats and the saved game hit
+    const startPosRes = await app.inject({
+      method: 'GET',
+      url: `/api/games/position?fen=${encodeURIComponent(START_FEN)}`,
+    });
+    expect(startPosRes.statusCode).toBe(200);
+    const startPos = JSON.parse(startPosRes.body);
+    expect(startPos.epd).toBe('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -');
+    expect(startPos.totalGames).toBeGreaterThanOrEqual(1);
+    const e4Stat = startPos.moves.find((m: { san: string }) => m.san === 'e4');
+    expect(e4Stat).toBeDefined();
+    expect(e4Stat.whiteWins).toBeGreaterThanOrEqual(1);
+    const hit = startPos.games.find((g: { gameId: string }) => g.gameId === saved.id);
+    expect(hit).toBeDefined();
+    expect(hit.white).toBe('IndexWhite');
+    expect(hit.black).toBe('IndexBlack');
+    expect(hit.result).toBe('1-0');
+    expect(hit.ply).toBe(1);
+    expect(hit.moveSan).toBe('e4');
+
+    // Query deeper Najdorf position (after 4... Nf6 -> 5. Nc3)
+    const preNc3Fen = 'rnbqkb1r/pp2pppp/3p1n2/8/3NP3/8/PPP2PPP/RNBQKB1R w KQkq - 1 5';
+    const deepRes = await app.inject({
+      method: 'GET',
+      url: `/api/games/position?fen=${encodeURIComponent(preNc3Fen)}`,
+    });
+    expect(deepRes.statusCode).toBe(200);
+    const deepPos = JSON.parse(deepRes.body);
+    expect(deepPos.totalGames).toBe(1);
+    expect(deepPos.moves).toEqual([{ san: 'Nc3', games: 1, whiteWins: 1, draws: 0, blackWins: 0 }]);
+    expect(deepPos.games[0].gameId).toBe(saved.id);
+    expect(deepPos.games[0].ply).toBe(9);
+    expect(deepPos.games[0].moveSan).toBe('Nc3');
+
+    // Unindexed legacy row inserted directly into `games` is backfilled lazily on query
+    const legacyId = `legacy-pos-${Date.now()}`;
+    db.prepare(`
+      INSERT INTO games (id, source, white, black, result, date, event, time_control, eco, opening_name, pgn, tags)
+      VALUES (?, 'local', 'LegacyW', 'LegacyB', '0-1', '2026-05-11', 'Test', '', 'A00', 'Bird Opening', '1. f4 d5 2. Nf3 Nf6 0-1', '[]')
+    `).run(legacyId);
+
+    const afterBackfillRes = await app.inject({
+      method: 'GET',
+      url: `/api/games/position?fen=${encodeURIComponent(START_FEN)}`,
+    });
+    expect(afterBackfillRes.statusCode).toBe(200);
+    const afterBackfill = JSON.parse(afterBackfillRes.body);
+    const f4Stat = afterBackfill.moves.find((m: { san: string }) => m.san === 'f4');
+    expect(f4Stat).toEqual({ san: 'f4', games: 1, whiteWins: 0, draws: 0, blackWins: 1 });
+
+    // Deleting a game removes its indexed positions immediately
+    const delRes = await app.inject({ method: 'DELETE', url: `/api/games/${saved.id}` });
+    expect(delRes.statusCode).toBe(200);
+    const afterDelCount = db
+      .prepare('SELECT COUNT(*) AS cnt FROM game_positions WHERE game_id = ?')
+      .get(saved.id) as { cnt: number };
+    expect(Number(afterDelCount.cnt)).toBe(0);
+
+    const deepAfterDel = JSON.parse(
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/api/games/position?fen=${encodeURIComponent(preNc3Fen)}`,
+        })
+      ).body
+    );
+    expect(deepAfterDel.totalGames).toBe(0);
+    expect(deepAfterDel.moves).toEqual([]);
+    expect(deepAfterDel.games).toEqual([]);
+
+    // Cleanup legacy row
+    await app.inject({ method: 'DELETE', url: `/api/games/${legacyId}` });
+  });
+
+  it('fast-rejects >7 pieces in <5ms without network and caches/normalizes <=7 pieces in GET /api/endgames/tablebase', async () => {
+    clearTablebaseCache();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    try {
+      // 1. > 7 pieces (32-piece start position) fast-rejects in < 5ms with zero network calls
+      const t0 = performance.now();
+      const rejectRes = await app.inject({
+        method: 'GET',
+        url: `/api/endgames/tablebase?fen=${encodeURIComponent(START_FEN)}`,
+      });
+      const elapsedMs = performance.now() - t0;
+      expect(rejectRes.statusCode).toBe(200);
+      expect(elapsedMs).toBeLessThan(5);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(JSON.parse(rejectRes.body)).toEqual({
+        available: false,
+        pieceCount: 32,
+        category: 'unknown',
+        dtz: null,
+        dtm: null,
+        moves: [],
+      });
+
+      // 2. <= 7 pieces queries Lichess tablebase, normalizes move perspectives, caps at 8 moves, and caches in LRU
+      const endgameFen = '8/4k3/8/4PK2/8/8/8/8 w - - 0 1';
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            category: 'win',
+            dtz: 13,
+            dtm: 15,
+            checkmate: false,
+            stalemate: false,
+            moves: [
+              { uci: 'f5g6', san: 'Kg6', category: 'loss', dtz: -12, dtm: -14, zeroing: false },
+              { uci: 'e5e6', san: 'e6', category: 'draw', dtz: 0, dtm: null, zeroing: true },
+              { uci: 'f5f4', san: 'Kf4', category: 'win', dtz: 10, dtm: 12, zeroing: false },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      );
+
+      const tbRes1 = await app.inject({
+        method: 'GET',
+        url: `/api/endgames/tablebase?fen=${encodeURIComponent(endgameFen)}`,
+      });
+      expect(tbRes1.statusCode).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(tbRes1.body)).toEqual({
+        available: true,
+        pieceCount: 3,
+        category: 'win',
+        dtz: 13,
+        dtm: 15,
+        checkmate: false,
+        stalemate: false,
+        moves: [
+          { uci: 'f5g6', san: 'Kg6', category: 'win', dtz: 12, dtm: 14, zeroing: false },
+          { uci: 'e5e6', san: 'e6', category: 'draw', dtz: 0, dtm: null, zeroing: true },
+          { uci: 'f5f4', san: 'Kf4', category: 'loss', dtz: -10, dtm: -12, zeroing: false },
+        ],
+      });
+
+      // Repeat call serves directly from bounded 512-entry LRU without touching fetch
+      const tbRes2 = await app.inject({
+        method: 'GET',
+        url: `/api/endgames/tablebase?fen=${encodeURIComponent(endgameFen)}`,
+      });
+      expect(tbRes2.statusCode).toBe(200);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(tbRes2.body).moves[0].san).toBe('Kg6');
+
+      // 3. Offline / network error gracefully returns HTTP 200 available: false (never 500s)
+      const offlineFen = '8/8/8/4k3/4P3/4K3/8/8 w - - 0 1';
+      fetchSpy.mockRejectedValueOnce(new Error('network down'));
+      const offlineRes = await app.inject({
+        method: 'GET',
+        url: `/api/endgames/tablebase?fen=${encodeURIComponent(offlineFen)}`,
+      });
+      expect(offlineRes.statusCode).toBe(200);
+      expect(JSON.parse(offlineRes.body)).toEqual({
+        available: false,
+        pieceCount: 3,
+        category: 'unknown',
+        dtz: null,
+        dtm: null,
+        moves: [],
+      });
+    } finally {
+      fetchSpy.mockRestore();
+      clearTablebaseCache();
+      getDb().prepare('DELETE FROM syzygy_cache').run();
+    }
+  });
 });

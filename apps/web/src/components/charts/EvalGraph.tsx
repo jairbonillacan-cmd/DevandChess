@@ -109,6 +109,7 @@ function buildMonotoneLinePath(pts: readonly GraphPoint[], padX: number, innerW:
 export interface EvalGraphProps {
   moves: ReviewedMove[];
   currentPly: number;
+  turningPointPlies?: readonly number[];
   notation?: 'en' | 'es';
   onSelectPly: (ply: number) => void;
 }
@@ -158,14 +159,18 @@ export function EvalGraph(props: EvalGraphProps) {
     return `${linePath()} L ${pts[pts.length - 1].x.toFixed(1)} ${midY} L ${pts[0].x.toFixed(1)} ${midY} Z`;
   });
 
-  const notablePoints = createMemo(() =>
-    points().filter(
+  const turningPointSet = createMemo(() => new Set(props.turningPointPlies ?? []));
+
+  const notablePoints = createMemo(() => {
+    const tpSet = turningPointSet();
+    return points().filter(
       (p) =>
+        tpSet.has(p.move.ply) ||
         p.move.classification === 'blunder' ||
         p.move.classification === 'mistake' ||
         p.move.classification === 'brilliant'
-    )
-  );
+    );
+  });
 
   const currentPoint = createMemo(() => points().find((p) => p.move.ply === props.currentPly) ?? null);
   const hoveredPoint = createMemo(() => {
@@ -493,28 +498,41 @@ export function EvalGraph(props: EvalGraphProps) {
               }}
             />
 
-            {/* Subtle blunder / mistake / brilliant dot indicators on key plies */}
+            {/* Subtle blunder / mistake / brilliant / turning-point dot indicators on key plies */}
             <For each={notablePoints()}>
               {(p) => {
                 const isActiveOrHovered = () => p.move.ply === props.currentPly || hoveredIdx() === p.idx;
+                const isTurningPoint = () => turningPointSet().has(p.move.ply);
                 const radius = () =>
                   p.move.classification === 'blunder'
                     ? 3.1
                     : p.move.classification === 'brilliant'
                       ? 3.0
-                      : 2.55;
+                      : isTurningPoint()
+                        ? 2.85
+                        : 2.55;
                 return (
                   <Show when={!isActiveOrHovered()}>
-                    <circle
-                      cx={p.x}
-                      cy={p.y}
-                      r={radius()}
-                      stroke-width="1.25"
-                      style={{
-                        fill: CLASS_COLOR_VAR[p.move.classification],
-                        stroke: 'light-dark(#ffffff, #14161c)',
-                      }}
-                    />
+                    <g>
+                      <Show when={isTurningPoint()}>
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r={radius() + 2.4}
+                          style={{ fill: CLASS_COLOR_VAR[p.move.classification], 'fill-opacity': '0.22' }}
+                        />
+                      </Show>
+                      <circle
+                        cx={p.x}
+                        cy={p.y}
+                        r={radius()}
+                        stroke-width="1.25"
+                        style={{
+                          fill: CLASS_COLOR_VAR[p.move.classification],
+                          stroke: 'light-dark(#ffffff, #14161c)',
+                        }}
+                      />
+                    </g>
                   </Show>
                 );
               }}

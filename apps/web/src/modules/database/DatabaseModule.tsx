@@ -24,7 +24,7 @@ import {
 } from '../../components/devand/DevandPrimitives';
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { lang, tr } from '../../lib/i18n';
-import { openInAnalysis, setModule, showToast } from '../../store/appStore';
+import { openInAnalysis, profile, setModule, showToast } from '../../store/appStore';
 
 const LocalReportView = lazy(() => import('./LocalReportView').then((m) => ({ default: m.LocalReportView })));
 const OpponentPrepView = lazy(() =>
@@ -151,6 +151,88 @@ export function DatabaseModule() {
     const list = games();
     if (resFilter === 'all') return list;
     return list.filter((g) => g.result === resFilter);
+  });
+
+  const quickStats = createMemo(() => {
+    const list = filteredGames();
+    const total = list.length;
+    const p = profile();
+    const playerAliases = [
+      p?.displayName,
+      p?.lichessUsername,
+      p?.chesscomUsername,
+      'tú',
+      'jugador',
+      'you',
+      'player',
+    ]
+      .map((s) => s?.trim().toLowerCase() ?? '')
+      .filter(Boolean);
+
+    let matched = 0;
+    let pWins = 0;
+    let pDraws = 0;
+    let pLosses = 0;
+
+    let whiteWins = 0;
+    let draws = 0;
+    let blackWins = 0;
+
+    for (const g of list) {
+      if (g.result === '1-0') whiteWins++;
+      else if (g.result === '1/2-1/2') draws++;
+      else if (g.result === '0-1') blackWins++;
+
+      if (playerAliases.length > 0) {
+        const wLower = g.white.toLowerCase();
+        const bLower = g.black.toLowerCase();
+        const isWhite = playerAliases.some((a) => wLower.includes(a));
+        const isBlack = !isWhite && playerAliases.some((a) => bLower.includes(a));
+        if (isWhite || isBlack) {
+          matched++;
+          if (g.result === '1/2-1/2') {
+            pDraws++;
+          } else if ((isWhite && g.result === '1-0') || (isBlack && g.result === '0-1')) {
+            pWins++;
+          } else if (g.result === '1-0' || g.result === '0-1') {
+            pLosses++;
+          }
+        }
+      }
+    }
+
+    const isPersonal = total > 0 && matched === total;
+    const w = isPersonal ? pWins : whiteWins;
+    const d = isPersonal ? pDraws : draws;
+    const l = isPersonal ? pLosses : blackWins;
+    const decided = w + d + l;
+
+    let winPct = 0;
+    let drawPct = 0;
+    let lossPct = 0;
+    if (decided > 0) {
+      winPct = Math.round((w / decided) * 100);
+      drawPct = Math.min(100 - winPct, Math.round((d / decided) * 100));
+      lossPct = Math.max(0, 100 - winPct - drawPct);
+    }
+
+    const winLabel = isPersonal ? tr('Win', 'Victorias') : tr('White', 'Blancas');
+    const drawLabel = tr('Draw', 'Tablas');
+    const lossLabel = isPersonal ? tr('Loss', 'Derrotas') : tr('Black', 'Negras');
+    const barLabel = `${total} ${total === 1 ? tr('game', 'partida') : tr('games', 'partidas')}: ${winLabel} ${winPct}%, ${drawLabel} ${drawPct}%, ${lossLabel} ${lossPct}%`;
+
+    return {
+      total,
+      decided,
+      isPersonal,
+      winPct,
+      drawPct,
+      lossPct,
+      winLabel,
+      drawLabel,
+      lossLabel,
+      barLabel,
+    };
   });
 
   const hasActiveFilters = createMemo(
@@ -402,174 +484,293 @@ export function DatabaseModule() {
                 </section>
               }
             >
-              <section
-                aria-label={tr('Saved games', 'Partidas guardadas')}
-                class="rounded-[13px] bg-[var(--bg-surface)] overflow-y-auto"
-                style={{
-                  'max-block-size': '560px',
-                  'overscroll-behavior': 'contain',
-                  'box-shadow': '0 0 0 1px var(--border-subtle) inset',
-                }}
-              >
-                {/* Sticky tabular header on desktop */}
+              <div class="space-y-2">
+                {/* Quick stats summary ribbon — computed directly from loaded games (0 extra API calls) */}
                 <div
-                  aria-hidden="true"
-                  class="hidden lg:grid lg:grid-cols-[88px_minmax(0,2.1fr)_68px_minmax(0,1.4fr)_88px_216px] items-center gap-3 px-3.5 py-2.5 text-[11.5px] font-medium text-[var(--text-muted)] sticky top-0 z-[2] bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]"
+                  class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-[11px] bg-[var(--bg-surface)] px-3.5 py-2 text-[12px] tabular-nums"
+                  style={{ 'box-shadow': '0 0 0 1px var(--border-subtle) inset' }}
                 >
-                  <span>{tr('Date', 'Fecha')}</span>
-                  <span>{tr('Players', 'Jugadores')}</span>
-                  <span>{tr('Result', 'Resultado')}</span>
-                  <span>{tr('Opening', 'Apertura')}</span>
-                  <span class="text-right">{tr('Accuracy', 'Precisión')}</span>
-                  <span class="text-right">{tr('Actions', 'Acciones')}</span>
+                  <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[var(--text-secondary)]">
+                    <span class="font-semibold text-[var(--text-primary)]">
+                      <DuRollingNumber value={quickStats().total} />{' '}
+                      <span class="font-normal text-[var(--text-secondary)]">
+                        {quickStats().total === 1 ? tr('game', 'partida') : tr('games', 'partidas')}
+                      </span>
+                    </span>
+                    <span class="text-[var(--text-muted)]" aria-hidden="true">
+                      ·
+                    </span>
+                    <span class="inline-flex items-center gap-1.5">
+                      <span
+                        class="inline-block h-2 w-2 rounded-full shrink-0"
+                        style={{
+                          background: quickStats().isPersonal ? 'var(--state-good)' : '#dedcd4',
+                          'box-shadow': '0 0 0 1px var(--border-strong) inset',
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span>{quickStats().winLabel}</span>
+                      <strong
+                        class="font-semibold text-[var(--text-primary)]"
+                        style={{ 'font-family': 'var(--app-mono-font)' }}
+                      >
+                        <DuRollingNumber value={quickStats().winPct} suffix="%" />
+                      </strong>
+                    </span>
+                    <span class="text-[var(--text-muted)]" aria-hidden="true">
+                      ·
+                    </span>
+                    <span class="inline-flex items-center gap-1.5">
+                      <span
+                        class="inline-block h-2 w-2 rounded-full shrink-0"
+                        style={{
+                          background: '#7f838c',
+                          'box-shadow': '0 0 0 1px var(--border-strong) inset',
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span>{quickStats().drawLabel}</span>
+                      <strong
+                        class="font-semibold text-[var(--text-primary)]"
+                        style={{ 'font-family': 'var(--app-mono-font)' }}
+                      >
+                        <DuRollingNumber value={quickStats().drawPct} suffix="%" />
+                      </strong>
+                    </span>
+                    <span class="text-[var(--text-muted)]" aria-hidden="true">
+                      ·
+                    </span>
+                    <span class="inline-flex items-center gap-1.5">
+                      <span
+                        class="inline-block h-2 w-2 rounded-full shrink-0"
+                        style={{
+                          background: quickStats().isPersonal ? 'var(--state-danger)' : '#25282f',
+                          'box-shadow': '0 0 0 1px var(--border-strong) inset',
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span>{quickStats().lossLabel}</span>
+                      <strong
+                        class="font-semibold text-[var(--text-primary)]"
+                        style={{ 'font-family': 'var(--app-mono-font)' }}
+                      >
+                        <DuRollingNumber value={quickStats().lossPct} suffix="%" />
+                      </strong>
+                    </span>
+                  </div>
+
+                  {/* Slim 6px stacked W/D/B bar (compositor-only layered scaleX, zero sub-pixel seams) */}
+                  <div
+                    role="img"
+                    aria-label={quickStats().barLabel}
+                    title={quickStats().barLabel}
+                    class="relative h-[6px] w-full sm:w-44 md:w-52 shrink-0 overflow-hidden rounded-full"
+                    style={{
+                      background:
+                        quickStats().decided > 0
+                          ? quickStats().isPersonal
+                            ? 'var(--state-danger)'
+                            : '#25282f'
+                          : 'var(--bg-elevated)',
+                      'box-shadow': '0 0 0 1px var(--border-subtle) inset',
+                    }}
+                  >
+                    <Show when={quickStats().decided > 0}>
+                      <span
+                        aria-hidden="true"
+                        class="pointer-events-none absolute inset-0 block w-full"
+                        style={{
+                          background: '#7f838c',
+                          'transform-origin': 'left center',
+                          transform: `scaleX(${((quickStats().winPct + quickStats().drawPct) / 100).toFixed(4)})`,
+                          transition: 'transform calc(220ms * var(--motion-scale, 1)) var(--ease-crisp)',
+                        }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        class="pointer-events-none absolute inset-0 block w-full"
+                        style={{
+                          background: quickStats().isPersonal ? 'var(--state-good)' : '#dedcd4',
+                          'transform-origin': 'left center',
+                          transform: `scaleX(${(quickStats().winPct / 100).toFixed(4)})`,
+                          transition: 'transform calc(220ms * var(--motion-scale, 1)) var(--ease-crisp)',
+                        }}
+                      />
+                    </Show>
+                  </div>
                 </div>
 
-                <ul class="m-0 p-0 list-none divide-y divide-[var(--border-subtle)]">
-                  <For each={filteredGames()}>
-                    {(g, idx) => {
-                      const openingText = () => formatOpeningName(g.openingName);
-                      const eventText = () => formatEventName(g.event);
-                      const reviewed = () => hasReviewedAccuracy(g);
-                      const title = () => `${g.white} vs ${g.black}`;
+                <section
+                  aria-label={tr('Saved games', 'Partidas guardadas')}
+                  class="rounded-[13px] bg-[var(--bg-surface)] overflow-y-auto"
+                  style={{
+                    'max-block-size': '560px',
+                    'overscroll-behavior': 'contain',
+                    'box-shadow': '0 0 0 1px var(--border-subtle) inset',
+                  }}
+                >
+                  {/* Sticky tabular header on desktop */}
+                  <div
+                    aria-hidden="true"
+                    class="hidden lg:grid lg:grid-cols-[88px_minmax(0,2.1fr)_68px_minmax(0,1.4fr)_88px_216px] items-center gap-3 px-3.5 py-2.5 text-[11.5px] font-medium text-[var(--text-muted)] sticky top-0 z-[2] bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]"
+                  >
+                    <span>{tr('Date', 'Fecha')}</span>
+                    <span>{tr('Players', 'Jugadores')}</span>
+                    <span>{tr('Result', 'Resultado')}</span>
+                    <span>{tr('Opening', 'Apertura')}</span>
+                    <span class="text-right">{tr('Accuracy', 'Precisión')}</span>
+                    <span class="text-right">{tr('Actions', 'Acciones')}</span>
+                  </div>
 
-                      return (
-                        <li
-                          class={`flex flex-col gap-2 px-3.5 py-2.5 lg:grid lg:grid-cols-[88px_minmax(0,2.1fr)_68px_minmax(0,1.4fr)_88px_216px] lg:items-center lg:gap-3 transition-colors hover:bg-[var(--dc-row-hover)] ${
-                            idx() >= CV_FOLD_THRESHOLD ? 'dc-cv-item' : ''
-                          }`}
-                        >
-                          {/* Col 1: Date (desktop) */}
-                          <div class="hidden lg:block whitespace-nowrap text-[12px] tabular-nums text-[var(--text-secondary)]">
-                            {g.date}
-                          </div>
+                  <ul class="m-0 p-0 list-none divide-y divide-[var(--border-subtle)]">
+                    <For each={filteredGames()}>
+                      {(g, idx) => {
+                        const openingText = () => formatOpeningName(g.openingName);
+                        const eventText = () => formatEventName(g.event);
+                        const reviewed = () => hasReviewedAccuracy(g);
+                        const title = () => `${g.white} vs ${g.black}`;
 
-                          {/* Col 2: Players + Source/Event metadata */}
-                          <div class="min-w-0">
-                            <div class="flex items-start justify-between gap-2">
-                              <div class="min-w-0 text-[13px] font-medium text-[var(--text-primary)] leading-snug truncate">
-                                <span>{g.white}</span>
-                                <Show when={g.whiteElo}>
-                                  <span class="ml-1 text-[11.5px] font-normal text-[var(--text-muted)] tabular-nums">
-                                    ({g.whiteElo})
-                                  </span>
-                                </Show>
-                                <span class="mx-1.5 text-[var(--text-muted)] font-normal">vs</span>
-                                <span>{g.black}</span>
-                                <Show when={g.blackElo}>
-                                  <span class="ml-1 text-[11.5px] font-normal text-[var(--text-muted)] tabular-nums">
-                                    ({g.blackElo})
-                                  </span>
-                                </Show>
+                        return (
+                          <li
+                            class={`flex flex-col gap-2 px-3.5 py-2.5 lg:grid lg:grid-cols-[88px_minmax(0,2.1fr)_68px_minmax(0,1.4fr)_88px_216px] lg:items-center lg:gap-3 transition-colors hover:bg-[var(--dc-row-hover)] ${
+                              idx() >= CV_FOLD_THRESHOLD ? 'dc-cv-item' : ''
+                            }`}
+                          >
+                            {/* Col 1: Date (desktop) */}
+                            <div class="hidden lg:block whitespace-nowrap text-[12px] tabular-nums text-[var(--text-secondary)]">
+                              {g.date}
+                            </div>
+
+                            {/* Col 2: Players + Source/Event metadata */}
+                            <div class="min-w-0">
+                              <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0 text-[13px] font-medium text-[var(--text-primary)] leading-snug truncate">
+                                  <span>{g.white}</span>
+                                  <Show when={g.whiteElo}>
+                                    <span class="ml-1 text-[11.5px] font-normal text-[var(--text-muted)] tabular-nums">
+                                      ({g.whiteElo})
+                                    </span>
+                                  </Show>
+                                  <span class="mx-1.5 text-[var(--text-muted)] font-normal">vs</span>
+                                  <span>{g.black}</span>
+                                  <Show when={g.blackElo}>
+                                    <span class="ml-1 text-[11.5px] font-normal text-[var(--text-muted)] tabular-nums">
+                                      ({g.blackElo})
+                                    </span>
+                                  </Show>
+                                </div>
+                                {/* Result badge inline on mobile */}
+                                <div class="shrink-0 lg:hidden">
+                                  <DuBadge tone={resultTone(g.result)} size="xs" mono>
+                                    {formatResult(g.result)}
+                                  </DuBadge>
+                                </div>
                               </div>
-                              {/* Result badge inline on mobile */}
-                              <div class="shrink-0 lg:hidden">
-                                <DuBadge tone={resultTone(g.result)} size="xs" mono>
-                                  {formatResult(g.result)}
+                              <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+                                <DuBadge variant="tag" tone={sourceTone(g.source)} size="xs">
+                                  {sourceLabel(g.source)}
                                 </DuBadge>
+                                <span class="lg:hidden tabular-nums">{g.date}</span>
+                                <Show when={eventText() || g.timeControl}>
+                                  <span class="truncate">
+                                    {eventText()}
+                                    {eventText() && g.timeControl ? ' · ' : ''}
+                                    {g.timeControl}
+                                  </span>
+                                </Show>
                               </div>
                             </div>
-                            <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
-                              <DuBadge variant="tag" tone={sourceTone(g.source)} size="xs">
-                                {sourceLabel(g.source)}
+
+                            {/* Col 3: Result (desktop) */}
+                            <div class="hidden lg:flex items-center">
+                              <DuBadge tone={resultTone(g.result)} size="xs" mono>
+                                {formatResult(g.result)}
                               </DuBadge>
-                              <span class="lg:hidden tabular-nums">{g.date}</span>
-                              <Show when={eventText() || g.timeControl}>
-                                <span class="truncate">
-                                  {eventText()}
-                                  {eventText() && g.timeControl ? ' · ' : ''}
-                                  {g.timeControl}
+                            </div>
+
+                            {/* Col 4: ECO + Opening */}
+                            <div class="min-w-0 flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+                              <Show when={g.eco}>
+                                <DuBadge variant="tag" tone="primary" size="xs" mono>
+                                  {g.eco}
+                                </DuBadge>
+                              </Show>
+                              <span class="truncate" title={openingText()}>
+                                {openingText()}
+                              </span>
+                            </div>
+
+                            {/* Col 5: Accuracy */}
+                            <div class="flex items-center justify-between lg:justify-end gap-2 text-[12px] tabular-nums text-[var(--text-secondary)]">
+                              <span class="text-[11px] text-[var(--text-muted)] lg:hidden">
+                                {tr('Accuracy', 'Precisión')}
+                              </span>
+                              <Show
+                                when={reviewed()}
+                                fallback={<span class="text-[var(--text-muted)]">—</span>}
+                              >
+                                <span class="whitespace-nowrap">
+                                  {Math.round(g.accuracyWhite!)}% / {Math.round(g.accuracyBlack!)}%
                                 </span>
                               </Show>
                             </div>
-                          </div>
 
-                          {/* Col 3: Result (desktop) */}
-                          <div class="hidden lg:flex items-center">
-                            <DuBadge tone={resultTone(g.result)} size="xs" mono>
-                              {formatResult(g.result)}
-                            </DuBadge>
-                          </div>
-
-                          {/* Col 4: ECO + Opening */}
-                          <div class="min-w-0 flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
-                            <Show when={g.eco}>
-                              <DuBadge variant="tag" tone="primary" size="xs" mono>
-                                {g.eco}
-                              </DuBadge>
-                            </Show>
-                            <span class="truncate" title={openingText()}>
-                              {openingText()}
-                            </span>
-                          </div>
-
-                          {/* Col 5: Accuracy */}
-                          <div class="flex items-center justify-between lg:justify-end gap-2 text-[12px] tabular-nums text-[var(--text-secondary)]">
-                            <span class="text-[11px] text-[var(--text-muted)] lg:hidden">
-                              {tr('Accuracy', 'Precisión')}
-                            </span>
-                            <Show
-                              when={reviewed()}
-                              fallback={<span class="text-[var(--text-muted)]">—</span>}
-                            >
-                              <span class="whitespace-nowrap">
-                                {Math.round(g.accuracyWhite!)}% / {Math.round(g.accuracyBlack!)}%
-                              </span>
-                            </Show>
-                          </div>
-
-                          {/* Col 6: Instant Analyze, Review & Delete actions */}
-                          <div class="flex items-center justify-end gap-1 pt-0.5 lg:pt-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openInAnalysis({
-                                  pgn: g.pgn,
-                                  gameId: g.id,
-                                  title: title(),
-                                  autoReview: false,
-                                  newTab: true,
-                                })
-                              }
-                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-                            >
-                              <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{tr('Analyze', 'Analizar')}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openInAnalysis({
-                                  pgn: g.pgn,
-                                  gameId: g.id,
-                                  title: title(),
-                                  autoReview: true,
-                                  newTab: true,
-                                })
-                              }
-                              class="dc-tool-btn dc-tool-btn--compact"
-                              title={tr(
-                                'Open and run full accuracy review',
-                                'Abrir y ejecutar revisión completa de precisión'
-                              )}
-                            >
-                              <ClipboardCheck class="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{tr('Review', 'Revisar')}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => setPendingDelete({ game: g, origin: e.currentTarget })}
-                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
-                              aria-label={tr('Delete game', 'Eliminar partida')}
-                            >
-                              <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    }}
-                  </For>
-                </ul>
-              </section>
+                            {/* Col 6: Instant Analyze, Review & Delete actions */}
+                            <div class="flex items-center justify-end gap-1 pt-0.5 lg:pt-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openInAnalysis({
+                                    pgn: g.pgn,
+                                    gameId: g.id,
+                                    title: title(),
+                                    autoReview: false,
+                                    newTab: true,
+                                  })
+                                }
+                                aria-label={tr(`Analyze ${title()}`, `Analizar ${title()}`)}
+                                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                              >
+                                <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>{tr('Analyze', 'Analizar')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openInAnalysis({
+                                    pgn: g.pgn,
+                                    gameId: g.id,
+                                    title: title(),
+                                    autoReview: true,
+                                    newTab: true,
+                                  })
+                                }
+                                aria-label={tr(`Review ${title()}`, `Revisar ${title()}`)}
+                                class="dc-tool-btn dc-tool-btn--compact"
+                                title={tr(
+                                  'Open and run full accuracy review',
+                                  'Abrir y ejecutar revisión completa de precisión'
+                                )}
+                              >
+                                <ClipboardCheck class="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>{tr('Review', 'Revisar')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => setPendingDelete({ game: g, origin: e.currentTarget })}
+                                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon hover:bg-[var(--dc-err-hover)] hover:text-[var(--state-danger)]"
+                                aria-label={tr(`Delete ${title()}`, `Eliminar ${title()}`)}
+                              >
+                                <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      }}
+                    </For>
+                  </ul>
+                </section>
+              </div>
             </Show>
           </DuSkeletonReveal>
         </div>

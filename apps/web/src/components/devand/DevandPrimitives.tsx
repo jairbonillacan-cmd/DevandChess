@@ -1582,11 +1582,13 @@ export interface DuModalProps {
   size?: 'mini' | 'slim' | 'default' | 'increased';
   title?: string;
   ariaLabel?: string;
+  ariaLabelledBy?: string;
   class?: string;
   children: JSX.Element;
 }
 
 const LIQUID_VARIANTS = new Set<string>(['liquid-goo', 'anim.liquid-goo', 'danger-pop', 'anim.danger-pop']);
+const INSTANT_KBD_VARIANTS = new Set<string>(['instant-kbd', 'anim.instant-kbd']);
 
 export function DuModal(props: DuModalProps) {
   let dialogEl: HTMLDialogElement | undefined;
@@ -1622,6 +1624,10 @@ export function DuModal(props: DuModalProps) {
 
   const requestCloseAnimated = (dlg: HTMLDialogElement) => {
     if (!dlg.open || closingInFlight) return;
+    if (dlg.dataset.trigger === 'keyboard' || INSTANT_KBD_VARIANTS.has(props.variant ?? '')) {
+      dlg.close();
+      return;
+    }
     closingInFlight = true;
     void closeModalLazy(dlg)
       .then(() => {
@@ -1694,6 +1700,15 @@ export function DuModal(props: DuModalProps) {
       const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       returnFocusEl = originEl ?? (active && !dlg.contains(active) ? active : null);
 
+      if (INSTANT_KBD_VARIANTS.has(variant)) {
+        dlg.removeAttribute('data-closing');
+        dlg.dataset.trigger = 'keyboard';
+        dlg.dataset.modalAnim = 'instant-kbd';
+        if (!dlg.open) dlg.showModal();
+        return;
+      }
+
+      delete dlg.dataset.trigger;
       if (LIQUID_VARIANTS.has(variant)) {
         ensureLiquidGooFilterDom();
       }
@@ -1717,6 +1732,7 @@ export function DuModal(props: DuModalProps) {
   };
 
   const isSheet = () => props.variant === 'sheet-slide' || props.variant === 'anim.sheet-slide';
+  const isInstantKbd = () => INSTANT_KBD_VARIANTS.has(props.variant ?? '');
 
   return (
     <dialog
@@ -1724,7 +1740,11 @@ export function DuModal(props: DuModalProps) {
       class={`du-dialog du-dialog--stage d2-universal-dialog ${isSheet() ? 'd2-dialog--sheet' : ''} ${
         props.class ?? ''
       }`}
-      aria-label={props.ariaLabel ?? props.title ?? tr('Dialog', 'Diálogo')}
+      data-trigger={isInstantKbd() ? 'keyboard' : undefined}
+      aria-labelledby={props.ariaLabelledBy}
+      aria-label={
+        props.ariaLabelledBy ? undefined : (props.ariaLabel ?? props.title ?? tr('Dialog', 'Diálogo'))
+      }
       {...({ closedby: 'any' } as Record<string, string>)}
       onCancel={(e) => {
         const dlg = e.currentTarget;

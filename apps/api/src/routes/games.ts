@@ -1,6 +1,9 @@
 import {
   fenToEpd,
   type GameRecord,
+  type LocalPositionExplorerResponse,
+  type LocalPositionGameHit,
+  type LocalPositionMoveStat,
   type OpeningStat,
   type OpponentMoveNode,
   type OpponentOpeningBreakdownItem,
@@ -9,9 +12,16 @@ import {
 import { Chess } from 'chess.js';
 import type { FastifyInstance } from 'fastify';
 import { duckdb } from '../db/duckdb.js';
-import { getDb, touchDailyActivity } from '../db/sqlite.js';
+import {
+  backfillUnindexedGamePositions,
+  deleteGamePositions,
+  getDb,
+  indexGamePositions,
+  touchDailyActivity,
+} from '../db/sqlite.js';
 import { reviewPgnGame } from '../engines/game-reviewer.js';
 import {
+  BoundedLruCache,
   getCachedGamesList,
   getCachedProfile,
   invalidateGamesCache,
@@ -21,10 +31,12 @@ import {
 import { computeWeakEtag, isIfNoneMatchHit, sendApiError } from '../utils/http.js';
 
 const USER_AGENT = 'DevandChess/1.0';
+const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const SCOUT_TREE_MAX_PLIES = 4;
 const SCOUT_TREE_MAX_CHILDREN = 6;
 const SCOUT_CACHE_TTL_MS = 2 * 60_000;
 const SCOUT_CACHE_MAX = 32;
+const POSITION_CACHE_MAX = 128;
 const ALLOWED_GAME_SOURCES = new Set<GameRecord['source']>([
   'local',
   'lichess',
@@ -40,6 +52,20 @@ const USERNAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 
 const scoutCache = new Map<string, { value: OpponentPrepReport; expiresAt: number }>();
 const scoutInFlight = new Map<string, Promise<OpponentPrepReport>>();
+
+interface LocalPositionCacheEntry {
+  serialized: string;
+  etag: string;
+}
+
+let positionCacheDbPath = '';
+const localPositionCache = new BoundedLruCache<string, LocalPositionCacheEntry>({
+  maxEntries: POSITION_CACHE_MAX,
+});
+
+function invalidateLocalPositionCache(): void {
+  localPositionCache.clear();
+}
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
   const n = Number(raw);
@@ -737,6 +763,126 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
     return reply.type('application/json; charset=utf-8').send(entry.serialized);
   });
 
+  app.get('/api/games/position', async (req, reply) => {
+    const db = getDb();
+    const q = (req.query ?? {}) as { fen?: string };
+    const rawFen = typeof q.fen === 'string' ? q.fen.trim() : '';
+    if (rawFen.length > 160) {
+      return sendApiError(reply, 400, 'INVALID_ARGS', 'FEN inválido.');
+    }
+    const fen = rawFen || START_FEN;
+    const epd = fenToEpd(fen);
+    if (!epd) {
+      return sendApiError(reply, 400, 'INVALID_ARGS', 'FEN inválido.');
+    }
+
+    if (positionCacheDbPath !== db.dbPath) {
+      localPositionCache.clear();
+      positionCacheDbPath = db.dbPath;
+    }
+
+    const { watermarkChanged } = backfillUnindexedGamePositions(db);
+    if (watermarkChanged) {
+      localPositionCache.clear();
+    }
+
+    let entry = localPositionCache.get(epd);
+    if (!entry) {
+      const moveRows = db
+        .prepare(`
+          WITH first_hits AS (
+            SELECT game_id, MIN(ply) AS ply, move_san
+            FROM game_positions
+            WHERE epd = ?
+            GROUP BY game_id
+          )
+          SELECT
+            fh.move_san AS san,
+            COUNT(*) AS games,
+            SUM(CASE WHEN g.result = '1-0' THEN 1 ELSE 0 END) AS white_wins,
+            SUM(CASE WHEN g.result = '1/2-1/2' THEN 1 ELSE 0 END) AS draws,
+            SUM(CASE WHEN g.result = '0-1' THEN 1 ELSE 0 END) AS black_wins
+          FROM first_hits fh
+          INNER JOIN games g ON g.id = fh.game_id
+          GROUP BY fh.move_san
+          ORDER BY games DESC, fh.move_san ASC
+        `)
+        .all(epd);
+
+      const moves: LocalPositionMoveStat[] = moveRows.map((r) => ({
+        san: String(r.san ?? ''),
+        games: Number(r.games ?? 0),
+        whiteWins: Number(r.white_wins ?? 0),
+        draws: Number(r.draws ?? 0),
+        blackWins: Number(r.black_wins ?? 0),
+      }));
+
+      let totalGames = 0;
+      for (let i = 0; i < moves.length; i++) {
+        totalGames += moves[i].games;
+      }
+
+      const games: LocalPositionGameHit[] =
+        totalGames > 0
+          ? db
+              .prepare(`
+                WITH first_hits AS (
+                  SELECT game_id, MIN(ply) AS ply, move_san
+                  FROM game_positions
+                  WHERE epd = ?
+                  GROUP BY game_id
+                )
+                SELECT
+                  g.id AS game_id,
+                  g.white,
+                  g.black,
+                  g.result,
+                  g.date,
+                  g.eco,
+                  g.opening_name,
+                  fh.ply,
+                  fh.move_san
+                FROM first_hits fh
+                INNER JOIN games g ON g.id = fh.game_id
+                ORDER BY g.date DESC, g.created_at DESC
+                LIMIT 8
+              `)
+              .all(epd)
+              .map((r) => ({
+                gameId: String(r.game_id),
+                white: String(r.white ?? ''),
+                black: String(r.black ?? ''),
+                result: String(r.result ?? '*'),
+                date: String(r.date ?? ''),
+                eco: String(r.eco ?? ''),
+                opening: String(r.opening_name ?? ''),
+                ply: Number(r.ply ?? 1),
+                moveSan: String(r.move_san ?? ''),
+              }))
+          : [];
+
+      const payload: LocalPositionExplorerResponse = {
+        epd,
+        totalGames,
+        moves,
+        games,
+      };
+      const serialized = JSON.stringify(payload);
+      entry = {
+        serialized,
+        etag: computeWeakEtag(serialized),
+      };
+      localPositionCache.set(epd, entry);
+    }
+
+    reply.header('ETag', entry.etag);
+    reply.header('Cache-Control', 'private, no-cache');
+    if (isIfNoneMatchHit(req.headers['if-none-match'], entry.etag)) {
+      return reply.code(304).send();
+    }
+    return reply.type('application/json; charset=utf-8').send(entry.serialized);
+  });
+
   app.get('/api/games/report', async (req) => {
     const db = getDb();
     const q = (req.query ?? {}) as { username?: string; player?: string };
@@ -1002,7 +1148,9 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       JSON.stringify(Array.isArray(body.tags) ? body.tags.slice(0, 20) : [])
     );
 
+    indexGamePositions(db, id, pgn);
     invalidateGamesCache();
+    invalidateLocalPositionCache();
     if (source === 'sparring') {
       touchDailyActivity(db, { sparring_games: 1, study_minutes: 15 });
     }
@@ -1014,8 +1162,17 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/games/:id', async (req) => {
     const db = getDb();
     const { id } = req.params as { id: string };
-    db.prepare('DELETE FROM games WHERE id = ?').run(id);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      deleteGamePositions(db, id);
+      db.prepare('DELETE FROM games WHERE id = ?').run(id);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
     invalidateGamesCache();
+    invalidateLocalPositionCache();
     return { deleted: true };
   });
 
@@ -1045,6 +1202,7 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
     );
 
     invalidateGamesCache();
+    invalidateLocalPositionCache();
     touchDailyActivity(db, { games_reviewed: 1, study_minutes: 10 });
     return report;
   });
@@ -1130,8 +1288,9 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
             ? new Date(g.createdAt).toISOString().slice(0, 10)
             : new Date().toISOString().slice(0, 10);
           const tc = g.clock ? `${Math.round(g.clock.initial / 60)}+${g.clock.increment}` : (g.perf ?? '');
+          const gameId = `lichess-${g.id}`;
           const r = insert.run(
-            `lichess-${g.id}`,
+            gameId,
             `lichess:${g.id}`,
             g.players?.white?.user?.name ?? 'Anónimo',
             g.players?.black?.user?.name ?? 'Anónimo',
@@ -1146,7 +1305,10 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
             g.pgn,
             tagsJson
           );
-          if (r.changes > 0) imported++;
+          if (r.changes > 0) {
+            indexGamePositions(db, gameId, g.pgn, { inTransaction: true });
+            imported++;
+          }
         } catch {
           // skip malformed line
         }
@@ -1157,7 +1319,10 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
       throw err;
     }
 
-    if (imported > 0) invalidateGamesCache();
+    if (imported > 0) {
+      invalidateGamesCache();
+      invalidateLocalPositionCache();
+    }
     if (!body.tagAsOpponent) {
       db.prepare('UPDATE user_profile SET lichess_username = ? WHERE id = 1').run(username);
       invalidateProfileCache();
@@ -1237,8 +1402,9 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
           : new Date().toISOString().slice(0, 10);
         const detected = await detectEcoFromPgn(g.pgn, lang);
         const extId = `chesscom:${g.url}`;
+        const gameId = `cc-${Date.now()}-${total}`;
         const r = insert.run(
-          `cc-${Date.now()}-${total}`,
+          gameId,
           extId,
           g.white.username,
           g.black.username,
@@ -1253,11 +1419,17 @@ export async function registerGameRoutes(app: FastifyInstance): Promise<void> {
           g.pgn,
           tagsJson
         );
-        if (r.changes > 0) imported++;
+        if (r.changes > 0) {
+          indexGamePositions(db, gameId, g.pgn);
+          imported++;
+        }
       }
     }
 
-    if (imported > 0) invalidateGamesCache();
+    if (imported > 0) {
+      invalidateGamesCache();
+      invalidateLocalPositionCache();
+    }
     if (!body.tagAsOpponent) {
       db.prepare('UPDATE user_profile SET chesscom_username = ? WHERE id = 1').run(username);
       invalidateProfileCache();

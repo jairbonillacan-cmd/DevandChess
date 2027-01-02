@@ -9,6 +9,8 @@ import {
   classifyMove,
   computeMaterialBalance,
   computeMoveAccuracy,
+  computePhaseAccuracy,
+  countPiecesInFen,
   countPiecesOnBoard,
   cpToWinProbability,
   createInitialFsrsState,
@@ -17,7 +19,9 @@ import {
   describeIntervalEs,
   fenToEpd,
   findHangingPieces,
+  formatPgnCommentWithShapes,
   formatSan,
+  type GameReviewReport,
   getLegalDestsMap,
   isBoardTheme,
   isLanguage,
@@ -30,7 +34,9 @@ import {
   normalizeBoardTheme,
   normalizeLanguage,
   normalizePieceSet,
+  type PgnUserShape,
   PIECE_SETS,
+  parsePgnShapes,
   resolveBoardTheme,
   reviewFsrsCard,
   sanToSpanish,
@@ -671,5 +677,145 @@ describe('@escaque/shared', () => {
     const elapsedMs = performance.now() - tStart;
     // Generous ceiling to stay flake-free on busy CI while catching accidental O(N^2) regressions
     expect(elapsedMs).toBeLessThan(500);
+  });
+
+  it('normalizes FEN strings to 4-field EPD and counts pieces without Chess allocations', () => {
+    expect(fenToEpd('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1')).toBe(
+      'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3'
+    );
+    expect(fenToEpd('  rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR   w   KQkq   -   12  34  ')).toBe(
+      'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -'
+    );
+    expect(fenToEpd('4k3/8/8/8/8/8/4P3/4K3 w')).toBe('4k3/8/8/8/8/8/4P3/4K3 w - -');
+    expect(fenToEpd('4k3/8/8/8/8/8/4P3/4K3 b KQ')).toBe('4k3/8/8/8/8/8/4P3/4K3 b KQ -');
+    expect(fenToEpd('   ')).toBe('');
+
+    expect(countPiecesInFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')).toBe(32);
+    expect(countPiecesInFen('8/5k2/3p4/1p1Pp2p/pP2Pp1P/P4P1K/8/8 b - - 99 50')).toBe(14);
+    expect(countPiecesInFen('4k3/8/8/8/8/8/4Q3/4K3 w - - 0 1')).toBe(3);
+    expect(countPiecesInFen('  4k3/4p3/4p3/8/8/4P3/4R3/4K3 w - - 0 1')).toBe(6);
+    expect(countPiecesInFen('')).toBe(0);
+    // Does not count side-to-move or castling flags (e.g. 'b', 'K', 'Q', 'k', 'q') as pieces
+    expect(countPiecesInFen('4k3/8/8/8/8/8/8/4K3 b KQkq - 0 1')).toBe(2);
+  });
+
+  it('parses and formats Lichess/ChessBase PGN [%cal] and [%csl] shapes cleanly with round-trip fidelity', () => {
+    const raw = 'Control del centro [%csl Ge4,Rf7] y ataque directo [%cal Ge2e4,Rd1h5,Bc1g5,Yf3g5]';
+    const parsed = parsePgnShapes(raw);
+    expect(parsed.text).toBe('Control del centro y ataque directo');
+    expect(parsed.shapes).toEqual([
+      { orig: 'e4', brush: 'green' },
+      { orig: 'f7', brush: 'red' },
+      { orig: 'e2', dest: 'e4', brush: 'green' },
+      { orig: 'd1', dest: 'h5', brush: 'red' },
+      { orig: 'c1', dest: 'g5', brush: 'blue' },
+      { orig: 'f3', dest: 'g5', brush: 'yellow' },
+    ]);
+
+    // Round-trip formatting preserves text and all shapes
+    const formatted = formatPgnCommentWithShapes(parsed.text, parsed.shapes);
+    expect(formatted).toBe(
+      'Control del centro y ataque directo [%csl Ge4,Rf7] [%cal Ge2e4,Rd1h5,Bc1g5,Yf3g5]'
+    );
+    expect(parsePgnShapes(formatted)).toEqual(parsed);
+
+    // Empty shapes returns plain trimmed text and strips stale shape tags
+    expect(formatPgnCommentWithShapes('  Buena jugada profiláctica  ', [])).toBe('Buena jugada profiláctica');
+    expect(formatPgnCommentWithShapes('Idea clave [%cal Ge2e4] [%csl Rf7]', [])).toBe('Idea clave');
+    expect(formatPgnCommentWithShapes('   ', [])).toBe('');
+
+    // Shapes without comment text
+    const shapesOnly: PgnUserShape[] = [
+      { orig: 'd5', brush: 'blue' },
+      { orig: 'g1', dest: 'f3', brush: 'green' },
+    ];
+    expect(formatPgnCommentWithShapes('', shapesOnly)).toBe('[%csl Bd5] [%cal Gg1f3]');
+    expect(parsePgnShapes('[%csl Bd5] [%cal Gg1f3]')).toEqual({ text: '', shapes: shapesOnly });
+
+    // Preserves non-shape PGN tags like [%clk ...] / [%eval ...], ignores invalid tokens, deduplicates
+    const mixed = parsePgnShapes(
+      '[%eval +1.4] [%cal Ge2e4,Ge2e4,Xz9z9,Ge4e4] [%csl Rf7,invalid] [%clk 0:03:10]'
+    );
+    expect(mixed.text).toBe('[%eval +1.4] [%clk 0:03:10]');
+    expect(mixed.shapes).toEqual([
+      { orig: 'e2', dest: 'e4', brush: 'green' },
+      { orig: 'e4', brush: 'green' },
+      { orig: 'f7', brush: 'red' },
+    ]);
+
+    // Degenerate arrow (orig === dest) formats as circle [%csl]
+    expect(formatPgnCommentWithShapes('Foco', [{ orig: 'e4', dest: 'e4', brush: 'yellow' }])).toBe(
+      'Foco [%csl Ye4]'
+    );
+  });
+
+  it('computes per-phase accuracy for opening, middlegame, and endgame cleanly', () => {
+    const makeMove = (
+      ply: number,
+      color: 'w' | 'b',
+      accuracy: number,
+      fenBefore: string
+    ): GameReviewReport['moves'][number] => ({
+      ply,
+      moveNumber: Math.ceil(ply / 2),
+      color,
+      uci: 'e2e4',
+      san: 'e4',
+      fenBefore,
+      fenAfter: fenBefore,
+      evalBeforeCp: 20,
+      evalAfterCp: 20,
+      winProbBefore: 52,
+      winProbAfter: 52,
+      cpl: 0,
+      accuracy,
+      classification: 'best',
+      isCritical: false,
+    });
+
+    const fullBoardFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'; // 32 pieces
+    const middleBoardFen = 'r2q1rk1/ppp2ppp/2n1bn2/3p4/3P4/2NBPN2/PPP2PPP/R2Q1RK1 w - - 0 12'; // 26 pieces
+    const endgame12Fen = '4k3/ppp2p2/8/8/8/8/PPP2P2/4K3 w - - 0 25'; // 10 pieces (<= 12)
+
+    const moves: GameReviewReport['moves'] = [
+      // Opening (ply <= 20)
+      makeMove(1, 'w', 100, fullBoardFen),
+      makeMove(2, 'b', 90, fullBoardFen),
+      makeMove(19, 'w', 80, fullBoardFen),
+      makeMove(20, 'b', 70, fullBoardFen),
+      // Middlegame (ply 21..60 with > 12 pieces)
+      makeMove(21, 'w', 95, middleBoardFen),
+      makeMove(22, 'b', 60, middleBoardFen),
+      makeMove(40, 'b', 80, middleBoardFen),
+      // Endgame via <= 12 pieces at ply 45
+      makeMove(45, 'w', 88, endgame12Fen),
+      // Endgame via ply > 60 even with > 12 pieces
+      makeMove(61, 'w', 72, middleBoardFen),
+      makeMove(62, 'b', 92.4, middleBoardFen),
+    ];
+
+    expect(computePhaseAccuracy(moves, 'w')).toEqual({
+      opening: 90,
+      middlegame: 95,
+      endgame: 80,
+    });
+    expect(computePhaseAccuracy(moves, 'b')).toEqual({
+      opening: 80,
+      middlegame: 70,
+      endgame: 92.4,
+    });
+
+    // Short game (no middlegame or endgame moves) returns null for empty phases
+    const shortMoves = [makeMove(1, 'w', 96.4, fullBoardFen), makeMove(2, 'b', 84.2, fullBoardFen)];
+    expect(computePhaseAccuracy(shortMoves, 'w')).toEqual({
+      opening: 96.4,
+      middlegame: null,
+      endgame: null,
+    });
+    expect(computePhaseAccuracy([], 'b')).toEqual({
+      opening: null,
+      middlegame: null,
+      endgame: null,
+    });
   });
 });

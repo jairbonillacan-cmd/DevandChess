@@ -4,7 +4,7 @@ import type { Api } from 'chessground/api';
 import type { Config } from 'chessground/config';
 import type { DrawShape } from 'chessground/draw';
 import type { Key } from 'chessground/types';
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js';
 import { resolvePieceVisual } from '../../lib/boardAppearanceCss';
 import { normalizeBoardTheme, normalizePieceSet } from '../../lib/boardPrefs';
 import { computeLegalDests, getCachedPositionInfo, isPromotionMoveCached } from '../../lib/chessCache';
@@ -12,6 +12,13 @@ import { lang, tr } from '../../lib/i18n';
 import { boardPrefs } from '../../store/appStore';
 
 export type BoardBrush = 'green' | 'purple' | 'blue' | 'yellow' | 'red';
+export type BoardUserBrush = 'green' | 'red' | 'blue' | 'yellow';
+
+export interface BoardUserShape {
+  orig: string;
+  dest?: string;
+  brush: BoardUserBrush;
+}
 
 export interface BoardArrow {
   from: string;
@@ -32,6 +39,13 @@ export interface ChessboardSolidProps {
   lastMove?: [string, string] | null;
   arrows?: BoardArrow[];
   highlightedSquares?: BoardHighlight[];
+  userShapes?: readonly BoardUserShape[];
+  onUserShapesChange?: (shapes: BoardUserShape[]) => void;
+  enableUserDraw?: boolean;
+  premovable?: boolean;
+  onPremoveSet?: (from: string, to: string) => void;
+  onPremoveCancel?: () => void;
+  premoveClearTick?: number;
   coordinates?: boolean;
   blindfold?: boolean;
   onMove?: (from: string, to: string, promotion?: string) => void;
@@ -73,6 +87,7 @@ const START_PLACEMENT = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
 interface PosSnapshot {
   fen: string;
   interactive: boolean;
+  premovable: boolean;
   showDests: boolean;
   movableColor: 'white' | 'black' | 'both' | undefined;
   lastMoveFrom: string;
@@ -85,6 +100,56 @@ interface VisualSnapshot {
   coordinates: boolean;
   animMs: number;
   showLastMove: boolean;
+}
+
+function isBoardUserBrush(brush: string | undefined): brush is BoardUserBrush {
+  return brush === 'green' || brush === 'red' || brush === 'blue' || brush === 'yellow';
+}
+
+function toCgUserShapes(shapes: readonly BoardUserShape[] | undefined): DrawShape[] {
+  if (!shapes || shapes.length === 0) return [];
+  const out: DrawShape[] = [];
+  for (let i = 0; i < shapes.length; i++) {
+    const s = shapes[i];
+    if (!s?.orig) continue;
+    const brush: BoardUserBrush = isBoardUserBrush(s.brush) ? s.brush : 'green';
+    if (s.dest && s.dest !== s.orig) {
+      out.push({ orig: s.orig as Key, dest: s.dest as Key, brush });
+    } else {
+      out.push({ orig: s.orig as Key, brush });
+    }
+  }
+  return out;
+}
+
+function fromCgUserShapes(shapes: readonly DrawShape[]): BoardUserShape[] {
+  if (shapes.length === 0) return [];
+  const out: BoardUserShape[] = [];
+  for (let i = 0; i < shapes.length; i++) {
+    const s = shapes[i];
+    if (!s?.orig) continue;
+    const brush: BoardUserBrush = isBoardUserBrush(s.brush) ? s.brush : 'green';
+    if (s.dest && s.dest !== s.orig) {
+      out.push({ orig: s.orig, dest: s.dest, brush });
+    } else {
+      out.push({ orig: s.orig, brush });
+    }
+  }
+  return out;
+}
+
+function buildUserShapesSignature(
+  shapes: readonly { orig: string; dest?: string; brush?: string }[] | undefined
+): string {
+  if (!shapes || shapes.length === 0) return '';
+  let sig = '';
+  for (let i = 0; i < shapes.length; i++) {
+    const s = shapes[i];
+    const dest = s.dest && s.dest !== s.orig ? s.dest : '';
+    const brush = isBoardUserBrush(s.brush) ? s.brush : 'green';
+    sig += `U:${s.orig}>${dest}:${brush};`;
+  }
+  return sig;
 }
 
 function buildShapesSignature(arrows: readonly BoardArrow[], highlights: readonly BoardHighlight[]): string {
@@ -125,6 +190,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
   let cgApi: Api | null = null;
   let canEverInteractFlag = false;
   let latestShapes: DrawShape[] = [];
+  let latestUserShapes: DrawShape[] = [];
   let boundsReady = false;
   let lastWidth = 0;
   let lastHeight = 0;
@@ -134,6 +200,10 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
   let prevPos: PosSnapshot | null = null;
   let prevVisual: VisualSnapshot | null = null;
   let prevShapesSig = '';
+  let prevUserShapesSig = '';
+  let prevUserDrawEnabled: boolean | null = null;
+  let hasInitPremoveClearTick = false;
+  let prevPremoveClearTick: number | undefined;
 
   const [pendingPromo, setPendingPromo] = createSignal<{
     from: string;
@@ -156,6 +226,20 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
   const orientation = () => props.orientation ?? 'white';
   const movableColor = () => (props.movableColor === undefined ? 'both' : props.movableColor);
   const maxWidth = () => props.maxWidth ?? 580;
+
+  const isPremoveActiveFor = (
+    turnColor: 'white' | 'black',
+    rawMovColor: 'white' | 'black' | 'both' | null
+  ): boolean =>
+    Boolean(props.premovable) &&
+    (rawMovColor === 'white' || rawMovColor === 'black') &&
+    turnColor !== rawMovColor;
+
+  const computeManipulable = (): boolean => {
+    if (isInteractive() || props.onSquareClick) return true;
+    const rawMov = movableColor();
+    return isPremoveActiveFor(getCachedPositionInfo(props.fen).turnColor, rawMov);
+  };
 
   const syncManipulableClass = (manipulable: boolean) => {
     const wrap = containerEl?.classList.contains('cg-wrap')
@@ -191,6 +275,9 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       if (api.state.drawable.autoShapes.length > 0) {
         api.setAutoShapes([]);
       }
+      if (api.state.drawable.shapes.length > 0) {
+        api.setShapes([]);
+      }
       if (retriesLeft > 0) {
         cancelAnimationFrame(drawSyncRafId);
         drawSyncRafId = requestAnimationFrame(() => syncBoundsAndShapes(retriesLeft - 1));
@@ -204,10 +291,13 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       lastWidth = measured.w;
       lastHeight = measured.h;
       api.redrawAll();
-      syncManipulableClass(isInteractive() || Boolean(props.onSquareClick));
+      syncManipulableClass(computeManipulable());
       boundsReady = true;
       if (latestShapes.length > 0) {
         api.setAutoShapes(latestShapes);
+      }
+      if (latestUserShapes.length > 0) {
+        api.setShapes(latestUserShapes);
       }
       return;
     }
@@ -233,6 +323,9 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     if (latestShapes.length > 0 && api.state.drawable.autoShapes.length === 0) {
       api.setAutoShapes(latestShapes);
     }
+    if (latestUserShapes.length > 0 && api.state.drawable.shapes.length === 0) {
+      api.setShapes(latestUserShapes);
+    }
   };
 
   const restoreBoardPosition = () => {
@@ -241,23 +334,38 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     const fen = props.fen;
     const interactive = isInteractive();
     const showDests = activeShowDests();
-    const movColor = interactive ? (movableColor() ?? undefined) : undefined;
-    const last = props.lastMove ?? null;
-    const manipulable = interactive || Boolean(props.onSquareClick);
+    const rawMovColor = movableColor();
     const info = getCachedPositionInfo(fen);
+    const canPremoveNow = isPremoveActiveFor(info.turnColor, rawMovColor);
+    const canDrag = interactive || canPremoveNow;
+    const effectiveMovColor: 'white' | 'black' | 'both' | undefined = interactive
+      ? (rawMovColor ?? undefined)
+      : canPremoveNow && (rawMovColor === 'white' || rawMovColor === 'black')
+        ? rawMovColor
+        : undefined;
+    const last = props.lastMove ?? null;
+    const manipulable = canDrag || Boolean(props.onSquareClick);
     api.set({
       fen,
       turnColor: info.turnColor,
       check: info.inCheck,
       viewOnly: !canEverInteractFlag,
       lastMove: last ? [last[0] as Key, last[1] as Key] : undefined,
-      draggable: { enabled: interactive, showGhost: true },
+      draggable: { enabled: canDrag, showGhost: true },
       selectable: { enabled: manipulable },
+      drawable: {
+        shapes: boundsReady && measureNonZeroBounds() ? latestUserShapes : [],
+      },
+      premovable: {
+        enabled: canPremoveNow,
+        showDests,
+        castle: true,
+      },
       movable: {
         free: false,
-        color: movColor,
+        color: effectiveMovColor,
         dests: interactive ? computeLegalDests(fen) : new Map(),
-        showDests: interactive && showDests,
+        showDests: canDrag && showDests,
       },
     });
     syncManipulableClass(manipulable);
@@ -297,19 +405,38 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     const initialInfo = getCachedPositionInfo(initialFen);
     const interactive = isInteractive();
     const showDests = activeShowDests();
-    const movColor = interactive ? (movableColor() ?? undefined) : undefined;
+    const rawMovColor = movableColor();
+    const canPremoveNow = isPremoveActiveFor(initialInfo.turnColor, rawMovColor);
+    const canDrag = interactive || canPremoveNow;
+    const effectiveMovColor: 'white' | 'black' | 'both' | undefined = interactive
+      ? (rawMovColor ?? undefined)
+      : canPremoveNow && (rawMovColor === 'white' || rawMovColor === 'black')
+        ? rawMovColor
+        : undefined;
     const last = props.lastMove ?? null;
-    const manipulable = interactive || Boolean(props.onSquareClick);
+    const manipulable = canDrag || Boolean(props.onSquareClick);
     const orient = orientation();
     const coords = activeBoardCoords() !== 'hidden';
     const animMs = activeAnimMs();
     const showLast = activeShowLastMove();
+    const initialUserDrawEnabled = Boolean(props.enableUserDraw);
+    const initialUserShapes = toCgUserShapes(props.userShapes);
+    const initialBounds = measureNonZeroBounds();
 
     // CRITICAL Chessground invariant: `bindBoard`/`bindDocument` (and `toggleOrientation` -> `redrawAll`)
     // skip attaching pointer/drag listeners whenever `state.viewOnly === true`.
-    // Keep `viewOnly: false` permanently on any board that can interact, and gate moves via
-    // `draggable.enabled`, `selectable.enabled`, `movable.color`, `movable.dests`, and `.manipulable`.
-    canEverInteractFlag = interactive || Boolean(props.onMove) || Boolean(props.onSquareClick);
+    // Keep `viewOnly: false` permanently on any board that can interact, draw, or premove, and gate moves via
+    // `draggable.enabled`, `selectable.enabled`, `movable.color`, `movable.dests`, `premovable.enabled`, and `.manipulable`.
+    canEverInteractFlag =
+      interactive ||
+      Boolean(props.premovable) ||
+      Boolean(props.onMove) ||
+      Boolean(props.onSquareClick) ||
+      Boolean(props.enableUserDraw);
+
+    latestUserShapes = initialUserShapes;
+    prevUserShapesSig = buildUserShapesSignature(initialUserShapes);
+    prevUserDrawEnabled = initialUserDrawEnabled;
 
     const api = Chessground(containerEl, {
       fen: initialFen,
@@ -318,15 +445,37 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       turnColor: initialInfo.turnColor,
       check: initialInfo.inCheck,
       viewOnly: !canEverInteractFlag,
+      disableContextMenu: canEverInteractFlag,
       lastMove: last ? [last[0] as Key, last[1] as Key] : undefined,
       highlight: { lastMove: showLast, check: true },
       animation: { enabled: animMs > 0, duration: animMs },
-      draggable: { enabled: interactive, showGhost: true },
+      draggable: { enabled: canDrag, showGhost: true },
       selectable: { enabled: manipulable },
+      premovable: {
+        enabled: canPremoveNow,
+        showDests,
+        castle: true,
+        events: {
+          set: (orig, dest) => {
+            props.onPremoveSet?.(orig, dest);
+          },
+          unset: () => {
+            props.onPremoveCancel?.();
+          },
+        },
+      },
       drawable: {
-        enabled: true,
+        enabled: initialUserDrawEnabled,
         visible: true,
+        eraseOnClick: true,
+        shapes: initialBounds ? initialUserShapes : [],
         autoShapes: [],
+        onChange: (shapes) => {
+          const mapped = fromCgUserShapes(shapes);
+          latestUserShapes = toCgUserShapes(mapped);
+          prevUserShapesSig = buildUserShapesSignature(mapped);
+          props.onUserShapesChange?.(mapped);
+        },
         brushes: {
           green: { key: 'g', color: '#3B9A6E', opacity: 0.88, lineWidth: 9 },
           purple: { key: 'p', color: '#9A6BBE', opacity: 0.88, lineWidth: 9 },
@@ -342,9 +491,9 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       },
       movable: {
         free: false,
-        color: movColor,
+        color: effectiveMovColor,
         dests: interactive ? computeLegalDests(initialFen) : new Map(),
-        showDests: interactive && showDests,
+        showDests: canDrag && showDests,
         events: {
           after: (orig, dest) => {
             const currentFen = props.fen;
@@ -364,8 +513,9 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     prevPos = {
       fen: initialFen,
       interactive,
+      premovable: canPremoveNow,
       showDests,
-      movableColor: movColor,
+      movableColor: effectiveMovColor,
       lastMoveFrom: last?.[0] ?? '',
       lastMoveTo: last?.[1] ?? '',
       manipulable,
@@ -380,7 +530,6 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
 
     syncManipulableClass(manipulable);
 
-    const initialBounds = measureNonZeroBounds();
     if (initialBounds) {
       boundsReady = true;
       lastWidth = initialBounds.w;
@@ -408,6 +557,15 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       scheduleResizeSync(6);
     }
 
+    // Lichess-style right-click cancels a queued premove when user-drawing isn't active
+    const onContextMenu = (e: MouseEvent) => {
+      if (!props.enableUserDraw && props.premovable && cgApi?.state.premovable.current) {
+        e.preventDefault();
+        cgApi.cancelPremove();
+      }
+    };
+    containerEl.addEventListener('contextmenu', onContextMenu);
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (!pendingPromo()) return;
       if (e.key === 'Escape') {
@@ -429,6 +587,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
 
     onCleanup(() => {
       window.removeEventListener('keydown', onKeyDown, true);
+      containerEl?.removeEventListener('contextmenu', onContextMenu);
       hostDialog?.removeEventListener('animationend', onDialogSettled);
       hostDialog?.removeEventListener('transitionend', onDialogSettled);
       cancelAnimationFrame(resizeRafId);
@@ -439,6 +598,11 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       prevPos = null;
       prevVisual = null;
       prevShapesSig = '';
+      latestUserShapes = [];
+      prevUserShapesSig = '';
+      prevUserDrawEnabled = null;
+      hasInitPremoveClearTick = false;
+      prevPremoveClearTick = undefined;
       api.destroy();
       cgApi = null;
     });
@@ -454,7 +618,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     });
   });
 
-  // Effect 1: Position, lastMove & movable gating — strictly diffed so unrelated re-renders skip cg.set()
+  // Effect 1: Position, lastMove, movable & premove gating — strictly diffed so unrelated re-renders skip cg.set()
   createEffect(() => {
     const api = cgApi;
     if (!api) return;
@@ -462,26 +626,52 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     const fen = props.fen;
     const interactive = isInteractive();
     const showDests = activeShowDests();
-    const movColor = interactive ? (movableColor() ?? undefined) : undefined;
+    const rawMovColor = movableColor();
+    const info = getCachedPositionInfo(fen);
+    const canPremoveNow = isPremoveActiveFor(info.turnColor, rawMovColor);
+    const canDrag = interactive || canPremoveNow;
+    const effectiveMovColor: 'white' | 'black' | 'both' | undefined = interactive
+      ? (rawMovColor ?? undefined)
+      : canPremoveNow && (rawMovColor === 'white' || rawMovColor === 'black')
+        ? rawMovColor
+        : undefined;
     const last = props.lastMove ?? null;
     const lastFrom = last?.[0] ?? '';
     const lastTo = last?.[1] ?? '';
-    const manipulable = interactive || Boolean(props.onSquareClick);
+    const manipulable = canDrag || Boolean(props.onSquareClick);
 
     const prev = prevPos;
     const fenChanged = !prev || prev.fen !== fen;
     const interactiveChanged = !prev || prev.interactive !== interactive;
+    const premovableChanged = !prev || prev.premovable !== canPremoveNow;
+    const showDestsChanged = !prev || prev.showDests !== showDests;
+    const canDragChanged = !prev || (prev.interactive || prev.premovable) !== canDrag;
     const manipulableChanged = !prev || prev.manipulable !== manipulable;
     const lastMoveChanged = !prev || prev.lastMoveFrom !== lastFrom || prev.lastMoveTo !== lastTo;
     const movableChanged =
       fenChanged ||
       interactiveChanged ||
+      premovableChanged ||
       !prev ||
-      prev.movableColor !== movColor ||
-      prev.showDests !== showDests;
+      prev.movableColor !== effectiveMovColor ||
+      showDestsChanged;
 
-    if (!fenChanged && !interactiveChanged && !manipulableChanged && !lastMoveChanged && !movableChanged) {
+    if (
+      !fenChanged &&
+      !interactiveChanged &&
+      !premovableChanged &&
+      !manipulableChanged &&
+      !lastMoveChanged &&
+      !movableChanged
+    ) {
       return;
+    }
+
+    // Silently clear stale visual premove squares when position changes or premove window closes
+    // (avoids firing async `unset` that could race with caller's queued-premove execution timer).
+    if ((fenChanged || !canPremoveNow) && api.state.premovable.current) {
+      api.state.premovable.current = undefined;
+      api.state.premovable.dests = undefined;
     }
 
     const patch: Config = {
@@ -490,7 +680,6 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
 
     if (fenChanged) {
       if (pendingPromo()) setPendingPromo(null);
-      const info = getCachedPositionInfo(fen);
       patch.fen = fen;
       patch.turnColor = info.turnColor;
       patch.check = info.inCheck;
@@ -500,38 +689,59 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       patch.lastMove = last ? [last[0] as Key, last[1] as Key] : undefined;
     }
 
-    if (interactiveChanged) {
-      patch.draggable = { enabled: interactive, showGhost: true };
+    if (canDragChanged) {
+      patch.draggable = { enabled: canDrag, showGhost: true };
     }
 
     if (manipulableChanged) {
       patch.selectable = { enabled: manipulable };
     }
 
-    if (movableChanged) {
-      patch.movable = {
-        free: false,
-        color: movColor,
-        dests: interactive ? computeLegalDests(fen) : new Map(),
-        showDests: interactive && showDests,
+    if (premovableChanged || showDestsChanged) {
+      patch.premovable = {
+        enabled: canPremoveNow,
+        showDests,
+        castle: true,
       };
     }
 
-    if (!measureNonZeroBounds()) {
-      patch.drawable = { autoShapes: [] };
+    if (movableChanged) {
+      patch.movable = {
+        free: false,
+        color: effectiveMovColor,
+        dests: interactive ? computeLegalDests(fen) : new Map(),
+        showDests: canDrag && showDests,
+      };
+    }
+
+    const hasValidBounds = Boolean(measureNonZeroBounds());
+    if (!hasValidBounds) {
+      patch.drawable = { autoShapes: [], shapes: [] };
+    } else if (fenChanged && boundsReady) {
+      const incomingUserShapes = untrack(() => props.userShapes);
+      if (incomingUserShapes !== undefined) {
+        const cgShapes = toCgUserShapes(incomingUserShapes);
+        latestUserShapes = cgShapes;
+        prevUserShapesSig = buildUserShapesSignature(incomingUserShapes);
+        patch.drawable = { shapes: cgShapes };
+      }
     }
 
     prevPos = {
       fen,
       interactive,
+      premovable: canPremoveNow,
       showDests,
-      movableColor: movColor,
+      movableColor: effectiveMovColor,
       lastMoveFrom: lastFrom,
       lastMoveTo: lastTo,
       manipulable,
     };
 
     api.set(patch);
+    if (fenChanged && patch.drawable?.shapes) {
+      api.state.dom.redraw();
+    }
     if (manipulableChanged) {
       syncManipulableClass(manipulable);
     }
@@ -575,7 +785,7 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
       api.redrawAll();
     }
     if (orientChanged || coordsChanged) {
-      syncManipulableClass(isInteractive() || Boolean(props.onSquareClick));
+      syncManipulableClass(computeManipulable());
     }
   });
 
@@ -615,6 +825,74 @@ export function ChessboardSolid(props: ChessboardSolidProps) {
     } else {
       cancelAnimationFrame(drawSyncRafId);
       drawSyncRafId = requestAnimationFrame(() => syncBoundsAndShapes(24));
+    }
+  });
+
+  // Effect 4: User-drawn right-click arrows & square circles — synced independently of autoShapes
+  createEffect(() => {
+    const api = cgApi;
+    if (!api) return;
+
+    const drawEnabled = Boolean(props.enableUserDraw);
+    // Depend on props.fen so user shapes are re-applied after Effect 1's cg.set({ fen }) clears drawable.shapes
+    const _fen = props.fen;
+    void _fen;
+    const incoming = props.userShapes;
+
+    if (drawEnabled !== prevUserDrawEnabled) {
+      prevUserDrawEnabled = drawEnabled;
+      api.set({
+        drawable: {
+          enabled: drawEnabled,
+          visible: true,
+          eraseOnClick: true,
+        },
+      });
+    }
+
+    // Uncontrolled mode: when caller omits userShapes, let Chessground manage user drawings directly
+    if (incoming === undefined) return;
+
+    const sig = buildUserShapesSignature(incoming);
+    const currentCgSig = buildUserShapesSignature(api.state.drawable.shapes);
+    if (sig === prevUserShapesSig && sig === currentCgSig) {
+      return;
+    }
+
+    prevUserShapesSig = sig;
+    const cgShapes = toCgUserShapes(incoming);
+    latestUserShapes = cgShapes;
+
+    if (cgShapes.length === 0) {
+      if (api.state.drawable.shapes.length > 0) {
+        api.setShapes([]);
+      }
+      return;
+    }
+
+    if (boundsReady && measureNonZeroBounds()) {
+      api.setShapes(cgShapes);
+    } else {
+      cancelAnimationFrame(drawSyncRafId);
+      drawSyncRafId = requestAnimationFrame(() => syncBoundsAndShapes(24));
+    }
+  });
+
+  // Effect 5: Explicit premove cancel trigger via incrementing premoveClearTick
+  createEffect(() => {
+    const tick = props.premoveClearTick;
+    const api = cgApi;
+    if (!api) return;
+    if (!hasInitPremoveClearTick) {
+      hasInitPremoveClearTick = true;
+      prevPremoveClearTick = tick;
+      return;
+    }
+    if (tick !== undefined && tick !== prevPremoveClearTick) {
+      prevPremoveClearTick = tick;
+      api.cancelPremove();
+    } else {
+      prevPremoveClearTick = tick;
     }
   });
 

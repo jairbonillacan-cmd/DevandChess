@@ -4,11 +4,11 @@ import type {
   BroadcastRoundResponse,
   BroadcastSummary,
 } from '@escaque/shared';
-import { Info, Microscope, Radio, RefreshCw, Search, Trophy, X } from 'lucide-solid';
+import { Info, Microscope, Radio, RefreshCw, Search, Swords, Trophy, X } from 'lucide-solid';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { apiRequest, isAbortError } from '../../lib/api';
 import { tr } from '../../lib/i18n';
-import { openInAnalysis, showToast } from '../../store/appStore';
+import { openInAnalysis, openInPlay, showToast } from '../../store/appStore';
 import { ChessboardSolid } from '../board/ChessboardSolid';
 import {
   DuAsyncButton,
@@ -194,6 +194,16 @@ export function LiveBroadcastsSection() {
     );
   };
 
+  const playGameFromHere = (g: BroadcastGame) => {
+    const targetFen = g.lastFen || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const turnColor: 'white' | 'black' = targetFen.split(' ')[1] === 'b' ? 'black' : 'white';
+    openInPlay({
+      fen: targetFen,
+      color: turnColor,
+      title: `${g.white} - ${g.black}`,
+    });
+  };
+
   const allBroadcasts = createMemo(() => listData()?.broadcasts ?? []);
   const liveBroadcastsCount = createMemo(() => allBroadcasts().filter((b) => b.ongoing).length);
   const games = createMemo(() => roundData()?.games ?? []);
@@ -373,7 +383,7 @@ export function LiveBroadcastsSection() {
                   searchInputEl?.focus();
                 }}
                 aria-label={tr('Clear search filter', 'Limpiar filtro de búsqueda')}
-                class="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-[5px] border-0 bg-transparent text-[var(--text-muted)] cursor-pointer transition-colors duration-150 [@media(hover:hover)]:hover:bg-[var(--bg-hover)] [@media(hover:hover)]:hover:text-[var(--text-primary)]"
+                class="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-[5px] border-0 bg-transparent text-[var(--text-muted)] cursor-pointer transition-colors duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[var(--bg-hover)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)]"
               >
                 <X class="h-3 w-3" aria-hidden="true" />
               </button>
@@ -563,7 +573,7 @@ export function LiveBroadcastsSection() {
                               loading
                               variant="list"
                               rows={6}
-                              ariaLabel={tr('Loading round boards…', 'Descargando mesas de la ronda…')}
+                              ariaLabel={tr('Loading round boards…', 'Cargando mesas de la ronda…')}
                             />
                           </div>
                         </div>
@@ -684,15 +694,34 @@ export function LiveBroadcastsSection() {
                                       </Show>
                                     </div>
 
-                                    <button
-                                      type="button"
-                                      onClick={() => openGameInAnalysisTab(pg())}
-                                      class="style-7 slim rounded primary-container on-primary-container-text full-width justify-center anim-ripple"
-                                      style={{ 'min-block-size': '34px' }}
-                                    >
-                                      <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                                      <span>{tr('Analyze in new tab', 'Analizar en pestaña')}</span>
-                                    </button>
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => openGameInAnalysisTab(pg())}
+                                        class="style-7 slim rounded primary-container on-primary-container-text flex-1 justify-center anim-ripple whitespace-nowrap"
+                                        style={{ 'min-block-size': '34px', padding: '0 10px' }}
+                                      >
+                                        <Microscope class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                        <span>{tr('Analyze in new tab', 'Analizar en pestaña')}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => playGameFromHere(pg())}
+                                        class="dc-tool-btn dc-tool-btn--tonal shrink-0 justify-center whitespace-nowrap"
+                                        style={{
+                                          'min-block-size': '34px',
+                                          'border-radius': '999px',
+                                          padding: '0 12px',
+                                        }}
+                                        title={tr(
+                                          'Play out this live position vs Maia-3 or Stockfish 19',
+                                          'Juega esta posición en vivo contra Maia-3 o Stockfish 19'
+                                        )}
+                                      >
+                                        <Swords class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                        <span>{tr('Play from here', 'Jugar desde aquí')}</span>
+                                      </button>
+                                    </div>
                                   </div>
                                 );
                               }}
@@ -731,14 +760,14 @@ export function LiveBroadcastsSection() {
 
                                   return (
                                     <div
-                                      class="dc-row-card dc-cv-item group relative flex items-center gap-2 transition-[background-color,border-color,box-shadow,transform] duration-150 [@media(hover:hover)]:hover:-translate-y-[1px] active:scale-[0.99] motion-reduce:transform-none"
+                                      class="dc-row-card dc-cv-item group relative flex items-center gap-2 transition-[background-color,border-color,box-shadow,transform] duration-150 [@media(hover:hover)_and_(pointer:fine)]:hover:-translate-y-[1px] motion-reduce:transform-none"
                                       data-active={active() ? 'true' : 'false'}
                                     >
                                       <button
                                         type="button"
                                         onClick={() => setPreviewGame(g)}
                                         onDblClick={() => openGameInAnalysisTab(g)}
-                                        class="min-w-0 flex-1 space-y-1 text-left cursor-pointer"
+                                        class="min-w-0 flex-1 space-y-1 text-left cursor-pointer rounded-[6px] focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] focus-visible:outline-offset-2"
                                         style={{ border: 'none', background: 'transparent', padding: 0 }}
                                         aria-pressed={active() ? 'true' : 'false'}
                                       >
@@ -802,19 +831,34 @@ export function LiveBroadcastsSection() {
                                         </div>
                                       </button>
 
-                                      <DuTooltip text={tr('Analyze in new tab', 'Analizar en pestaña')}>
-                                        {(hintId) => (
-                                          <button
-                                            type="button"
-                                            {...({ interestfor: hintId } as Record<string, string>)}
-                                            onClick={() => openGameInAnalysisTab(g)}
-                                            class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0 opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity duration-150"
-                                            aria-label={`${tr('Analyze in new tab', 'Analizar en pestaña')}: ${g.white} vs ${g.black}`}
-                                          >
-                                            <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                                          </button>
-                                        )}
-                                      </DuTooltip>
+                                      <div class="flex items-center gap-1 shrink-0 opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150">
+                                        <DuTooltip text={tr('Play from here', 'Jugar desde aquí')}>
+                                          {(hintId) => (
+                                            <button
+                                              type="button"
+                                              {...({ interestfor: hintId } as Record<string, string>)}
+                                              onClick={() => playGameFromHere(g)}
+                                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
+                                              aria-label={`${tr('Play from here', 'Jugar desde aquí')}: ${g.white} vs ${g.black}`}
+                                            >
+                                              <Swords class="h-3.5 w-3.5" aria-hidden="true" />
+                                            </button>
+                                          )}
+                                        </DuTooltip>
+                                        <DuTooltip text={tr('Analyze in new tab', 'Analizar en pestaña')}>
+                                          {(hintId) => (
+                                            <button
+                                              type="button"
+                                              {...({ interestfor: hintId } as Record<string, string>)}
+                                              onClick={() => openGameInAnalysisTab(g)}
+                                              class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon shrink-0"
+                                              aria-label={`${tr('Analyze in new tab', 'Analizar en pestaña')}: ${g.white} vs ${g.black}`}
+                                            >
+                                              <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                                            </button>
+                                          )}
+                                        </DuTooltip>
+                                      </div>
                                     </div>
                                   );
                                 }}

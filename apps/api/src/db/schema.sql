@@ -200,6 +200,15 @@ CREATE INDEX IF NOT EXISTS idx_games_date_created ON games(date DESC, created_at
 CREATE INDEX IF NOT EXISTS idx_games_source_date_created ON games(source, date DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_games_eco ON games(eco COLLATE NOCASE);
 
+CREATE TABLE IF NOT EXISTS game_positions (
+  game_id TEXT NOT NULL,
+  epd TEXT NOT NULL,
+  ply INTEGER NOT NULL,
+  move_san TEXT NOT NULL,
+  PRIMARY KEY (game_id, ply)
+);
+CREATE INDEX IF NOT EXISTS idx_game_positions_epd ON game_positions(epd);
+
 -- 10. Estudios personales por capítulos
 CREATE TABLE IF NOT EXISTS studies (
   id TEXT PRIMARY KEY,

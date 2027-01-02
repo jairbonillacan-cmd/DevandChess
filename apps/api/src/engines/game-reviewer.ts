@@ -1,4 +1,5 @@
 import {
+  computePhaseAccuracy,
   fenToEpd,
   type GameReviewReport,
   type MoveClassification,
@@ -111,6 +112,8 @@ export async function reviewPgnGame(
       accuracyBlack: 100,
       acplWhite: 0,
       acplBlack: 0,
+      phaseAccuracyWhite: computePhaseAccuracy([], 'w'),
+      phaseAccuracyBlack: computePhaseAccuracy([], 'b'),
       summaryWhite: emptySummary(),
       summaryBlack: emptySummary(),
       moves: [],
@@ -410,6 +413,8 @@ export async function reviewPgnGame(
     accuracyBlack: blackAccCount > 0 ? Number((blackAccSum / blackAccCount).toFixed(1)) : 100,
     acplWhite: whiteAccCount > 0 ? Math.round(whiteCplSum / whiteAccCount) : 0,
     acplBlack: blackAccCount > 0 ? Math.round(blackCplSum / blackAccCount) : 0,
+    phaseAccuracyWhite: computePhaseAccuracy(moves, 'w'),
+    phaseAccuracyBlack: computePhaseAccuracy(moves, 'b'),
     summaryWhite,
     summaryBlack,
     moves,

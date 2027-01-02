@@ -17,6 +17,7 @@ import {
   Microscope,
   RotateCcw,
   Shield,
+  Swords,
   Table2,
   XCircle,
 } from 'lucide-solid';
@@ -40,7 +41,7 @@ import {
 import { api, apiRequest, isAbortError } from '../../lib/api';
 import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
-import { boardPrefs, openInAnalysis, profile, showToast } from '../../store/appStore';
+import { boardPrefs, openInAnalysis, openInPlay, profile, showToast } from '../../store/appStore';
 
 const TOTAL_LAB_POSITIONS = 32;
 const DRAW_FORTRESS_TARGET_MOVES = 18;
@@ -410,6 +411,25 @@ export function EndgamesModule() {
     }
   };
 
+  const openSelectedInPlay = () => {
+    const cur = selected();
+    if (!cur) return;
+    openInPlay({
+      fen: fen() || cur.fen,
+      color: cur.playerColor,
+      title: cur.title,
+    });
+  };
+
+  const openSelectedInAnalysis = () => {
+    const cur = selected();
+    if (!cur) return;
+    openInAnalysis({
+      fen: fen() || cur.fen,
+      title: cur.title,
+    });
+  };
+
   onMount(() => {
     const keyAc = new AbortController();
     window.addEventListener(
@@ -445,6 +465,16 @@ export function EndgamesModule() {
           if (selected()) {
             e.preventDefault();
             revealNextHint();
+          }
+        } else if (key === 'p') {
+          if (selected()) {
+            e.preventDefault();
+            openSelectedInPlay();
+          }
+        } else if (key === 'a') {
+          if (selected()) {
+            e.preventDefault();
+            openSelectedInAnalysis();
           }
         } else if (key === 's' && piecesNow() <= 7 && !loadingSyzygy()) {
           e.preventDefault();
@@ -865,7 +895,7 @@ export function EndgamesModule() {
             </DuSkeletonReveal>
 
             <div class="content-box surface-container-low w-full" style={{ padding: '8px 10px', gap: '8px' }}>
-              {/* Primary Ergonomics Row: Reset / Next / Copy FEN / Open in Analyze */}
+              {/* Primary Ergonomics Row: Reset / Next / Copy FEN */}
               <div class="flex flex-wrap items-center justify-between gap-1.5">
                 <div class="flex items-center gap-1.5">
                   <button
@@ -874,17 +904,20 @@ export function EndgamesModule() {
                       const cur = selected();
                       if (cur) selectLesson(cur, true);
                     }}
+                    aria-keyshortcuts="r"
                     title={tr('Reset position (R)', 'Reiniciar posición (R)')}
                     class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
                   >
                     <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{tr('Reset', 'Reiniciar')}</span>
+                    <kbd class="dc-kbd hidden sm:inline-flex">R</kbd>
                   </button>
 
                   <button
                     type="button"
                     disabled={!activeFilteredMeta().next}
                     onClick={goNextLesson}
+                    aria-keyshortcuts="n"
                     title={tr('Next endgame (N)', 'Siguiente final (N)')}
                     class={
                       outcomeTone() === 'good'
@@ -899,33 +932,47 @@ export function EndgamesModule() {
                   >
                     <span>{tr('Next', 'Siguiente')}</span>
                     <ArrowRight class="h-3.5 w-3.5" aria-hidden="true" />
+                    <kbd class="dc-kbd hidden sm:inline-flex">N</kbd>
                   </button>
                 </div>
 
-                <div class="flex items-center gap-1.5">
-                  <DuIconSwapButton
-                    icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
-                    iconOnly
-                    title={tr('Copy FEN', 'Copiar FEN')}
-                    ariaLabel={tr('Copy endgame FEN', 'Copiar FEN del final')}
-                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon dc-tool-btn--tonal"
-                    onClick={copyFen}
-                  />
+                <DuIconSwapButton
+                  icon={() => <Copy class="h-3.5 w-3.5" aria-hidden="true" />}
+                  iconOnly
+                  title={tr('Copy FEN', 'Copiar FEN')}
+                  ariaLabel={tr('Copy endgame FEN', 'Copiar FEN del final')}
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--icon dc-tool-btn--tonal"
+                  onClick={copyFen}
+                />
+              </div>
 
-                  <button
-                    type="button"
-                    disabled={!selected()}
-                    onClick={() => {
-                      const cur = selected();
-                      if (cur) openInAnalysis({ fen: fen(), title: cur.title });
-                    }}
-                    class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
-                  >
-                    <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span class="hidden sm:inline">{tr('Open in Analyze', 'Abrir en Análisis')}</span>
-                    <span class="sm:hidden">{tr('Analyze', 'Analizar')}</span>
-                  </button>
-                </div>
+              {/* Zero-Friction Study Loop Row: 1-click Play vs Engine & Open in Analyze */}
+              <div class="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={!selected()}
+                  onClick={openSelectedInPlay}
+                  aria-keyshortcuts="p"
+                  title={tr('Play vs Engine (P)', 'Jugar vs Motor (P)')}
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal w-full justify-center"
+                >
+                  <Swords class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span class="truncate">{tr('Play vs Engine', 'Jugar vs Motor')}</span>
+                  <kbd class="dc-kbd hidden sm:inline-flex">P</kbd>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!selected()}
+                  onClick={openSelectedInAnalysis}
+                  aria-keyshortcuts="a"
+                  title={tr('Open in Analyze (A)', 'Abrir en Analizar (A)')}
+                  class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal w-full justify-center"
+                >
+                  <Microscope class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span class="truncate">{tr('Open in Analyze', 'Abrir en Analizar')}</span>
+                  <kbd class="dc-kbd hidden sm:inline-flex">A</kbd>
+                </button>
               </div>
 
               {/* Sparring Strength Row */}
@@ -1355,6 +1402,7 @@ export function EndgamesModule() {
                               <button
                                 type="button"
                                 onClick={revealNextHint}
+                                aria-keyshortcuts="h"
                                 title={tr('Reveal next hint (H)', 'Mostrar siguiente pista (H)')}
                                 class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
                               >
@@ -1364,6 +1412,7 @@ export function EndgamesModule() {
                                     ? tr('Show hint 1', 'Ver pista 1')
                                     : `${tr('Next hint', 'Siguiente pista')} (${hintIdx() + 2}/${lesson().hints.length})`}
                                 </span>
+                                <kbd class="dc-kbd hidden sm:inline-flex">H</kbd>
                               </button>
                             </Show>
                           </div>

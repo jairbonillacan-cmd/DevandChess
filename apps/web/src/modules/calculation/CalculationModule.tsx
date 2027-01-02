@@ -13,10 +13,12 @@ import {
   FlipVertical2,
   Grid2x2,
   Lightbulb,
+  Microscope,
   Play,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  Swords,
   Target,
   Trophy,
   X,
@@ -46,7 +48,7 @@ import { api, apiRequest, isAbortError } from '../../lib/api';
 import { isReducedMotionPreferred, loadDevandUiLazy } from '../../lib/devandRuntime';
 import { lang, tr } from '../../lib/i18n';
 import { playChessSound } from '../../lib/sound';
-import { boardPrefs, profile, showToast } from '../../store/appStore';
+import { boardPrefs, openInAnalysis, openInPlay, profile, showToast } from '../../store/appStore';
 
 type DrillTab = 'coordinates' | 'colors' | 'hanging' | 'candidates';
 
@@ -755,6 +757,40 @@ export function CalculationModule() {
     }
   };
 
+  const openHangingInPlay = () => {
+    const fen = scanFen();
+    const turnColor = fen.split(' ')[1] === 'b' ? 'black' : 'white';
+    openInPlay({
+      fen,
+      color: turnColor,
+      title: tr('Loose Pieces Position', 'Posición de piezas sueltas'),
+    });
+  };
+
+  const openHangingInAnalysis = () => {
+    openInAnalysis({
+      fen: scanFen(),
+      title: tr('Loose Pieces Position', 'Posición de piezas sueltas'),
+    });
+  };
+
+  const openCandInPlay = () => {
+    const fen = candFen();
+    const turnColor = fen.split(' ')[1] === 'b' ? 'black' : 'white';
+    openInPlay({
+      fen,
+      color: turnColor,
+      title: tr('Candidate Moves Position', 'Posición de jugadas candidatas'),
+    });
+  };
+
+  const openCandInAnalysis = () => {
+    openInAnalysis({
+      fen: candFen(),
+      title: tr('Candidate Moves Position', 'Posición de jugadas candidatas'),
+    });
+  };
+
   const handleTabChange = (nextTab: DrillTab) => {
     if (tab() === 'coordinates' && nextTab !== 'coordinates' && coordActive()) {
       stopCoordRound();
@@ -838,6 +874,12 @@ export function CalculationModule() {
         } else if (lower === 'f') {
           e.preventDefault();
           setHangingOrient((o) => (o === 'white' ? 'black' : 'white'));
+        } else if (lower === 'p') {
+          e.preventDefault();
+          openHangingInPlay();
+        } else if (lower === 'a') {
+          e.preventDefault();
+          openHangingInAnalysis();
         }
         return;
       }
@@ -849,6 +891,12 @@ export function CalculationModule() {
         } else if (lower === 'f') {
           e.preventDefault();
           setCandOrient((o) => (o === 'white' ? 'black' : 'white'));
+        } else if (lower === 'p') {
+          e.preventDefault();
+          openCandInPlay();
+        } else if (lower === 'a') {
+          e.preventDefault();
+          openCandInAnalysis();
         }
       }
     };
@@ -973,9 +1021,15 @@ export function CalculationModule() {
       case 'colors':
         return tr('L / ← Light · D / → Dark · R reset', 'L / ← Clara · D / → Oscura · R reiniciar');
       case 'hanging':
-        return tr('N next · H hint · F flip', 'N siguiente · H pista · F girar');
+        return tr(
+          'N next · H hint · F flip · P play · A analyze',
+          'N sig. · H pista · F girar · P jugar · A analizar'
+        );
       case 'candidates':
-        return tr('Ctrl+Enter evaluate · N next · F flip', 'Ctrl+Enter evaluar · N siguiente · F girar');
+        return tr(
+          'Ctrl+Enter evaluate · N next · P play · A analyze',
+          'Ctrl+Enter evaluar · N sig. · P jugar · A analizar'
+        );
     }
   };
 
@@ -1627,12 +1681,44 @@ export function CalculationModule() {
                 type="button"
                 disabled={scanDone() || loadingHanging()}
                 onClick={revealHangingHint}
+                aria-keyshortcuts="h"
+                title={tr('Hint (H)', 'Pista (H)')}
                 class="dc-tool-btn dc-tool-btn--tonal"
                 style={{ 'block-size': '32px' }}
               >
                 <Lightbulb class="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{tr('Hint', 'Pista')}</span>
                 <kbd class="dc-kbd hidden sm:inline-flex">H</kbd>
+              </button>
+            </div>
+
+            <div
+              class="flex flex-wrap items-center gap-1.5 pt-2.5"
+              style={{ 'border-top': '1px solid var(--border-subtle)' }}
+            >
+              <button
+                type="button"
+                disabled={loadingHanging()}
+                onClick={openHangingInPlay}
+                aria-keyshortcuts="p"
+                title={tr('Play vs Engine (P)', 'Jugar vs Motor (P)')}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+              >
+                <Swords class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tr('Play vs Engine', 'Jugar vs Motor')}</span>
+                <kbd class="dc-kbd hidden sm:inline-flex">P</kbd>
+              </button>
+              <button
+                type="button"
+                disabled={loadingHanging()}
+                onClick={openHangingInAnalysis}
+                aria-keyshortcuts="a"
+                title={tr('Open in Analyze (A)', 'Abrir en Analizar (A)')}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+              >
+                <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
+                <kbd class="dc-kbd hidden sm:inline-flex">A</kbd>
               </button>
             </div>
           </section>
@@ -1732,6 +1818,36 @@ export function CalculationModule() {
                 onAction={loadCandidatePosition}
                 class="style-7 slim rounded surface-container anim-ripple"
               />
+            </div>
+
+            <div
+              class="flex flex-wrap items-center gap-1.5 pt-2.5"
+              style={{ 'border-top': '1px solid var(--border-subtle)' }}
+            >
+              <button
+                type="button"
+                disabled={loadingCandPos()}
+                onClick={openCandInPlay}
+                aria-keyshortcuts="p"
+                title={tr('Play vs Engine (P)', 'Jugar vs Motor (P)')}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+              >
+                <Swords class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tr('Play vs Engine', 'Jugar vs Motor')}</span>
+                <kbd class="dc-kbd hidden sm:inline-flex">P</kbd>
+              </button>
+              <button
+                type="button"
+                disabled={loadingCandPos()}
+                onClick={openCandInAnalysis}
+                aria-keyshortcuts="a"
+                title={tr('Open in Analyze (A)', 'Abrir en Analizar (A)')}
+                class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+              >
+                <Microscope class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{tr('Open in Analyze', 'Abrir en Analizar')}</span>
+                <kbd class="dc-kbd hidden sm:inline-flex">A</kbd>
+              </button>
             </div>
 
             <Show when={candLoading()}>

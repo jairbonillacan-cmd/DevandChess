@@ -1,3 +1,5 @@
+import type { GameReviewReport, PgnShapeBrush, PgnUserShape, PhaseAccuracySummary } from './types.js';
+
 // Compact 0x88 piece encoding: low 3 bits = piece type (1..6), bit 3 (8) = color (0 = white, 8 = black)
 const EMPTY = 0;
 const PAWN = 1;
@@ -1058,25 +1060,251 @@ export function findHangingPieces(fen: string): HangingPieceInfo[] {
 }
 
 export function fenToEpd(fen: string): string {
-  let idx = fen.indexOf(' ');
-  if (idx === -1) return fen;
-  idx = fen.indexOf(' ', idx + 1);
-  if (idx === -1) return fen;
-  idx = fen.indexOf(' ', idx + 1);
-  if (idx === -1) return fen;
-  idx = fen.indexOf(' ', idx + 1);
-  return idx === -1 ? fen : fen.slice(0, idx);
+  if (!fen) return '';
+  const len = fen.length;
+  let pos = 0;
+
+  while (pos < len && isAsciiSpace(fen.charCodeAt(pos))) pos++;
+  if (pos >= len) return '';
+
+  const p0Start = pos;
+  while (pos < len && !isAsciiSpace(fen.charCodeAt(pos))) pos++;
+  const p0End = pos;
+
+  while (pos < len && isAsciiSpace(fen.charCodeAt(pos))) pos++;
+  if (pos >= len) return fen.slice(p0Start, p0End);
+
+  const p1Start = pos;
+  while (pos < len && !isAsciiSpace(fen.charCodeAt(pos))) pos++;
+  const p1End = pos;
+
+  while (pos < len && isAsciiSpace(fen.charCodeAt(pos))) pos++;
+  if (pos >= len) {
+    return `${fen.slice(p0Start, p0End)} ${fen.slice(p1Start, p1End)} - -`;
+  }
+
+  const p2Start = pos;
+  while (pos < len && !isAsciiSpace(fen.charCodeAt(pos))) pos++;
+  const p2End = pos;
+
+  while (pos < len && isAsciiSpace(fen.charCodeAt(pos))) pos++;
+  if (pos >= len) {
+    return `${fen.slice(p0Start, p0End)} ${fen.slice(p1Start, p1End)} ${fen.slice(p2Start, p2End)} -`;
+  }
+
+  const p3Start = pos;
+  while (pos < len && !isAsciiSpace(fen.charCodeAt(pos))) pos++;
+  const p3End = pos;
+
+  if (
+    p0Start === 0 &&
+    p1Start === p0End + 1 &&
+    p2Start === p1End + 1 &&
+    p3Start === p2End + 1 &&
+    fen.charCodeAt(p0End) === 32 &&
+    fen.charCodeAt(p1End) === 32 &&
+    fen.charCodeAt(p2End) === 32
+  ) {
+    return p3End === len ? fen : fen.slice(0, p3End);
+  }
+
+  return `${fen.slice(p0Start, p0End)} ${fen.slice(p1Start, p1End)} ${fen.slice(p2Start, p2End)} ${fen.slice(p3Start, p3End)}`;
 }
 
-export function countPiecesOnBoard(fen: string): number {
-  const spaceIdx = fen.indexOf(' ');
-  const end = spaceIdx === -1 ? fen.length : spaceIdx;
+export function countPiecesInFen(fen: string): number {
+  if (!fen) return 0;
+  const len = fen.length;
+  let i = 0;
+  while (i < len && isAsciiSpace(fen.charCodeAt(i))) i++;
   let count = 0;
-  for (let i = 0; i < end; i++) {
-    const c = fen.charCodeAt(i) | 32;
+  for (; i < len; i++) {
+    const ch = fen.charCodeAt(i);
+    if (isAsciiSpace(ch)) break;
+    const c = ch | 32;
     if (c === 112 || c === 110 || c === 98 || c === 114 || c === 113 || c === 107) {
       count++;
     }
   }
   return count;
+}
+
+export function countPiecesOnBoard(fen: string): number {
+  return countPiecesInFen(fen);
+}
+
+const PGN_SHAPE_TAG_RE = /\[%(cal|csl)(?:\s+([^\]]*))?\]/gi;
+
+const CODE_TO_BRUSH: Record<string, PgnShapeBrush> = {
+  G: 'green',
+  R: 'red',
+  B: 'blue',
+  Y: 'yellow',
+};
+
+const BRUSH_TO_CODE: Record<PgnShapeBrush, string> = {
+  green: 'G',
+  red: 'R',
+  blue: 'B',
+  yellow: 'Y',
+};
+
+function isValidSquareName(sq: string): boolean {
+  if (sq.length !== 2) return false;
+  const f = sq.charCodeAt(0);
+  const r = sq.charCodeAt(1);
+  return f >= 97 && f <= 104 && r >= 49 && r <= 56;
+}
+
+function stripPgnShapeTags(comment: string): string {
+  if (!comment) return '';
+  return comment
+    .replace(PGN_SHAPE_TAG_RE, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]*\n[ \t]*/g, '\n')
+    .trim();
+}
+
+export function parsePgnShapes(comment: string): { text: string; shapes: PgnUserShape[] } {
+  if (!comment) return { text: '', shapes: [] };
+
+  const shapes: PgnUserShape[] = [];
+  const seen = new Set<string>();
+
+  const stripped = comment.replace(PGN_SHAPE_TAG_RE, (_match, rawKind: string, rawPayload?: string) => {
+    if (!rawPayload) return '';
+    const kind = rawKind.toLowerCase();
+    const tokens = rawPayload.split(',');
+
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i].trim();
+      if (token.length < 3) continue;
+      const brush = CODE_TO_BRUSH[token[0].toUpperCase()];
+      if (!brush) continue;
+
+      if (kind === 'csl') {
+        if (token.length !== 3) continue;
+        const orig = token.slice(1, 3).toLowerCase();
+        if (!isValidSquareName(orig)) continue;
+        const key = `${brush}:${orig}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          shapes.push({ orig, brush });
+        }
+      } else if (kind === 'cal') {
+        if (token.length !== 5) continue;
+        const orig = token.slice(1, 3).toLowerCase();
+        const dest = token.slice(3, 5).toLowerCase();
+        if (!isValidSquareName(orig) || !isValidSquareName(dest)) continue;
+        if (orig === dest) {
+          const key = `${brush}:${orig}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            shapes.push({ orig, brush });
+          }
+        } else {
+          const key = `${brush}:${orig}:${dest}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            shapes.push({ orig, dest, brush });
+          }
+        }
+      }
+    }
+
+    return '';
+  });
+
+  const text = stripped
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]*\n[ \t]*/g, '\n')
+    .trim();
+
+  return { text, shapes };
+}
+
+export function formatPgnCommentWithShapes(text: string, shapes: readonly PgnUserShape[]): string {
+  const cleanText = stripPgnShapeTags(text);
+  if (!shapes || shapes.length === 0) return cleanText;
+
+  const cslEntries: string[] = [];
+  const calEntries: string[] = [];
+  const cslSeen = new Set<string>();
+  const calSeen = new Set<string>();
+
+  for (let i = 0; i < shapes.length; i++) {
+    const shape = shapes[i];
+    if (!shape) continue;
+    const code = BRUSH_TO_CODE[shape.brush];
+    if (!code) continue;
+    const orig = shape.orig.trim().toLowerCase();
+    if (!isValidSquareName(orig)) continue;
+
+    if (shape.dest !== undefined) {
+      const dest = shape.dest.trim().toLowerCase();
+      if (!isValidSquareName(dest)) continue;
+      if (dest !== orig) {
+        const entry = `${code}${orig}${dest}`;
+        if (!calSeen.has(entry)) {
+          calSeen.add(entry);
+          calEntries.push(entry);
+        }
+        continue;
+      }
+    }
+
+    const entry = `${code}${orig}`;
+    if (!cslSeen.has(entry)) {
+      cslSeen.add(entry);
+      cslEntries.push(entry);
+    }
+  }
+
+  const parts: string[] = [];
+  if (cleanText) parts.push(cleanText);
+  if (cslEntries.length > 0) parts.push(`[%csl ${cslEntries.join(',')}]`);
+  if (calEntries.length > 0) parts.push(`[%cal ${calEntries.join(',')}]`);
+  return parts.join(' ');
+}
+
+export function computePhaseAccuracy(
+  moves: readonly GameReviewReport['moves'][number][],
+  color: 'w' | 'b'
+): PhaseAccuracySummary {
+  let openingSum = 0;
+  let openingCount = 0;
+  let middlegameSum = 0;
+  let middlegameCount = 0;
+  let endgameSum = 0;
+  let endgameCount = 0;
+
+  for (let i = 0; i < moves.length; i++) {
+    const move = moves[i];
+    if (!move || move.color !== color || !Number.isFinite(move.accuracy)) continue;
+
+    const pieces = countPiecesInFen(move.fenBefore || move.fenAfter);
+    const isEndgame = move.ply > 60 || (pieces > 0 && pieces <= 12);
+
+    if (isEndgame) {
+      endgameSum += move.accuracy;
+      endgameCount++;
+    } else if (move.ply <= 20) {
+      openingSum += move.accuracy;
+      openingCount++;
+    } else {
+      middlegameSum += move.accuracy;
+      middlegameCount++;
+    }
+  }
+
+  const roundAvg = (sum: number, count: number): number | null => {
+    if (count === 0) return null;
+    const clamped = Math.max(0, Math.min(100, sum / count));
+    return Math.round(clamped * 10) / 10;
+  };
+
+  return {
+    opening: roundAvg(openingSum, openingCount),
+    middlegame: roundAvg(middlegameSum, middlegameCount),
+    endgame: roundAvg(endgameSum, endgameCount),
+  };
 }

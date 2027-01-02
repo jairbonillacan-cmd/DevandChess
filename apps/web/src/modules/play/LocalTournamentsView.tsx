@@ -20,8 +20,9 @@ import { formatPlayerDisplayName, lang, tr } from '../../lib/i18n';
 import { profile, showToast } from '../../store/appStore';
 
 const TOURNAMENT_TIME_CONTROLS = [
+  { value: '1+0', label: '1+0', metaEn: 'Bullet', metaEs: 'Bullet' },
   { value: '3+2', label: '3+2', metaEn: 'Blitz', metaEs: 'Blitz' },
-  { value: '5+3', label: '5+3', metaEn: 'Blitz', metaEs: 'Blitz' },
+  { value: '5+0', label: '5+0', metaEn: 'Blitz', metaEs: 'Blitz' },
   { value: '10+5', label: '10+5', metaEn: 'Rapid', metaEs: 'Rápida' },
   { value: '15+10', label: '15+10', metaEn: 'Rapid', metaEs: 'Rápida' },
   { value: 'none', label: '∞', metaEn: 'Unlimited', metaEs: 'Sin límite' },
@@ -121,7 +122,9 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
 
   createEffect(() => {
     const incoming = props.timeControlId;
-    if (incoming) setSelectedTimeControl(incoming);
+    if (incoming && TOURNAMENT_TIME_CONTROLS.some((tc) => tc.value === incoming)) {
+      setSelectedTimeControl(incoming);
+    }
   });
 
   const totalPlayersPreview = () => newTournOppCount() + 1;
@@ -328,6 +331,7 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
           loading={loading()}
           variant="card"
           rows={5}
+          height="320px"
           ariaLabel={tr('Loading local tournaments…', 'Cargando torneos locales…')}
         >
           <Show
@@ -558,7 +562,7 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
                             <button
                               type="button"
                               onClick={() => props.onLaunchMatch(tourn, match())}
-                              class="style-7 slim rounded primary-container on-primary-container-text shrink-0 anim-ripple"
+                              class="style-7 slim rounded primary-container on-primary-container-text shrink-0 anim-ripple focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)] focus-visible:outline-offset-2"
                             >
                               <Swords class="h-3.5 w-3.5" aria-hidden="true" />
                               <span>
@@ -742,6 +746,7 @@ export function LocalTournamentsView(props: LocalTournamentsViewProps) {
                                                   type="button"
                                                   onClick={() => props.onLaunchMatch(tourn, m)}
                                                   class="dc-tool-btn dc-tool-btn--compact dc-tool-btn--tonal"
+                                                  aria-label={`${tr('Play Round', 'Jugar Ronda')} ${m.round}: ${nameOf(m.whiteId)} vs ${nameOf(m.blackId)}`}
                                                 >
                                                   <Swords class="h-3 w-3" aria-hidden="true" />
                                                   <span>{tr('Play', 'Jugar')}</span>

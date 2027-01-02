@@ -1,4 +1,13 @@
-import { formatSan, type GameReviewReport, MOVE_CLASS_META, type MoveClassification } from '@escaque/shared';
+import {
+  computePhaseAccuracy,
+  formatEvalScore,
+  formatSan,
+  type GameReviewReport,
+  MOVE_CLASS_META,
+  type MoveClassification,
+  type PhaseAccuracySummary,
+  type ReviewedMove,
+} from '@escaque/shared';
 import {
   AlertCircle,
   ArrowRight,
@@ -9,6 +18,7 @@ import {
   PlusCircle,
   RotateCcw,
   SkipForward,
+  TrendingUp,
   Trophy,
   X,
 } from 'lucide-solid';
@@ -17,8 +27,10 @@ import { EvalGraph } from '../../components/charts/EvalGraph';
 import {
   DuAsyncButton,
   DuBadge,
+  type DuBadgeTone,
   DuPrettyChoice,
   DuRollingNumber,
+  DuTag,
   DuTooltip,
   triggerErrorShake,
   triggerSpringPop,
@@ -66,6 +78,57 @@ function accuracyBarColor(accuracy: number): string {
   if (accuracy >= 70) return 'var(--nag-interesting)';
   if (accuracy >= 55) return 'var(--nag-dubious)';
   return 'var(--nag-blunder)';
+}
+
+function phaseAccuracyTone(accuracy: number): DuBadgeTone {
+  if (accuracy >= 85) return 'success';
+  if (accuracy >= 70) return 'info';
+  if (accuracy >= 55) return 'warning';
+  return 'danger';
+}
+
+function selectTurningPoints(moves: readonly ReviewedMove[]): ReviewedMove[] {
+  if (moves.length === 0) return [];
+  const scored: Array<{ move: ReviewedMove; score: number; swing: number }> = [];
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    const swing = Math.abs(m.winProbAfter - m.winProbBefore);
+    let bonus = 0;
+    if (m.classification === 'brilliant') bonus += 42;
+    else if (m.classification === 'blunder') bonus += 26;
+    else if (m.classification === 'mistake') bonus += 13;
+    else if (m.classification === 'inaccuracy') bonus += 4;
+    if (m.isCritical) bonus += 8;
+
+    scored.push({ move: m, score: swing + bonus, swing });
+  }
+
+  let candidates = scored.filter(
+    (item) =>
+      item.move.classification === 'brilliant' ||
+      item.move.classification === 'blunder' ||
+      item.move.classification === 'mistake' ||
+      item.move.isCritical ||
+      item.swing >= 10
+  );
+
+  if (candidates.length === 0) {
+    candidates = scored.filter((item) => item.swing >= 4);
+  }
+  if (candidates.length === 0) return [];
+
+  candidates.sort((a, b) => b.score - a.score || b.swing - a.swing || a.move.ply - b.move.ply);
+  return candidates
+    .slice(0, 4)
+    .map((item) => item.move)
+    .sort((a, b) => a.ply - b.ply);
+}
+
+function turningPointSymbol(m: ReviewedMove): string {
+  const sym = MOVE_CLASS_META[m.classification].symbol;
+  if (sym) return sym;
+  return m.winProbAfter >= m.winProbBefore ? '▲' : '▼';
 }
 
 function classLabelLocalized(cls: MoveClassification): string {
@@ -162,6 +225,9 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
     return drill.items[drill.index] ?? null;
   };
 
+  const turningPoints = createMemo<ReviewedMove[]>(() => selectTurningPoints(props.review?.moves ?? []));
+  const turningPointPlies = createMemo<number[]>(() => turningPoints().map((m) => m.ply));
+
   const jumpToClassification = (color: 'w' | 'b', cls: MoveClassification) => {
     const rev = props.review;
     if (!rev) return;
@@ -207,6 +273,42 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
     const summary = () => (isWhite ? rev().summaryWhite : rev().summaryBlack);
     const clampedPct = () => Math.max(0, Math.min(100, accuracy()));
     const visiblePills = () => BREAKDOWN_PILLS.filter((item) => summary()[item.key] > 0);
+    const phaseSummary = (): PhaseAccuracySummary | null => {
+      const r = rev();
+      const explicit = isWhite ? r.phaseAccuracyWhite : r.phaseAccuracyBlack;
+      if (explicit) return explicit;
+      return r.moves.length > 0 ? computePhaseAccuracy(r.moves, side) : null;
+    };
+    const phasePills = () => {
+      const p = phaseSummary();
+      if (!p) return [];
+      const items: Array<{ key: string; shortLabel: string; fullLabel: string; value: number }> = [];
+      if (p.opening !== null) {
+        items.push({
+          key: 'opening',
+          shortLabel: tr('Open', 'Ap.'),
+          fullLabel: tr('Opening accuracy', 'Precisión en apertura'),
+          value: p.opening,
+        });
+      }
+      if (p.middlegame !== null) {
+        items.push({
+          key: 'middlegame',
+          shortLabel: tr('Mid', 'Med.'),
+          fullLabel: tr('Middlegame accuracy', 'Precisión en medio juego'),
+          value: p.middlegame,
+        });
+      }
+      if (p.endgame !== null) {
+        items.push({
+          key: 'endgame',
+          shortLabel: tr('End', 'Fin.'),
+          fullLabel: tr('Endgame accuracy', 'Precisión en final'),
+          value: p.endgame,
+        });
+      }
+      return items;
+    };
 
     return (
       <div class="dc-row-card space-y-1.5" style={{ padding: '9px 10px' }}>
@@ -291,6 +393,26 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
             </For>
           </Show>
         </div>
+
+        <Show when={phasePills().length > 0}>
+          <div
+            class="flex flex-wrap items-center gap-1 pt-1.5"
+            style={{ 'border-block-start': '1px solid var(--border-subtle)' }}
+          >
+            <For each={phasePills()}>
+              {(phase) => (
+                <DuTag
+                  size="xs"
+                  mono
+                  tone={phaseAccuracyTone(phase.value)}
+                  title={`${phase.fullLabel}: ${phase.value}%`}
+                >
+                  {phase.shortLabel} {Math.round(phase.value)}%
+                </DuTag>
+              )}
+            </For>
+          </div>
+        </Show>
       </div>
     );
   };
@@ -358,9 +480,66 @@ export function AnalysisReviewPanel(props: AnalysisReviewPanelProps) {
                   <EvalGraph
                     moves={rev().moves}
                     currentPly={props.currentPly}
+                    turningPointPlies={turningPointPlies()}
                     notation={props.notation}
                     onSelectPly={props.onSelectPly}
                   />
+
+                  <Show when={turningPoints().length > 0}>
+                    <div class="dc-row-card space-y-1.5" style={{ padding: '8px 10px' }}>
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold on-surface-variant-text">
+                          <TrendingUp class="h-3 w-3 primary-text shrink-0" aria-hidden="true" />
+                          <span>{tr('Turning Points', 'Momentos clave')}</span>
+                        </span>
+                        <span class="text-[10.5px] outline-text">
+                          {tr('Jump to key moment', 'Ir al momento clave')}
+                        </span>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <For each={turningPoints()}>
+                          {(tp) => {
+                            const isActive = () => props.currentPly === tp.ply;
+                            const movePrefix = () =>
+                              tp.color === 'w' ? `${tp.moveNumber}.` : `${tp.moveNumber}…`;
+                            const sanText = () => formatSan(tp.san, props.notation);
+                            const sym = () => turningPointSymbol(tp);
+                            const colorVar = () => CLASS_COLOR_VAR[tp.classification];
+                            const toneAttr = () =>
+                              tp.classification === 'blunder' ||
+                              tp.classification === 'mistake' ||
+                              tp.classification === 'brilliant'
+                                ? tp.classification
+                                : undefined;
+                            const evalBefore = () =>
+                              formatEvalScore(tp.evalBeforeCp, tp.mateBefore ?? undefined);
+                            const evalAfter = () =>
+                              formatEvalScore(tp.evalAfterCp, tp.mateAfter ?? undefined);
+                            const label = () => classLabelLocalized(tp.classification);
+                            return (
+                              <button
+                                type="button"
+                                data-tone={toneAttr()}
+                                data-active={isActive() ? 'true' : 'false'}
+                                aria-current={isActive() ? 'step' : undefined}
+                                title={`${movePrefix()} ${sanText()} (${label()} · ${evalBefore()} → ${evalAfter()})`}
+                                aria-label={`${movePrefix()} ${sanText()} ${label()}, ${evalBefore()} to ${evalAfter()}`}
+                                onClick={() => props.onSelectPly(tp.ply)}
+                                class="dc-turning-point"
+                              >
+                                <span class="font-semibold on-surface-text">
+                                  {movePrefix()} {sanText()}
+                                </span>
+                                <span class="font-bold" style={{ color: colorVar() }}>
+                                  {sym()}
+                                </span>
+                              </button>
+                            );
+                          }}
+                        </For>
+                      </div>
+                    </div>
+                  </Show>
 
                   <Show when={currentReviewed()?.isCritical ? currentReviewed() : null}>
                     {(crit) => {
